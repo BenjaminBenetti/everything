@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"everything/backup/src/restore/adapter"
 	"everything/backup/src/restore/service"
 	"everything/backup/src/settings/controller"
 )
@@ -54,7 +53,7 @@ func newInstance(t *testing.T, site string) *installation {
 	}
 	s := &installation{dir: dir, program: program, session: strings.Repeat("a", 64)}
 	s.fixture(t, "seed", map[string]any{"site": site, "large": site == "source"})
-	s.jobs, err = service.Open(t.Context(), stage, adapter.Operator{Program: program})
+	s.jobs, err = service.Open(t.Context(), stage, fixtureOperator{Program: program})
 	if err != nil {
 		t.Fatal(err)
 	}

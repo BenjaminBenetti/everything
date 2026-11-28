@@ -1,3 +1,9 @@
+# Stable identity-provider subject of the local human who may restore this release.
+backup:
+  operatorSubject: ""
+  # Space for the compressed file, extracted records and validation copies.
+  stagingSize: 16Gi
+
 # Development defaults for the local Minikube stack; values.prod.yaml overrides them for remote clusters.
 # Env values, env secret names, and secret volume names are rendered as templates, so they can
 # reference these settings, for example "{{ tpl .Values.global.publicOrigin . }}".

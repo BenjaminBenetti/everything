@@ -5,6 +5,7 @@ WORKDIR /src
 COPY services/backup/go.mod ./
 COPY services/backup/src ./src
 RUN GOPROXY=off go build -trimpath -o /out/backup-helper ./src/application/bootstrap && \
+    GOPROXY=off go build -trimpath -o /out/backup-workspaces ./src/application/workspaces && \
     GOPROXY=off go build -trimpath -o /out/backup-assets ./src/application/assets
 
 FROM debian:bookworm-slim

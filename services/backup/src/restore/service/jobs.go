@@ -119,6 +119,25 @@ func (s *Jobs) remove(j *job) error {
 	return nil
 }
 
+// Available checks connected release owners only while idle, keeping recovery/status visible.
+func (s *Jobs) Available(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.expire(); err != nil {
+		return err
+	}
+	if s.current != nil {
+		return nil
+	}
+	return s.checkStorage(ctx)
+}
+func (s *Jobs) checkStorage(ctx context.Context) error {
+	if owner, ok := s.store.(interface{ Available(context.Context) error }); ok {
+		return owner.Available(ctx)
+	}
+	return nil
+}
+
 // Start reserves one job, with bounded space for the upload. Capture runs independently of the
 // browser connection. A second browser session cannot inspect or take over that reservation.
 func (s *Jobs) Start(owner, key, kind string, size int64) error {
@@ -140,6 +159,12 @@ func (s *Jobs) Start(owner, key, kind string, size int64) error {
 	}
 	if kind == "import" && (size < 1 || size > codec.MaxArchiveBytes) {
 		return ErrState
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	err = s.checkStorage(ctx)
+	cancel()
+	if err != nil {
+		return err
 	}
 	available, err := space(s.root)
 	if err != nil || available-reserveBytes < size {
@@ -207,11 +232,18 @@ func (s *Jobs) run(j *job, phase string, fn func(context.Context) (Status, error
 		defer cancel()
 		result, err := fn(ctx)
 		recoveryFailed := false
-		if phase == "restoring" && err != nil {
+		if err != nil {
 			// Keep the journal and candidate available until the driver has resolved activation.
 			recoverCtx, stop := context.WithTimeout(context.Background(), 10*time.Minute)
 			recoveryFailed = s.store.Recover(recoverCtx) != nil
 			stop()
+			if !recoveryFailed && errors.Is(err, ErrCommitPending) {
+				err = nil
+				result = Status{Phase: "restored"}
+				if cleanErr := volume.RemoveStage(j.dir); cleanErr != nil {
+					result.Phase = "restored-cleanup-required"
+				}
+			}
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -235,7 +267,9 @@ func (s *Jobs) run(j *job, phase string, fn func(context.Context) (Status, error
 			j.status = Status{Phase: "failed", Reason: failureReason(phase, err)}
 			return
 		}
-		j.key = ""
+		if result.Phase != "review" {
+			j.key = ""
+		}
 		j.status = result
 	}()
 }
@@ -349,7 +383,7 @@ func (s *Jobs) Replace(owner, confirmation, phrase string) error {
 	revision := j.status.Review.Revision
 	review := j.status.Review
 	s.run(j, "restoring", func(ctx context.Context) (Status, error) {
-		if err := s.store.Replace(ctx, filepath.Join(j.dir, "projection"), revision); err != nil {
+		if err := s.store.Replace(ctx, filepath.Join(j.dir, "projection"), revision, j.key); err != nil {
 			return Status{}, err
 		}
 		if err := volume.RemoveStage(j.dir); err != nil {

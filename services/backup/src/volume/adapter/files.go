@@ -169,10 +169,10 @@ func (t *tree) file(name string, st os.FileInfo) error {
 		err = errors.New("workspace changed during capture")
 	}
 	if err == nil {
-		err = errors.Join(out.Chmod(st.Mode().Perm()), out.Sync())
+		err = errors.Join(out.Chmod(st.Mode().Perm()), t.dst.Chtimes(name, st.ModTime(), st.ModTime()), out.Sync())
 	}
 	if err = errors.Join(err, out.Close()); err != nil {
 		return err
 	}
-	return os.Chtimes(filepath.Join(t.target, name), st.ModTime(), st.ModTime())
+	return nil
 }

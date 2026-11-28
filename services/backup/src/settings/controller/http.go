@@ -2,6 +2,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -44,6 +45,15 @@ func Handler(s *service.Jobs) http.Handler {
 		if r.Method != "POST" {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
+		}
+		if r.URL.Path == "/status" {
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			err := s.Available(ctx)
+			cancel()
+			if err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 		}
 		var err error
 		switch r.URL.Path {

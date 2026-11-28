@@ -1,0 +1,78 @@
+# Overlay for the Everything StatefulSet when this release designates a backup operator.
+env:
+  BACKUP_SOCKET: /run/backup/private/helper.sock
+  BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"
+volumes:
+  backup-api: { mountPath: /run/backup, emptyDir: {} }
+  backup-jobs: { persistentVolume: {} }
+  backup-journal: { persistentVolume: { size: 16Mi } }
+  backup-workspaces: { emptyDir: {} }
+  backup-everything: { emptyDir: {} }
+  backup-artifacts: { emptyDir: {} }
+  backup-app-data: { emptyDir: {} }
+  backup-no-token: { emptyDir: {} }
+sidecars:
+  backup-helper:
+    image: everything-backup
+    env:
+      BACKUP_STAGING: /backup/jobs
+      BACKUP_JOURNAL: /decisions/private
+      BACKUP_OWNERS: /run/backup-owners
+      BACKUP_SOCKET: /run/backup/private/helper.sock
+    volumeMounts:
+      backup-api: /run/backup
+      backup-jobs: /backup
+      backup-journal: /decisions
+      backup-workspaces: /run/backup-owners/workspaces
+      backup-everything: /run/backup-owners/everything
+      backup-artifacts: /run/backup-owners/artifacts
+      backup-app-data: /run/backup-owners/app-databases
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: "1", memory: 512Mi }
+  backup-workspace-catalog:
+    image: everything
+    command: [node, build/backup/bootstrap/offline-catalog.js, serve]
+    env:
+      BACKUP_DATABASE_URL: postgresql://everything@postgres:5432/everything
+      BACKUP_DATABASE_PASSWORD:
+        {
+          secretName: "{{ .Values.global.databaseCredentialsSecret }}",
+          key: everything,
+        }
+      SESSION_ENCRYPTION_KEY:
+        { secretName: browser-auth, key: session-encryption-key }
+    volumeMounts:
+      backup-jobs: /backup
+      backup-everything: /run/backup-owners/everything
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+  backup-app-catalog:
+    image: everything-artifact
+    command: [node, build/backup/bootstrap/offline-catalog.js, serve]
+    env:
+      BACKUP_DATABASE_URL: postgresql://artifact@postgres:5432/artifact
+      BACKUP_DATABASE_PASSWORD:
+        {
+          secretName: "{{ .Values.global.databaseCredentialsSecret }}",
+          key: artifact,
+        }
+    volumeMounts:
+      backup-jobs: /backup
+      backup-artifacts: /run/backup-owners/artifacts
+      backup-app-data: /run/backup-owners/app-databases
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+
+  backup-workspace-files:
+    image: everything-backup
+    command: [/usr/local/bin/backup-workspaces]
+    env:
+      BACKUP_WORKSPACE: /workspace
+      BACKUP_STAGING: /backup/jobs
+      BACKUP_WORKSPACE_JOURNAL: /backup/workspace-journal
+      BACKUP_OWNERS: /run/backup-owners
+    volumeMounts:
+      agents: /workspace
+      backup-jobs: /backup
+      backup-workspaces: /run/backup-owners/workspaces
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount

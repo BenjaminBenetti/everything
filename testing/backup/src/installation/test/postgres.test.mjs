@@ -14,7 +14,7 @@ const tools = ["initdb", "pg_ctl", "createdb", "psql"];
 const hasTools = tools.every(tool => spawnSync(tool, ["--version"], {timeout:2000}).status === 0);
 test("real migrated PostgreSQL catalog with different installation keys", {skip: hasTools ? false : "isolated PostgreSQL binaries unavailable",timeout:120000}, async () => {
   const root = await mkdtemp(join(tmpdir(), "evb-pg-"));
-  const env = { PATH:process.env.PATH, HOME:root, PGHOST:root, PGUSER:"backup_fixture", PGPORT:"34675", PGDATABASE:"postgres" };
+  const env = { PATH:process.env.PATH, LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH, HOME:root, PGHOST:root, PGUSER:"backup_fixture", PGPORT:"34675", PGDATABASE:"postgres" };
   const source = "backup_source_" + randomBytes(16).toString("hex");
   const stage = "backup_stage_" + randomBytes(16).toString("hex");
   const recoveryKey = randomBytes(32).toString("base64url");
@@ -34,7 +34,7 @@ test("real migrated PostgreSQL catalog with different installation keys", {skip:
     const owner=randomUUID(), teammate=randomUUID(), keyID=randomUUID();
     for(const name of [source,stage]){
       run("createdb",[name]);
-      const db=createApplicationDatabase({databaseUrl:"postgresql:///"+name,databasePassword:"fixture-unused"});
+      const db=createApplicationDatabase({databaseUrl:"postgresql://backup_fixture@localhost:"+env.PGPORT+"/"+name,databasePassword:"fixture-unused"});
       db.setOptions({host:root,port:Number(env.PGPORT),username:env.PGUSER});
       await db.initialize();
       try{

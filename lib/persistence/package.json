@@ -23,6 +23,14 @@
       "types": "./build/transaction/service/serializable-transaction.d.ts",
       "default": "./build/transaction/service/serializable-transaction.js"
     },
+    "./backup-records": {
+      "types": "./build/backup/service/record-file.d.ts",
+      "default": "./build/backup/service/record-file.js"
+    },
+    "./backup-owner": {
+      "types": "./build/backup/adapter/catalog-owner.d.ts",
+      "default": "./build/backup/adapter/catalog-owner.js"
+    },
     "./backup": {
       "types": "./build/backup/adapter/postgres-catalog.d.ts",
       "default": "./build/backup/adapter/postgres-catalog.js"

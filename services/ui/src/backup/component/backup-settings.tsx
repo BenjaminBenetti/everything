@@ -122,7 +122,7 @@ export function BackupSettings() {
     <label className="field">Operator username<input autoComplete="username" value={user} onChange={e => setUser(e.target.value)} /></label>
     <label className="field">Operator password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
   </>;
-  if (state === "unavailable") return <p className="settings-status">This installation needs a configured backup storage adapter.</p>;
+  if (state === "unavailable") return <p className="settings-status">Backup is unavailable. The installation must be able to save and restore all of its storage.</p>;
   if (state === "restricted") return <p className="settings-status">Sign in as the installation’s backup operator using the session that started the operation.</p>;
   return <div className="settings-status">
     {error && <p role="alert" className="form-error">{error}</p>}

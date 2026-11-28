@@ -9,6 +9,9 @@ import (
 	"everything/backup/src/archive/codec"
 )
 
+// ErrCommitPending means the commit decision exists and recovery must finish publishing it.
+var ErrCommitPending = errors.New("backup commit awaiting acknowledgement")
+
 // Review is issued by the destination storage owner after verifying all local bindings,
 // archive data and space. Revision identifies the exact target state that will be replaced.
 type Review struct {
@@ -27,7 +30,7 @@ type Storage interface {
 	Recover(context.Context) error
 	Capture(ctx context.Context, projection, recoveryKey string) error
 	Prepare(ctx context.Context, projection, recoveryKey string, inventory codec.Inventory) (Review, error)
-	Replace(ctx context.Context, projection, revision string) error
+	Replace(ctx context.Context, projection, revision, recoveryKey string) error
 }
 
 func space(path string) (int64, error) {

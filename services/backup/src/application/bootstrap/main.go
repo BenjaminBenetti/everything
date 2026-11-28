@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"everything/backup/src/restore/adapter"
+	"everything/backup/src/release/adapter"
 	"everything/backup/src/restore/service"
 	"everything/backup/src/settings/controller"
 )
@@ -26,20 +26,25 @@ func main() {
 }
 
 func serve() error {
-	root, program, socket := os.Getenv("BACKUP_STAGING"), os.Getenv("BACKUP_STORAGE_DRIVER"), os.Getenv("BACKUP_SOCKET")
-	if !filepath.IsAbs(root) || !filepath.IsAbs(program) || !filepath.IsAbs(socket) {
-		return errors.New("missing backup configuration")
+	root, socket := os.Getenv("BACKUP_STAGING"), os.Getenv("BACKUP_SOCKET")
+	driver := adapter.Driver{Sockets: os.Getenv("BACKUP_OWNERS"), Journal: os.Getenv("BACKUP_JOURNAL")}
+	for _, path := range []string{root, driver.Sockets, driver.Journal, socket} {
+		if !filepath.IsAbs(path) {
+			return errors.New("missing backup configuration")
+		}
 	}
-	if err := os.Mkdir(root, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	socketDir, err := os.Lstat(filepath.Dir(socket))
-	if err != nil || !socketDir.IsDir() || socketDir.Mode().Perm()&0077 != 0 {
-		return errors.New("a private socket directory is required")
+	for _, path := range []string{root, driver.Journal, filepath.Dir(socket)} {
+		if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return errors.New("private directory required")
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	jobs, err := service.Open(ctx, root, adapter.Operator{Program: program})
+	jobs, err := service.Open(ctx, root, driver)
 	if err != nil {
 		return err
 	}
