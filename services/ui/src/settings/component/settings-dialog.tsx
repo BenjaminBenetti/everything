@@ -64,9 +64,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </div>
         <WorkerSettingsControls />
       </section>
-      <section className="settings-section" aria-labelledby="backup-settings-heading">
+      <section
+        className="settings-section"
+        aria-labelledby="backup-settings-heading"
+      >
         <div className="settings-section-heading">
-          <span className="settings-section-icon"><Archive aria-hidden="true" /></span>
+          <span className="settings-section-icon">
+            <Archive aria-hidden="true" />
+          </span>
           <div>
             <h3 id="backup-settings-heading">Backup and restore</h3>
             <p>Save your installation to a file or restore a saved snapshot.</p>

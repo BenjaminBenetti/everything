@@ -47,9 +47,14 @@ export class JobScheduler {
   }
 
   /** Catch up after startup, then check persisted due times on an interval without overlap. */
-  start(run: (work: () => Promise<void>) => Promise<void> = work => work()): void {
+  start(
+    run: (work: () => Promise<void>) => Promise<void> = (work) => work(),
+  ): void {
     if (this.timer || this.stopped) return;
-    this.timer = setInterval(() => void run(() => this.refresh()), this.intervalMs);
+    this.timer = setInterval(
+      () => void run(() => this.refresh()),
+      this.intervalMs,
+    );
     this.timer.unref();
     void run(() => this.refresh());
   }

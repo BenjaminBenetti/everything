@@ -301,7 +301,8 @@ async function main(): Promise<void> {
     apiKeys,
     /** Check the durable backing store before advertising readiness. */
     readiness: async () => {
-      if (!disk?.writers.inMaintenance) await database.getRepository(ArtifactEntity).exists();
+      if (!disk?.writers.inMaintenance)
+        await database.getRepository(ArtifactEntity).exists();
     },
   });
   const cookie = new ViewCookie(config.artifactOrigin);

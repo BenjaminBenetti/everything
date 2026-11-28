@@ -11,7 +11,8 @@ export async function backupSession(
   sessions: Pick<SessionOperations, "resolve">,
 ): Promise<string | undefined> {
   if (!operator || authorization !== undefined || !handle) return undefined;
-  if ((await sessions.resolve(handle))?.profile.subject !== operator) return undefined;
+  if ((await sessions.resolve(handle))?.profile.subject !== operator)
+    return undefined;
   return createHash("sha256").update(handle).digest("hex");
 }
 

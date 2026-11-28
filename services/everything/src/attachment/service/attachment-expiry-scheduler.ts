@@ -25,7 +25,9 @@ export class AttachmentExpiryScheduler {
   // ===========================================
 
   /** Catch up after startup, then expire on an interval without overlapping passes. */
-  start(run: (work: () => Promise<void>) => Promise<void> = work => work()): void {
+  start(
+    run: (work: () => Promise<void>) => Promise<void> = (work) => work(),
+  ): void {
     if (this.timer || this.stopped) return;
     this.timer = setInterval(
       () => void run(() => this.refresh()),

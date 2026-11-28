@@ -1,5 +1,8 @@
 import type { RuntimeAdmission } from "../../backup/adapter/runtime-admission.js";
-import { backupController, type BackupConfig } from "../../backup/controller/backup-controller.js";
+import {
+  backupController,
+  type BackupConfig,
+} from "../../backup/controller/backup-controller.js";
 import type { KeyOperations } from "../../key/interface/key-operations.js";
 import { keyController } from "../../key/controller/key-controller.js";
 import { credentialController } from "../../credential/controller/credential-controller.js";
@@ -181,7 +184,11 @@ export async function createHttpApplication(
   );
   const backup = dependencies.backup;
   if (backup) {
-    await app.register(async (scope) => backupController(scope, backup, dependencies.sessions, cookie), { prefix: "/v1/settings/backup" });
+    await app.register(
+      async (scope) =>
+        backupController(scope, backup, dependencies.sessions, cookie),
+      { prefix: "/v1/settings/backup" },
+    );
   }
   await app.register(protectedApi(dependencies, cookie), { prefix: "/v1" });
   return app;

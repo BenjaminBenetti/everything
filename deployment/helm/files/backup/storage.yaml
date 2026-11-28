@@ -2,7 +2,13 @@
 podSecurityContext: { fsGroupChangePolicy: OnRootMismatch }
 args: [node, build/backup/bootstrap/saved-state-host.js]
 ports:
-  backup-settings: { containerPort: 8084, servicePort: 8084, serviceName: backup-settings, publishNotReadyAddresses: true }
+  backup-settings:
+    {
+      containerPort: 8084,
+      servicePort: 8084,
+      serviceName: backup-settings,
+      publishNotReadyAddresses: true,
+    }
 probes:
   startup: { httpGet: { port: backup-settings } }
   readiness: { httpGet: { port: backup-settings } }
@@ -13,7 +19,8 @@ env:
   BACKUP_SOCKET: /run/backup/private/helper.sock
   BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"
 volumes:
-  workspace-maintenance: { mountPath: /workspace-maintenance, persistentVolume: { size: 16Mi } }
+  workspace-maintenance:
+    { mountPath: /workspace-maintenance, persistentVolume: { size: 16Mi } }
   fleet-definitions-rpc: { mountPath: /run/fleet-definitions, emptyDir: {} }
   backup-fleets: { emptyDir: {} }
   backup-realm: { emptyDir: {} }
@@ -88,8 +95,10 @@ sidecars:
     command: [node, build/backup/bootstrap/offline-catalog.js, serve]
     env:
       BACKUP_SECRET_PEER: http://artifact:8081
-      BACKUP_CREDENTIAL_TOKEN: { secretName: backup-peer-credentials, key: token }
-      BACKUP_CREDENTIAL_KEY: { secretName: backup-peer-credentials, key: encryption-key }
+      BACKUP_CREDENTIAL_TOKEN:
+        { secretName: backup-peer-credentials, key: token }
+      BACKUP_CREDENTIAL_KEY:
+        { secretName: backup-peer-credentials, key: encryption-key }
       BACKUP_DATABASE_URL: postgresql://artifact@postgres:5432/artifact
       BACKUP_DATABASE_PASSWORD:
         {

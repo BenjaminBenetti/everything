@@ -1,7 +1,8 @@
 # The published image still owns its binary, local database, credentials and startup environment.
 command: [/run/observe-bin/observe-supervisor]
 ports:
-  backup-owner: { containerPort: 8096, servicePort: 8096, serviceName: backup-telemetry }
+  backup-owner:
+    { containerPort: 8096, servicePort: 8096, serviceName: backup-telemetry }
   maintenance: { containerPort: 8097 }
 probes:
   startup: { httpGet: { path: /healthz, port: maintenance } }
@@ -14,7 +15,12 @@ volumes:
 initContainers:
   observe-supervisor-install:
     image: everything-backup
-    command: [cp, /usr/local/bin/observe-supervisor, /run/observe-bin/observe-supervisor]
+    command:
+      [
+        cp,
+        /usr/local/bin/observe-supervisor,
+        /run/observe-bin/observe-supervisor,
+      ]
     volumeMounts:
       observe-bin: /run/observe-bin
       backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount

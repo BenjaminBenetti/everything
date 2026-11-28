@@ -5,7 +5,12 @@ env:
   BACKUP_REALM_TOKEN: { secretName: backup-peer-realm, key: token }
   BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"
 ports:
-  admission: { containerPort: 8098, servicePort: 8098, serviceName: backup-admission-realm }
+  admission:
+    {
+      containerPort: 8098,
+      servicePort: 8098,
+      serviceName: backup-admission-realm,
+    }
   health-proxy: { containerPort: 9001 }
 probes:
   startup: { httpGet: { path: /health/started, port: health-proxy } }
@@ -20,7 +25,8 @@ sidecars:
     command: [/usr/local/bin/backup-admission]
     env:
       BACKUP_ADMISSION_STORE: realm
-      BACKUP_ADMISSION_TOKEN: { secretName: backup-peer-admission-realm, key: token }
+      BACKUP_ADMISSION_TOKEN:
+        { secretName: backup-peer-admission-realm, key: token }
       EVERYTHING_REALM: "{{ .Values.global.realm }}"
     volumeMounts:
       admission: /admission

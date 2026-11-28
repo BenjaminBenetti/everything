@@ -29,7 +29,9 @@ export class UpdateSummaryScheduler {
   // ===========================================
 
   /** Catch up on startup, then check for new updates without involving feed polling. */
-  start(run: (work: () => Promise<void>) => Promise<void> = work => work()): void {
+  start(
+    run: (work: () => Promise<void>) => Promise<void> = (work) => work(),
+  ): void {
     if (this.timer || this.cancellation.signal.aborted) return;
     this.timer = setInterval(() => void run(() => this.refresh()), 5_000);
     this.timer.unref();

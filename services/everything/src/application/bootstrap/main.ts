@@ -117,8 +117,13 @@ async function main(): Promise<void> {
     resolveIdentity: appIdentity,
   });
   const supervised = process.env.BACKUP_SUPERVISED === "1";
-  const superviseWorkspaces = supervised ? superviseWorkspaceWrites() : undefined;
-  const database = createApplicationDatabase(config, supervised ? ordinaryDatabaseClient : undefined);
+  const superviseWorkspaces = supervised
+    ? superviseWorkspaceWrites()
+    : undefined;
+  const database = createApplicationDatabase(
+    config,
+    supervised ? ordinaryDatabaseClient : undefined,
+  );
   await database.initialize();
   await database.runMigrations();
   const sshKeys = new PostgresSshKeyRepository(database);

@@ -24,7 +24,9 @@ export class ProviderCheckScheduler {
   // ===========================================
 
   /** Catch up after startup and poll persisted due times once a minute without overlapping batches. */
-  start(run: (work: () => Promise<void>) => Promise<void> = work => work()): void {
+  start(
+    run: (work: () => Promise<void>) => Promise<void> = (work) => work(),
+  ): void {
     if (this.timer || this.stopped) return;
     this.timer = setInterval(() => void run(() => this.refresh()), 60_000);
     this.timer.unref();

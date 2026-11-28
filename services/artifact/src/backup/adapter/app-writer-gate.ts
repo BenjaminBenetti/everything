@@ -69,7 +69,9 @@ export class AppWriterGate {
     await rename(path + ".tmp", path);
     await this.sync();
   }
-  get inMaintenance() { return this.state !== undefined; }
+  get inMaintenance() {
+    return this.state !== undefined;
+  }
   held(id: string) {
     return this.state?.id === id && this.state.phase === "paused";
   }

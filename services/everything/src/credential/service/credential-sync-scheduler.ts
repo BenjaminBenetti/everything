@@ -28,7 +28,9 @@ export class CredentialSyncScheduler {
   // ===========================================
 
   /** Catch up after startup, then synchronize on an interval without overlapping passes. */
-  start(run: (work: () => Promise<void>) => Promise<void> = work => work()): void {
+  start(
+    run: (work: () => Promise<void>) => Promise<void> = (work) => work(),
+  ): void {
     if (this.timer || this.stopped) return;
     this.timer = setInterval(
       () => void run(() => this.refresh()),
