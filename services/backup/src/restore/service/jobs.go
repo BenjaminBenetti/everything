@@ -384,6 +384,7 @@ func (s *Jobs) Replace(owner, confirmation, phrase string) error {
 	revision := j.status.Review.Revision
 	review := j.status.Review
 	s.run(j, "restoring", func(ctx context.Context) (Status, error) {
+		ctx = context.WithValue(ctx, sessionBindingKey{}, j.owner)
 		if err := s.store.Replace(ctx, filepath.Join(j.dir, "projection"), revision, j.key); err != nil {
 			return Status{}, err
 		}

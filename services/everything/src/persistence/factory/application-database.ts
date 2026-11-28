@@ -40,10 +40,12 @@ export interface DatabaseConnectionSettings {
 /** Configure the ORM and explicit migrations without automatic schema mutation. */
 export function createApplicationDatabase(
   settings: DatabaseConnectionSettings,
+  applicationName?: string,
 ): DataSource {
   const address = new URL(settings.databaseUrl);
   return new DataSource({
     type: "postgres",
+    ...(applicationName ? { applicationName } : {}),
     host: address.hostname,
     port: Number(address.port || "5432"),
     database: address.pathname.slice(1),

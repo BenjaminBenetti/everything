@@ -225,7 +225,7 @@ serviceDefaults:
   args: []
   # Variable name to a literal value, or to `{ secretName, key }` for a Secret value.
   env: {}
-  # Port name to `{ containerPort, servicePort?, serviceName? }`; ports with a servicePort are exposed
+  # Port name to `{ containerPort, servicePort?, serviceName?, publishNotReadyAddresses? }`; ports with a servicePort are exposed
   # by a Service named after the service, or by a Service of the pods' own named `serviceName`, which
   # gives other pods a hostname for that port alone.
   ports: {}

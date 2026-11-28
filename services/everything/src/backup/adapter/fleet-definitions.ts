@@ -46,7 +46,10 @@ const unsafeFields = [
 /** Project only the release-managed Fleet connection and reusable definitions through the pinned
  * daemon. Local devices, gateway identity, cluster endpoints, credentials and workers stay local. */
 export class FleetDefinitionsService {
-  constructor(private readonly rpc: Rpc) {}
+  constructor(
+    private readonly rpc: Rpc,
+    private readonly releaseKubeconfig?: string,
+  ) {}
   async state() {
     const hello = await this.rpc.call("Hello", {
       clientVersion: "v3.2.0-beta",
@@ -63,6 +66,12 @@ export class FleetDefinitionsService {
     if (!cluster.id) throw new Error("Missing local Fleet cluster.");
     for (const field of unsafeFields) {
       const value = cluster[field];
+      if (
+        field === "kubeconfigPaths" &&
+        this.releaseKubeconfig &&
+        isDeepStrictEqual(value, [this.releaseKubeconfig])
+      )
+        continue;
       if (value && (typeof value !== "object" || Object.keys(value).length))
         throw new Error("Custom Fleet execution settings require review.");
     }
@@ -107,14 +116,37 @@ export class FleetDefinitionsService {
     checkDefinitions(snapshot);
     return { snapshot, cluster: cluster.id as string, config, fleets };
   }
+  /** Each native RPC reads an atomic saved record. Retry a moving set of portable
+   * records without depending on changes to worker membership or runtime status. */
+  private async stableState() {
+    let previous = await this.state();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = await this.state();
+      if (isDeepStrictEqual(previous.snapshot, current.snapshot))
+        return current;
+      previous = current;
+    }
+    throw new Error("Fleet definitions changed during the snapshot.");
+  }
   async snapshot() {
-    return (await this.state()).snapshot;
+    return (await this.stableState()).snapshot;
   }
   /** Only empty, locally verified fleet records may be removed. Fleet's own mutation checks
    * again under its lock. A conflicting fleet with workers blocks the preview. */
   async reconcile(incoming: unknown, apply: boolean) {
     checkDefinitions(incoming);
-    const current = await this.state();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = await this.stableState();
+      await this.reconcileOnce(incoming, current, apply);
+      if (!apply || isDeepStrictEqual(await this.snapshot(), incoming)) return;
+    }
+    throw new Error("Fleet definitions changed during replacement.");
+  }
+  private async reconcileOnce(
+    incoming: FleetDefinitions,
+    current: Awaited<ReturnType<FleetDefinitionsService["state"]>>,
+    apply: boolean,
+  ) {
     checkConnection(incoming.connection, current.snapshot.connection);
     const wanted = new Map(incoming.fleets.map((f) => [f.name, f]));
     for (const f of current.snapshot.fleets) {
@@ -149,14 +181,11 @@ export class FleetDefinitionsService {
     if (
       !isDeepStrictEqual(incoming.preferences, current.snapshot.preferences)
     ) {
-      const config = { ...current.config };
-      for (const key of Object.keys(current.snapshot.preferences))
-        delete config[key];
+      const config = (await this.rpc.call("GetConfig")).config ?? {};
+      for (const key of Object.keys(preferences(config))) delete config[key];
       await this.rpc.call("SetConfig", {
         config: { ...config, ...incoming.preferences },
       });
     }
-    if (!isDeepStrictEqual(await this.snapshot(), incoming))
-      throw new Error("Fleet definition verification failed.");
   }
 }

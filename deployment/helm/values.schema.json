@@ -402,6 +402,7 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "publishNotReadyAddresses": { "type": "boolean" },
               "serviceName": {
                 "$ref": "#/definitions/dnsLabel"
               }

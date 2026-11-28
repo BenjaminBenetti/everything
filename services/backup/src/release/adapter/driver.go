@@ -42,7 +42,7 @@ var jobName = regexp.MustCompile("^job-[0-9]+$")
 // Driver keeps recovery decisions outside the disposable upload directories.
 type Driver struct {
 	Sockets, Journal string
-	WorkspaceWriters string
+	RuntimeSocket    string
 	Hosted           map[string]hosted.Peer
 	Disks            *disk.Owner
 	Observe          *observe.Owner
@@ -50,11 +50,12 @@ type Driver struct {
 }
 
 type request struct {
-	Commit bool   `json:"commit,omitempty"`
-	Vote   string `json:"vote,omitempty"`
-	ID     string `json:"id,omitempty"`
-	Job    string `json:"job,omitempty"`
-	Key    string `json:"key,omitempty"`
+	Session string `json:"session,omitempty"`
+	Commit  bool   `json:"commit,omitempty"`
+	Vote    string `json:"vote,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Job     string `json:"job,omitempty"`
+	Key     string `json:"key,omitempty"`
 }
 type inspection struct {
 	Revision string       `json:"revision"`
@@ -114,9 +115,12 @@ func (d Driver) call(ctx context.Context, owner, verb string, in request, result
 	if owner != "everything" && owner != "credentials" && owner != "realm" {
 		in.Key = ""
 	}
+	if owner == "everything" && verb == "stage" {
+		in.Session = service.SessionBinding(ctx)
+	}
 	socket := filepath.Join(d.Sockets, owner, "private", "owner.sock")
-	if owner == "workspace-runtime" && d.WorkspaceWriters != "" {
-		socket = d.WorkspaceWriters
+	if owner == "runtime" && d.RuntimeSocket != "" {
+		socket = d.RuntimeSocket
 	}
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
@@ -151,11 +155,6 @@ func (d Driver) call(ctx context.Context, owner, verb string, in request, result
 
 // Available checks the runtime fence and every required storage owner before admitting jobs.
 func (d Driver) Available(ctx context.Context) error {
-	if d.WorkspaceWriters != "" {
-		if err := d.call(ctx, "workspace-runtime", "probe", request{}, nil); err != nil {
-			return err
-		}
-	}
 	for _, p := range d.Admission {
 		if e := p.Call(ctx, "probe", ""); e != nil {
 			return e
@@ -259,12 +258,7 @@ func (d Driver) Recover(ctx context.Context) error {
 			return err
 		}
 	}
-	if d.WorkspaceWriters != "" {
-		if err = d.call(ctx, "workspace-runtime", "resume", request{ID: j.ID, Commit: j.Commit}, nil); err != nil {
-			return err
-		}
-	}
-	if err = d.call(ctx, "runtime", "resume", request{ID: j.ID}, nil); err != nil {
+	if err = d.call(ctx, "runtime", "resume", request{ID: j.ID, Commit: j.Commit}, nil); err != nil {
 		return err
 	}
 	if err = os.Remove(d.journalFile()); err != nil {
@@ -297,11 +291,6 @@ func (d Driver) begin(ctx context.Context, p, key string) (decision, request, er
 	in := request{ID: j.ID, Job: name, Key: key}
 	if err := d.call(ctx, "runtime", "pause", request{ID: j.ID}, nil); err != nil {
 		return j, in, err
-	}
-	if d.WorkspaceWriters != "" {
-		if err := d.call(ctx, "workspace-runtime", "pause", request{ID: j.ID}, nil); err != nil {
-			return j, in, err
-		}
 	}
 	for _, p := range d.Admission {
 		if err := p.Call(ctx, "pause", j.ID); err != nil {

@@ -25,7 +25,15 @@ const Fastify = require("fastify");
 
 /** A local claim provisioner and StatefulSet controller for the fixture. Reader pod creation
  * starts the real Go mounted-disk handler; it receives only that claim's directory. */
-export async function appVolumes(root, bin, app, owner, db, initial) {
+export async function appVolumes(
+  root,
+  bin,
+  app,
+  owner,
+  db,
+  initial,
+  registerService,
+) {
   const namespace = "fixture-apps",
     name = artifactResourceName(app),
     claim = diskClaimName(app);
@@ -141,6 +149,7 @@ export async function appVolumes(root, bin, app, owner, db, initial) {
       createNamespacedService: async ({ body }) => {
         body.metadata.uid = randomUUID();
         services.set(body.metadata.name, structuredClone(body));
+        await registerService?.(body.metadata.name + "." + namespace + ".svc");
         return body;
       },
       deleteNamespacedService: async ({ name, body }) => {

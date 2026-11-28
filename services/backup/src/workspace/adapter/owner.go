@@ -48,7 +48,7 @@ func names(dir string, allowRelays bool) ([]string, error) {
 		if allowRelays && (n == ".fleet-client" || n == ".ssh-agent") {
 			continue
 		}
-		if (!uuid.MatchString(n) && n != "shared") || !entry.IsDir() {
+		if (!uuid.MatchString(n) && n != "shared" && !(allowRelays && n == partialUploads)) || !entry.IsDir() {
 			return nil, invalid
 		}
 		result = append(result, n)
@@ -59,37 +59,85 @@ func names(dir string, allowRelays bool) ([]string, error) {
 	return result, nil
 }
 
-// Catalog UUIDs, including every teammate with an empty workspace, are authoritative.
-func teammateIDs(p string) ([]string, error) {
-	f, err := os.Open(filepath.Join(p, "everything", "agents.rows"))
+// Walk the service catalog's length-delimited rows within the codec's size and entry limits.
+func readRows(file string, visit func([]byte) error) error {
+	f, err := os.Open(file)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
 	r := bufio.NewReader(f)
-	ids := make([]string, 0)
-	for {
+	for count := 0; ; count++ {
 		var n uint32
-		err = binary.Read(r, binary.BigEndian, &n)
+		err := binary.Read(r, binary.BigEndian, &n)
 		if err == io.EOF {
-			break
+			return nil
 		}
-		if err != nil || n < 1 || n > 16<<20 || len(ids) >= model.MaxEntries {
-			return nil, invalid
-		}
-		var row struct {
-			ID string `json:"id"`
+		if err != nil || n < 1 || n > 16<<20 || count >= model.MaxEntries {
+			return invalid
 		}
 		data := make([]byte, n)
-		if _, err = io.ReadFull(r, data); err != nil {
-			return nil, err
+		if _, err := io.ReadFull(r, data); err != nil {
+			return err
 		}
+		if err := visit(data); err != nil {
+			return err
+		}
+	}
+}
+
+// Catalog UUIDs, including every teammate with an empty workspace, are authoritative.
+func teammateIDs(p string) ([]string, error) {
+	var ids []string
+	err := readRows(filepath.Join(p, "everything", "agents.rows"), func(data []byte) error {
+		var row struct{ ID string }
 		if json.Unmarshal(data, &row) != nil || !uuid.MatchString(row.ID) {
-			return nil, invalid
+			return invalid
 		}
 		ids = append(ids, row.ID)
+		return nil
+	})
+	return ids, err
+}
+
+var attachmentName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+// Check published references against a private copied tree, where Copy has already rejected
+// links and special files. Unfinished uploads from older archives are discarded by the catalog.
+func verifyAttachments(p, tree string) error {
+	return readRows(filepath.Join(p, "everything", "attachments.rows"), func(data []byte) error {
+		var row struct {
+			ID, Path, Status string
+			Agent            string `json:"agent_id"`
+			Size             *int64
+		}
+		if json.Unmarshal(data, &row) != nil {
+			return invalid
+		}
+		if row.Status == "uploading" {
+			return nil
+		}
+		name := filepath.Base(row.Path)
+		if row.Status != "ready" || row.Size == nil || !uuid.MatchString(row.ID) || !uuid.MatchString(row.Agent) || !attachmentName.MatchString(name) {
+			return invalid
+		}
+		rel := filepath.Join(row.Agent, "attachments", row.ID, name)
+		if row.Path != "/workspace/"+rel {
+			return invalid
+		}
+		info, err := os.Lstat(filepath.Join(tree, rel))
+		if err != nil || !info.Mode().IsRegular() || info.Size() != *row.Size {
+			return errors.New("a saved attachment file is missing or incomplete")
+		}
+		return nil
+	})
+}
+
+func copySaved(ctx context.Context, projection, source, target string, ids []string) error {
+	if err := Copy(ctx, source, target, ids); err != nil {
+		return err
 	}
-	return ids, nil
+	return verifyAttachments(projection, target)
 }
 
 func syncDirs(paths ...string) error {
@@ -144,9 +192,9 @@ func (o Owner) resolve(ctx context.Context, id string, commit bool) error {
 	if json.Unmarshal(b, &j) != nil || j.ID != id {
 		return invalid
 	}
-	for _, ls := range [][]string{j.Old, j.New} {
+	for i, ls := range [][]string{j.Old, j.New} {
 		for _, name := range ls {
-			if name != "shared" && !uuid.MatchString(name) {
+			if name != "shared" && !uuid.MatchString(name) && !(i == 0 && name == partialUploads) {
 				return invalid
 			}
 		}
@@ -229,7 +277,7 @@ func (o Owner) inspect(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	defer volume.RemoveStage(tmp)
-	ids := slices.DeleteFunc(ls, func(s string) bool { return s == "shared" })
+	ids := slices.DeleteFunc(ls, func(s string) bool { return s == "shared" || s == partialUploads })
 	tree := filepath.Join(tmp, "workspaces")
 	if err = Copy(ctx, o.Volume, tree, ids); err != nil {
 		return nil, err
@@ -301,7 +349,7 @@ func (o Owner) Apply(ctx context.Context, verb string, in Operation) (any, error
 	tree := filepath.Join(p, "workspaces")
 	switch verb {
 	case "capture":
-		return nil, Copy(ctx, o.Volume, tree, ids)
+		return nil, copySaved(ctx, p, o.Volume, tree, ids)
 	case "validate", "stage":
 		incoming, err := names(tree, false)
 		if err != nil {
@@ -313,7 +361,7 @@ func (o Owner) Apply(ctx context.Context, verb string, in Operation) (any, error
 				return nil, err
 			}
 			defer volume.RemoveStage(tmp)
-			return nil, Copy(ctx, tree, filepath.Join(tmp, "new"), ids)
+			return nil, copySaved(ctx, p, tree, filepath.Join(tmp, "new"), ids)
 		}
 		old, err := names(o.Volume, true)
 		if err != nil {
@@ -333,7 +381,7 @@ func (o Owner) Apply(ctx context.Context, verb string, in Operation) (any, error
 		if err = os.Mkdir(filepath.Join(arena, "old"), 0700); err != nil {
 			return nil, err
 		}
-		if err = Copy(ctx, tree, filepath.Join(arena, "new"), ids); err != nil {
+		if err = copySaved(ctx, p, tree, filepath.Join(arena, "new"), ids); err != nil {
 			return nil, err
 		}
 		if err = syncDirs(arena, o.Volume); err != nil {

@@ -1,4 +1,12 @@
 # Overlay for the Everything StatefulSet when this release designates a backup operator.
+podSecurityContext: { fsGroupChangePolicy: OnRootMismatch }
+args: [node, build/backup/bootstrap/saved-state-host.js]
+ports:
+  backup-settings: { containerPort: 8084, servicePort: 8084, serviceName: backup-settings, publishNotReadyAddresses: true }
+probes:
+  startup: { httpGet: { port: backup-settings } }
+  readiness: { httpGet: { port: backup-settings } }
+  liveness: { httpGet: { port: backup-settings } }
 env:
   BACKUP_WORKSPACE_CONTROL: /run/backup/private/workspace-writers.sock
   BACKUP_FLEET_CONTROL: /run/fleet-definitions/private/control.sock

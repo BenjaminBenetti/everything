@@ -23,10 +23,14 @@ import { nativeRegistry } from "../fixture/native-registry.mjs";
 import { nativeObserve } from "../fixture/native-observe.mjs";
 import { nativeRealm } from "../fixture/native-realm.mjs";
 import { fleetDefinitions } from "../fixture/fleet-definitions.mjs";
-import { fixtureRuntimeFence } from "../fixture/runtime-fence.mjs";
+import { stockNetwork } from "../fixture/stock-network.mjs";
+import { createInterface } from "node:readline";
+import { runtimeFixture } from "../fixture/runtime-fence.mjs";
 import { appVolumes } from "../fixture/release-apps.mjs";
 import { secretSite } from "../../../../../services/artifact/src/backup/test/secret-api-fixture.ts";
 import { createApplicationDatabase } from "../../../../../services/everything/build/persistence/factory/application-database.js";
+import { AppDatabases } from "../../../../../services/artifact/build/backup/adapter/app-databases.js";
+import { createArtifactDataDatabase } from "../../../../../services/artifact/build/database/factory/artifact-data-database.js";
 import { createArtifactDatabase } from "../../../../../services/artifact/build/persistence/factory/artifact-database.js";
 import { FileContentStore } from "../../../../../services/artifact/build/content/service/file-content-store.js";
 import {
@@ -159,12 +163,16 @@ test(
       app = randomUUID(),
       staticApp = randomUUID(),
       mate = randomUUID(),
+      message = randomUUID(),
+      attachment = randomUUID(),
+      partial = randomUUID(),
       grant = randomUUID(),
       valueId = randomUUID(),
       webhook = newAppApiKey(),
       key = randomBytes(32).toString("base64url"),
       txFixture = randomBytes(32).toString("hex");
-    let file, refs, sourcePassword;
+    const download = join(root, "operator-download.evb");
+    let archiveHash, refs, sourcePassword;
     const payload = Buffer.from("published stylesheet with its original bytes"),
       h = digest(payload);
     try {
@@ -191,6 +199,7 @@ test(
             "testing/backup/src/installation/fixture/release-worker.go",
           ),
         ],
+        ["helper", "./src/application/bootstrap"],
         ["workspace", "./src/application/workspaces"],
         ["observe-supervisor", "./src/application/observe"],
         ["assets", "./src/application/assets"],
@@ -199,8 +208,10 @@ test(
           cwd: join(repo, "services/backup"),
         });
       for (const site of ["source", "destination"]) {
+        if (site === "destination")
+          await assert.rejects(stat(join(root, "source")), { code: "ENOENT" });
         const dir = join(root, site);
-        await mkdir(dir);
+        await mkdir(dir, { mode: 0o700 });
         const env = {
           PATH: process.env.PATH,
           LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
@@ -210,7 +221,14 @@ test(
           PGUSER: "bootstrap",
           PGDATABASE: "postgres",
         };
-        const pg = (tool, args) => run(tool, args, { env });
+        const pg = (tool, args) =>
+          run(tool, args, {
+            env: {
+              ...env,
+              LD_LIBRARY_PATH:
+                process.env.FIXTURE_PG_LIBRARY_PATH ?? env.LD_LIBRARY_PATH,
+            },
+          });
         const pgData = join(dir, "pg");
         const databaseUrl = (name) =>
           "postgresql://" + name + "@" + site + ".invalid:34876/" + name;
@@ -221,7 +239,10 @@ test(
           telemetry,
           realm,
           fleet,
-          closeRuntimeFence,
+          runtime,
+          network,
+          readerAddress,
+          lock,
           settings,
           sec,
           volumes;
@@ -231,7 +252,7 @@ test(
             env: { ...env, ...extra },
             stdio: ["ignore", "ignore", "pipe"],
           });
-          if (args[0] === "helper")
+          if (bin === join(root, "helper"))
             child.stderr.on("data", (d) => {
               for (const line of String(d).split("\n"))
                 if (line.startsWith("fixture activation:"))
@@ -342,6 +363,20 @@ test(
               (original ? "890" : "300") +
               ",true);",
           );
+          const appData = createArtifactDataDatabase(
+            {
+              databaseUrl: databaseUrl("artifact"),
+              databasePassword: "fixture",
+            },
+            "artifact_data",
+          );
+          appData.setOptions({ host: dir });
+          await appData.initialize();
+          try {
+            await new AppDatabases(appData, artifacts).inspect();
+          } finally {
+            await appData.destroy();
+          }
           for (const p of [
             "jobs",
             "owners",
@@ -355,6 +390,32 @@ test(
           ])
             await mkdir(join(dir, p), { recursive: true, mode: 0o700 });
           await writeFile(join(dir, "workspace", mate, "note"), site);
+          const attached = join(mate, "attachments", attachment, "note.txt");
+          await mkdir(join(dir, "workspace", dirname(attached)), {
+            recursive: true,
+          });
+          await writeFile(join(dir, "workspace", attached), site);
+          await everything.query(
+            "INSERT INTO messages(id,agent_id,role,text) VALUES($1,$2,'user','saved message')",
+            [message, mate],
+          );
+          await everything.query(
+            "INSERT INTO attachments(id,agent_id,message_id,position,name,size,input_size,received,status,kind,media_type,path,updated_at) VALUES($1,$2,$3,0,'note.txt',$4,$4,$4,'ready','text','text/plain',$5,now())",
+            [attachment, mate, message, site.length, "/workspace/" + attached],
+          );
+          await everything.query(
+            "INSERT INTO attachments(id,agent_id,name,size,input_size,received,status,path,updated_at) VALUES($1,$2,'partial.txt',8,8,2,'uploading',$3,now())",
+            [
+              partial,
+              mate,
+              "/workspace/" + mate + "/attachments/" + partial + "/partial.txt",
+            ],
+          );
+          await mkdir(join(dir, "workspace/.attachment-uploads"));
+          await writeFile(
+            join(dir, "workspace/.attachment-uploads", partial + ".part"),
+            "partial",
+          );
           const content = new FileContentStore(join(dir, "content"));
           const siteBody = original ? payload : Buffer.from("prior target");
           await content.write(
@@ -424,6 +485,7 @@ test(
           );
           await mkdir(dirname(sentinel), { recursive: true });
           await writeFile(sentinel, site);
+          network = await stockNetwork(dir);
           volumes = await appVolumes(
             dir,
             join(root, "driver"),
@@ -431,6 +493,7 @@ test(
             person,
             artifacts,
             site + " disk",
+            (name) => network.publish(name, readerAddress),
           );
           const sockets = join(dir, "owners"),
             jobs = join(dir, "jobs");
@@ -449,7 +512,19 @@ test(
           );
           if (original) sourcePassword = realm.password;
           fleet = await fleetDefinitions(dir, site);
-          closeRuntimeFence = await fixtureRuntimeFence(dir);
+          await mkdir(jobs, { mode: 0o700, recursive: true });
+          runtime = await runtimeFixture(
+            dir,
+            everything,
+            join(dir, "workspace", mate, "note"),
+            realm,
+            local,
+            site,
+          );
+          lock = everything.createQueryRunner();
+          await lock.connect();
+          await lock.query("SELECT pg_advisory_lock(923716)");
+
           for (const store of [
             "everything",
             "artifacts",
@@ -514,33 +589,83 @@ test(
             "realm",
           ])
             await waitFor(join(sockets, store, "private", "owner.sock"));
-          start(
-            join(root, "driver"),
-            [
-              "helper",
-              dir,
-              volumes.url,
-              volumes.reader,
-              telemetry.url,
-              registry.admission.control,
-              realm.admission.control,
-            ],
-            {
-              FIXTURE_ASSET_TOKEN: txFixture,
-              FIXTURE_DISK_TOKEN: volumes.key,
-              FIXTURE_OBSERVE_TOKEN: telemetry.token,
-              FIXTURE_IMAGES_ADMISSION: registry.admission.token,
-              FIXTURE_REALM_ADMISSION: realm.admission.token,
-            },
+          for (const store of ["images", "content"]) {
+            const proc = spawn(join(root, "driver"), ["hosted", dir, store], {
+              env: { FIXTURE_ASSET_TOKEN: txFixture },
+              stdio: ["ignore", "pipe", "inherit"],
+            });
+            children.push(proc);
+            const lines = createInterface({ input: proc.stdout });
+            const [address] = await once(lines, "line");
+            lines.close();
+            await network.route(
+              "backup-" + store,
+              8096,
+              address,
+              store,
+              txFixture,
+            );
+          }
+          await network.route(
+            "artifact",
+            8081,
+            volumes.url,
+            "disks",
+            volumes.key,
           );
-          await waitFor(join(dir, "helper.sock"));
+          readerAddress = await network.route("reader", 8097, volumes.reader);
+          await network.route(
+            "backup-telemetry",
+            8096,
+            telemetry.url,
+            "telemetry",
+            telemetry.token,
+          );
+          for (const [name, gate] of [
+            ["images", registry.admission],
+            ["realm", realm.admission],
+          ]) {
+            await network.route(
+              "backup-admission-" + name,
+              8098,
+              gate.control,
+              "admission-" + name,
+              gate.token,
+            );
+          }
+          const socket = join(dir, "private", "helper.sock");
+          start(join(root, "helper"), [], {
+            ...network.env,
+            BACKUP_HOSTED_OWNERS: "stock",
+            BACKUP_APP_NAMESPACE: "fixture-apps",
+            BACKUP_OBSERVE_PROFILE: "enabled",
+            BACKUP_STAGING: jobs,
+            BACKUP_JOURNAL: join(dir, "decisions"),
+            BACKUP_OWNERS: sockets,
+            BACKUP_SOCKET: socket,
+          });
+          await waitFor(socket);
           settings = await settingsRequests(
-            join(dir, "helper.sock"),
+            socket,
             site + ".invalid",
-            person,
+            realm.extra,
+            runtime,
           );
+          assert.equal((await settings.status()).phase, "idle");
           if (original) {
-            file = await settings.export(key);
+            const active = await runtime.active();
+            const file = await settings.export(key);
+            await writeFile(download, file, { mode: 0o600, flag: "wx" });
+            archiveHash = digest(file);
+            assert.equal(await runtime.exitSignal(active), "SIGKILL");
+            assert.equal(
+              (
+                await everything.query("SELECT name FROM agents WHERE id=$1", [
+                  mate,
+                ])
+              )[0].name,
+              site,
+            );
             await telemetry.ready();
             await telemetry.append("after export");
             appSql(
@@ -565,11 +690,55 @@ test(
               [appApiKeyHash(later), app],
             );
           }
+          const file = await readFile(download);
+          assert.equal(digest(file), archiveHash);
           const approval = await settings.preview(file, key);
+          const staleWriter = await runtime.active();
+          fleet.conflictOnce(() => runtime.restartHeld());
           await settings.replace(approval);
           await settings.wait("restored");
-          settings.close();
+          assert.equal(await runtime.exitSignal(staleWriter), "SIGKILL");
+          assert.equal(fleet.conflicts(), 1);
+          assert.deepEqual(
+            await everything.query("SELECT owner_id FROM browser_sessions"),
+            [{ owner_id: realm.extra }],
+          );
+          await lock.query("SELECT pg_advisory_unlock(923716)");
+          await writeFile(join(dir, "allow-stale"), "");
+          await delay(150);
+          assert.equal(
+            (
+              await everything.query("SELECT name FROM agents WHERE id=$1", [
+                mate,
+              ])
+            )[0].name,
+            "source",
+          );
+          await settings.close();
           settings = undefined;
+          const [saved] = await everything.query(
+            "SELECT a.path,a.size,m.text FROM attachments a JOIN messages m ON a.message_id=m.id WHERE a.id=$1 AND a.agent_id=$2",
+            [attachment, mate],
+          );
+          assert.deepEqual(saved, {
+            path: "/workspace/" + attached,
+            size: 6,
+            text: "saved message",
+          });
+          assert.equal(
+            await readFile(join(dir, saved.path.slice(1)), "utf8"),
+            "source",
+          );
+          assert.deepEqual(
+            await everything.query("SELECT id FROM attachments WHERE id=$1", [
+              partial,
+            ]),
+            [],
+          );
+          await assert.rejects(
+            stat(join(dir, "workspace/.attachment-uploads")),
+            { code: "ENOENT" },
+          );
           assert.deepEqual(await buffer(await content.open(h)), payload);
           assert.equal(
             await readFile(join(volumes.active(), "user.txt"), "utf8"),
@@ -715,7 +884,9 @@ test(
               await exited;
             }
           }
-          await closeRuntimeFence?.();
+          await runtime?.close();
+          await lock?.release();
+          await network?.close();
           await fleet?.close();
           await realm?.close();
           await registry?.close();
@@ -726,6 +897,7 @@ test(
           if (pgOnline)
             pg("pg_ctl", ["-D", pgData, "-m", "fast", "-w", "stop"]);
         }
+        await rm(dir, { recursive: true });
       }
     } finally {
       await rm(root, { recursive: true, force: true });

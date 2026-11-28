@@ -1,5 +1,6 @@
 import { PostgresCatalog } from "@everything/persistence/backup";
-import type { DataSource } from "typeorm";
+import { Not, type DataSource } from "typeorm";
+import { SessionEntity } from "../../session/schema/session-entity.js";
 import { hkdfSync } from "node:crypto";
 import { SessionCipher } from "@everything/security/session-cipher";
 import { transferKey, transferProvider } from "./portable-credentials.js";
@@ -32,6 +33,7 @@ export function releaseCatalog(
   operation: string,
   text: string | undefined,
   installationKey: string,
+  localSession?: string,
 ) {
   const local = new SessionCipher(installationKey);
   const portable = text ? portableCipher(text) : undefined;
@@ -44,10 +46,26 @@ export function releaseCatalog(
     {
       migrations: "everything_migrations",
       exclude: ["browser_sessions"],
+      ...(localSession
+        ? {
+            localReset: {
+              table: "browser_sessions",
+              async clearOthers(runner) {
+                await runner.manager
+                  .getRepository(SessionEntity)
+                  .delete({ tokenHash: Not(localSession) });
+              },
+            },
+          }
+        : {}),
       tables: [
         { name: "agents" },
         { name: "messages", sequence: "sequence" },
-        { name: "attachments" },
+        {
+          name: "attachments",
+          // An unfinished upload has no published message attachment or durable file contract.
+          savedRecord: (doc) => JSON.parse(doc).status !== "uploading",
+        },
         { name: "general_settings" },
         { name: "workspace_interactions" },
         { name: "updates", sequence: "sequence" },

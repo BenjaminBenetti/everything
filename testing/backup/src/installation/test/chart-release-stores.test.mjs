@@ -24,6 +24,8 @@ function render(telemetry) {
         "--set",
         "services.openobserve.enabled=" + telemetry,
         "--show-only",
+        "templates/ingress.yaml",
+        "--show-only",
         "templates/workloads.yaml",
         "--show-only",
         "templates/services.yaml",
@@ -59,6 +61,31 @@ test("rendered owner profiles and ordinary registry, realm and telemetry routes"
       enabled ? "enabled" : "disabled",
     );
     assert.equal(!!mount(helper, "backup-peer-telemetry"), enabled);
+    assert.deepEqual(everything.containers[0].args, [
+      "node",
+      "build/backup/bootstrap/saved-state-host.js",
+    ]);
+    assert.equal(
+      everything.containers[0].livenessProbe.httpGet.port,
+      "backup-settings",
+    );
+    assert.equal(
+      docs.find(
+        (d) => d.kind === "Service" && d.metadata.name === "backup-settings",
+      ).spec.publishNotReadyAddresses,
+      true,
+    );
+    const paths = docs.find(
+      (d) => d.kind === "Ingress" && d.metadata.name === "fixture",
+    ).spec.rules[0].http.paths;
+    assert.equal(
+      paths.find((p) => p.path === "/v1/settings/backup").backend.service.name,
+      "backup-settings",
+    );
+    assert.equal(
+      paths.find((p) => p.path === "/v1").backend.service.name,
+      "everything",
+    );
     assert.equal(
       mount(everything.containers[0], "workspace-maintenance"),
       "/workspace-maintenance",

@@ -168,14 +168,17 @@ export class WorkspaceWriterGate {
   }
   async load() {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    let saved: string;
     try {
-      this.plan = JSON.parse(await readFile(join(this.dir, "hold"), "utf8"));
-      if (!this.plan || !tx.test(this.plan.id))
-        throw new Error("Invalid workspace maintenance state.");
-      await this.reconcile.park();
+      saved = await readFile(join(this.dir, "hold"), "utf8");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw e;
     }
+    this.plan = JSON.parse(saved);
+    if (!this.plan || !tx.test(this.plan.id))
+      throw new Error("Invalid workspace maintenance state.");
+    await this.reconcile.park();
   }
   private async save(plan: Plan) {
     const path = join(this.dir, "hold"),

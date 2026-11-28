@@ -1,44 +1,87 @@
 // Browser transport into the real private Settings Fastify routes. The password grant and session
 // resolver are local synthetic identities. No TCP listener, provider or real cookie is needed.
-import { backupRequest } from "../../../../../services/ui/src/backup/adapter/backup-requests.ts";
+import {
+  backupRequest,
+  readBackupStatus,
+} from "../../../../../services/ui/src/backup/adapter/backup-requests.ts";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { createHttpApplication } from "../../../../../services/everything/build/application/factory/http-application.js";
 
-export async function settingsRequests(socket, hostname, subject) {
+export async function settingsRequests(socket, hostname, subject, native) {
   const origin = "https://" + hostname;
-  const auth = { username: "fixture", password: "synthetic" };
-  const app = await createHttpApplication({
-    publicOrigin: origin,
-    chatGptRedirectUri: origin + "/callback",
-    sessions: {
-      resolve: async (handle) =>
-        handle === "local-browser"
-          ? {
-              profile: { subject, displayName: "Fixture" },
-              accessToken: "fixture",
-            }
-          : undefined,
-    },
-    backup: {
-      socket,
-      operator: subject,
-      authentication: {
-        authenticate: async (input) => {
-          assert.deepEqual(input, auth);
-          return { profile: { subject }, refreshToken: "temporary" };
-        },
-        revoke: async () => {},
+  const auth = native?.credentials ?? {
+    username: "fixture",
+    password: "synthetic",
+  };
+  let app,
+    address,
+    handle = "local-browser";
+  if (native) {
+    handle = (await native.signIn()).handle;
+    address = native.address();
+    const other = (await native.memberSignIn()).handle;
+    for (const restricted of [
+      { origin, cookie: "__Host-everything-session=" + other },
+      {
+        origin: "https://another.invalid",
+        cookie: "__Host-everything-session=" + handle,
       },
-    },
-    apiDocumentation: { publish() {} },
-    readiness: async () => true,
-  });
+      {
+        origin,
+        authorization: "Bearer fixture",
+        cookie: "__Host-everything-session=" + handle,
+      },
+    ]) {
+      assert.equal(
+        (
+          await fetch(address + "/v1/settings/backup/status", {
+            method: "POST",
+            headers: restricted,
+          })
+        ).status,
+        403,
+      );
+    }
+    assert.equal((await fetch(address + "/health/ready")).status, 200);
+  } else
+    app = await createHttpApplication({
+      publicOrigin: origin,
+      chatGptRedirectUri: origin + "/callback",
+      sessions: {
+        resolve: async (handle) =>
+          handle === "local-browser"
+            ? {
+                profile: { subject, displayName: "Fixture" },
+                accessToken: "fixture",
+              }
+            : undefined,
+      },
+      backup: {
+        socket,
+        operator: subject,
+        authentication: {
+          authenticate: async (input) => {
+            assert.deepEqual(input, auth);
+            return { profile: { subject }, refreshToken: "temporary" };
+          },
+          revoke: async () => {},
+        },
+      },
+      apiDocumentation: { publish() {} },
+      readiness: async () => true,
+    });
   const realFetch = globalThis.fetch;
-  const headers = { origin, cookie: "__Host-everything-session=local-browser" };
+  const headers = { origin, cookie: "__Host-everything-session=" + handle };
   globalThis.fetch = async (url, init) => {
-    assert.ok(url.startsWith("/v1/settings/backup/"));
+    if (typeof url !== "string" || !url.startsWith("/v1/settings/backup/"))
+      return realFetch(url, init);
     assert.equal(init.credentials, "same-origin");
+    if (address)
+      return realFetch(address + url, {
+        ...init,
+        headers: { ...headers, ...init.headers },
+      });
     const r = await app.inject({
       method: init.method,
       url,
@@ -62,28 +105,69 @@ export async function settingsRequests(socket, hostname, subject) {
   }
   async function wait(phase) {
     for (let i = 0; i < 400; i++) {
-      const r = await post("status", undefined, 200);
-      const status = await r.json();
+      let status;
+      try {
+        status = await readBackupStatus();
+      } catch (error) {
+        if (!(error instanceof TypeError) || !native) throw error;
+        await delay(35);
+        continue;
+      }
+      // Fastify may answer 503 while closing. Match the UI's bounded test polling across
+      // the deliberate controller restart, while requiring the same authorized session.
+      if (native && phase === "restored" && status === "unavailable") {
+        await delay(35);
+        continue;
+      }
+      assert.equal(typeof status, "object", "Settings status " + status);
+      assert.notEqual(
+        status.phase,
+        "unavailable",
+        "unavailable owner " + status.store,
+      );
       if (status.phase === phase) return status;
       assert.ok(
         !["failed", "recovery-required"].includes(status.phase),
-        "unexpected " + status.phase + " " + status.reason,
+        "unexpected " +
+          status.phase +
+          " " +
+          status.reason +
+          " " +
+          (status.store ?? ""),
       );
       await delay(35);
     }
     throw new Error("Timed out waiting for " + phase);
   }
   return {
+    status: async () => (await post("status", undefined, 200)).json(),
     async export(key) {
       await post("export", { ...auth, recoveryKey: key });
       await wait("download");
-      const file = await app.inject({
+      const download = {
         method: "POST",
-        url: "/v1/settings/backup/download",
         headers: {
           ...headers,
           "content-type": "application/x-www-form-urlencoded",
         },
+      };
+      if (address) {
+        const response = await realFetch(
+          address + "/v1/settings/backup/download",
+          { ...download, body: "" },
+        );
+        assert.equal(response.status, 200);
+        assert.match(
+          response.headers.get("content-disposition"),
+          /everything\.evb/,
+        );
+        const bytes = Buffer.from(await response.arrayBuffer());
+        await post("cancel");
+        return bytes;
+      }
+      const file = await app.inject({
+        ...download,
+        url: "/v1/settings/backup/download",
         payload: "",
       });
       assert.equal(file.statusCode, 200);
@@ -114,7 +198,7 @@ export async function settingsRequests(socket, hostname, subject) {
     cancel: () => post("cancel"),
     close: () => {
       globalThis.fetch = realFetch;
-      return app.close();
+      return app?.close();
     },
   };
 }

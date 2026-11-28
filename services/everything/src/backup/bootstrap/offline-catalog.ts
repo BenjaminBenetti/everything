@@ -52,8 +52,8 @@ async function main() {
       {
         store: "everything",
         db,
-        catalog: (op, key) =>
-          releaseCatalog(db, true, op, key, installationKey),
+        catalog: (op, key, localSession) =>
+          releaseCatalog(db, true, op, key, installationKey, localSession),
       },
       process.env.BACKUP_OWNERS ?? "/run/backup-owners",
       process.env.BACKUP_STAGING ?? "/backup/jobs",

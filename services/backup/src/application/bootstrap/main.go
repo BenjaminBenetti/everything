@@ -33,17 +33,24 @@ func serve() error {
 	root, socket := os.Getenv("BACKUP_STAGING"), os.Getenv("BACKUP_SOCKET")
 	driver := adapter.Driver{Sockets: os.Getenv("BACKUP_OWNERS"), Journal: os.Getenv("BACKUP_JOURNAL")}
 	if os.Getenv("BACKUP_HOSTED_OWNERS") == "stock" {
-		driver.WorkspaceWriters = filepath.Join(filepath.Dir(socket), "workspace-writers.sock")
+		driver.RuntimeSocket = filepath.Join(filepath.Dir(socket), "workspace-writers.sock")
 		driver.Hosted = make(map[string]hosted.Peer)
 		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		token, err := os.ReadFile("/run/backup-peers/disks/token")
+		peers := os.Getenv("BACKUP_PEER_DIRECTORY")
+		if peers == "" {
+			peers = "/run/backup-peers"
+		}
+		if !filepath.IsAbs(peers) {
+			return errors.New("invalid release peer directory")
+		}
+		token, err := os.ReadFile(filepath.Join(peers, "disks", "token"))
 		if err != nil {
 			return err
 		}
 		driver.Disks = &disk.Owner{Jobs: root, Journal: driver.Journal, Namespace: os.Getenv("BACKUP_APP_NAMESPACE"), Control: "http://artifact:8081", Token: string(token), Client: client}
 		clear(token)
 		for _, kind := range []string{"images", "realm"} {
-			t, e := os.ReadFile("/run/backup-peers/admission-" + kind + "/token")
+			t, e := os.ReadFile(filepath.Join(peers, "admission-"+kind, "token"))
 			if e != nil || len(t) != 64 {
 				return errors.New("invalid admission binding")
 			}
@@ -52,7 +59,7 @@ func serve() error {
 		}
 		switch os.Getenv("BACKUP_OBSERVE_PROFILE") {
 		case "enabled":
-			observeToken, err := os.ReadFile("/run/backup-peers/telemetry/token")
+			observeToken, err := os.ReadFile(filepath.Join(peers, "telemetry", "token"))
 			if err != nil || len(observeToken) != 64 {
 				return errors.New("invalid release telemetry binding")
 			}
@@ -64,7 +71,7 @@ func serve() error {
 			return errors.New("missing release telemetry profile")
 		}
 		for _, store := range []string{"content", "images"} {
-			token, err := os.ReadFile(filepath.Join("/run/backup-peers", store, "token"))
+			token, err := os.ReadFile(filepath.Join(peers, store, "token"))
 			if err != nil {
 				return err
 			}

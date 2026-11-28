@@ -20,6 +20,11 @@ of false, 0, or "" still replaces the target value.
 {{- include "stack.mergeInto" (dict "target" $service "overrides" (get .root.Values.services .name | default dict)) -}}
 {{- if and .root.Values.backup.operatorSubject (eq .name "everything") -}}
 {{- include "stack.mergeInto" (dict "target" $service "overrides" (.root.Files.Get "files/backup/storage.yaml" | fromYaml)) -}}
+{{- if $service.ingress -}}
+{{- $routes := $service.ingress -}}
+{{- if not (kindIs "slice" $routes) }}{{- $routes = list $routes }}{{- end -}}
+{{- $_ := set $service "ingress" (append $routes (dict "port" "backup-settings" "paths" (list "/v1/settings/backup"))) -}}
+{{- end -}}
 {{- $_ := set (index $service.volumes "backup-jobs").persistentVolume "size" .root.Values.backup.stagingSize -}}
 {{- $observe := include "stack.service" (dict "root" .root "name" "openobserve") | fromYaml -}}
 {{- $_ := set (index $service.sidecars "backup-helper").env "BACKUP_OBSERVE_PROFILE" (ternary "enabled" "disabled" $observe.enabled) -}}

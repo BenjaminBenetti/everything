@@ -26,4 +26,11 @@ export interface SessionRepository extends Repository<
 }
 
 /** The session use case has no need to enumerate capabilities. */
-export type SessionStore = Omit<SessionRepository, "list">;
+export type SessionStore = Omit<SessionRepository, "list"> & {
+  /** Serialize grant refresh and revocation across the ordinary and maintenance listeners. */
+  withSession?<T>(
+    scope: SessionScope,
+    id: string,
+    operation: (store: SessionStore) => Promise<T>,
+  ): Promise<T>;
+};

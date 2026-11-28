@@ -1,13 +1,17 @@
 import {
   LessThanOrEqual,
   type DataSource,
+  type EntityManager,
   type FindOptionsWhere,
 } from "typeorm";
 import {
   BaseRepository,
   type OwnerScope,
 } from "@everything/persistence/repository";
-import type { SessionRepository } from "../interface/session-repository.js";
+import type {
+  SessionRepository,
+  SessionStore,
+} from "../interface/session-repository.js";
 import type { SessionScope, StoredSession } from "../model/stored-session.js";
 import { SessionEntity } from "../schema/session-entity.js";
 
@@ -20,16 +24,36 @@ export class PostgresSessionRepository
   // Construction
   // ===========================================
 
-  /** Bind the session mapping and stable chronological ordering. */
-  constructor(database: DataSource) {
+  readonly withSession?: NonNullable<SessionStore["withSession"]>;
+
+  /** Bind the session mapping and enable database row locking for the two enrolled listeners. */
+  constructor(database: DataSource | EntityManager, shared = false) {
     super(database.getRepository(SessionEntity), {
       order: { createdAt: "ASC", id: "ASC" },
     });
+    if (shared) this.withSession = this.lockSession;
   }
 
   // ===========================================
   // Operations
   // ===========================================
+
+  /** Keep the row lock and all grant updates on the same transaction connection. */
+  private async lockSession<T>(
+    scope: SessionScope,
+    id: string,
+    operation: (store: SessionStore) => Promise<T>,
+  ): Promise<T> {
+    return this.orm.manager.transaction(async (manager) => {
+      const row = manager.getRepository(SessionEntity);
+      await row.findOne({
+        where: { ...this.scopeWhere(scope), id },
+        select: { id: true },
+        lock: { mode: "pessimistic_write" },
+      });
+      return operation(new PostgresSessionRepository(manager));
+    });
+  }
 
   /** Insert a fresh capability; no plaintext handle is written to disk. */
   async create(

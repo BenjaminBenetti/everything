@@ -176,11 +176,13 @@ export class AppDatabases implements OwnerTransfer {
       );
       for (const relation of relations) {
         if (!relation.allowed) throw new Error("Unsupported app relation.");
+        // PostgreSQL 17.12 records a native pg_attver marker even on plain CREATE TABLE.
+        // The destination generates its own marker. User-specified column options still require review.
         const columns = await r.query(
           `SELECT a.attname AS name,t.typname AS type,a.attnotnull AS required,
           a.attidentity AS identity,pg_get_expr(def.adbin,def.adrelid) AS expr,pg_get_serial_sequence($1,a.attname) AS seq,
           (t.typnamespace='pg_catalog'::regnamespace AND a.atttypmod=-1 AND a.attcollation=t.typcollation AND
-           a.attgenerated='' AND a.attacl IS NULL AND a.attoptions IS NULL AND a.attstorage=t.typstorage AND a.attcompression='' AND a.attinhcount=0) AS allowed
+           a.attgenerated='' AND a.attacl IS NULL AND NOT EXISTS (SELECT 1 FROM unnest(a.attoptions) opt WHERE opt !~ '^pg_attver=[0-9]+$') AND a.attstorage=t.typstorage AND a.attcompression='' AND a.attinhcount=0) AS allowed
           FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid LEFT JOIN pg_attrdef def ON def.adrelid=a.attrelid AND def.adnum=a.attnum WHERE a.attrelid=$1::regclass
           AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`,
           [quoted(name) + "." + quoted(relation.name)],

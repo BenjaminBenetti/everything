@@ -27,7 +27,11 @@ export interface CatalogOwner {
   db: DataSource;
   probe?: () => Promise<void>;
   /** Only capture and import pass the recovery key. Other operations never open credentials. */
-  catalog(operation: string, key?: string): OwnerTransfer;
+  catalog(
+    operation: string,
+    key?: string,
+    localSession?: string,
+  ): OwnerTransfer;
 }
 
 /** Start one chart-owned Unix endpoint. Only this container and the backup coordinator mount its
@@ -88,7 +92,17 @@ export async function serveCatalogOwner(
           typeof input.id === "string" &&
           /^[0-9a-f]{32}$/.test(input.id)
         ) {
-          const catalog = owner.catalog(op, input.key);
+          const localSession =
+            owner.store === "everything" && op === "stage"
+              ? input.session
+              : undefined;
+          if (
+            localSession !== undefined &&
+            (typeof localSession !== "string" ||
+              !/^[a-f0-9]{64}$/.test(localSession))
+          )
+            throw new Error("Invalid local session binding.");
+          const catalog = owner.catalog(op, input.key, localSession);
           if (op === "commit" || op === "abort")
             await catalog.resolve(input.id, op === "commit", input.vote);
           else if (op === "inspect") result = await catalog.inspect();

@@ -26,7 +26,11 @@ export async function fleetDefinitions(root, site) {
   ).root;
   const socket = join(root, "fleet.sock"),
     controlPath = join(root, "fleet-private", "control.sock");
+  let conflict,
+    conflicts = 0;
+  const kubeconfig = join(root, "fleet-home/.kube/config");
   const cluster = {
+    kubeconfigPaths: [kubeconfig],
     id: "cluster-" + site,
     displayName: "everything",
     namespace: "ns-" + site,
@@ -83,9 +87,17 @@ export async function fleetDefinitions(root, site) {
       Object.assign(config, next);
       return { config };
     },
-    SetFleetSettings: ({ fleet, settings }) => {
+    SetFleetSettings: async ({ fleet, settings }) => {
       assert.ok(state.fleets[fleet]);
       state.fleets[fleet].settings = settings;
+      if (conflict) {
+        const action = conflict;
+        conflict = undefined;
+        conflicts++;
+        // Another complete native definition edit wins immediately after this write.
+        state.fleets[fleet].settings = { ...settings, triggers: [] };
+        await action();
+      }
       return {};
     },
     CreateFleet: ({ name, remote }) => {
@@ -108,9 +120,9 @@ export async function fleetDefinitions(root, site) {
       requestDeserialize: (b) => i.toObject(i.decode(b)),
       responseSerialize: (v) => Buffer.from(o.encode(o.fromObject(v)).finish()),
     };
-    handlers[key] = (call, cb) => {
+    handlers[key] = async (call, cb) => {
       try {
-        cb(null, methods[key](call.request));
+        cb(null, await methods[key](call.request));
       } catch (err) {
         cb(err);
       }
@@ -126,7 +138,7 @@ export async function fleetDefinitions(root, site) {
     ),
   );
   const rpc = new FleetDefinitionRpc(socket),
-    service = new FleetDefinitionsService(rpc);
+    service = new FleetDefinitionsService(rpc, kubeconfig);
   const control = await serveFleetControl(controlPath, service);
   const snap = await service.snapshot();
   assert.ok(!JSON.stringify(snap).includes("private-worker-"));
@@ -143,6 +155,10 @@ export async function fleetDefinitions(root, site) {
     config,
     cluster,
     controlPath,
+    conflictOnce(fn) {
+      conflict = fn;
+    },
+    conflicts: () => conflicts,
     async close() {
       rpc.close();
       await new Promise((r) => control.close(r));

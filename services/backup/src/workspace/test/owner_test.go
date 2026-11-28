@@ -43,6 +43,14 @@ func TestWorkspaceOwnerRecoversPartialRename(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p, "everything", "agents.rows"), append(binary.BigEndian.AppendUint32(nil, uint32(len(row))), row...), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// A valid catalog record cannot point to a missing or truncated published file.
+	attachment := "10000000-0000-0000-0000-000000000000"
+	row = []byte(`{"id":"` + attachment + `","agent_id":"` + teammate + `","status":"ready","size":4,"path":"/workspace/` + teammate + `/attachments/` + attachment + `/file"}`)
+	put(filepath.Join(p, "everything"), "attachments.rows", string(append(binary.BigEndian.AppendUint32(nil, uint32(len(row))), row...)))
+	if _, err := o.Apply(t.Context(), "validate", in); err == nil {
+		t.Fatal("accepted a missing saved attachment")
+	}
+	put(filepath.Join(p, "everything"), "attachments.rows", "")
 	apply := func(verb string) {
 		t.Helper()
 		if _, err := o.Apply(t.Context(), verb, in); err != nil {

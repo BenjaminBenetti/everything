@@ -1,11 +1,5 @@
-import { RuntimeAdmission } from "../../backup/adapter/runtime-admission.js";
-import {
-  WorkspaceClaimWriters,
-  WorkspaceWriterGate,
-} from "../../backup/adapter/workspace-writers.js";
-import { FleetDefinitionRpc } from "../../backup/adapter/fleet-rpc.js";
-import { FleetDefinitionsService } from "../../backup/adapter/fleet-definitions.js";
-import { serveFleetControl } from "../../backup/adapter/fleet-control.js";
+import { superviseWorkspaceWrites } from "../../backup/adapter/workspace-retirement.js";
+import { ordinaryDatabaseClient } from "../../backup/adapter/saved-state-writers.js";
 import { FileSystemWorkspaceImageContent } from "../../workspace/adapter/file-system-workspace-image-content.js";
 import { WorkspaceImageContentService } from "../../workspace/service/workspace-image-content-service.js";
 import { KeycloakPasswordAuthentication } from "@everything/security/password-grant";
@@ -122,7 +116,9 @@ async function main(): Promise<void> {
     audience: config.audience,
     resolveIdentity: appIdentity,
   });
-  const database = createApplicationDatabase(config);
+  const supervised = process.env.BACKUP_SUPERVISED === "1";
+  const superviseWorkspaces = supervised ? superviseWorkspaceWrites() : undefined;
+  const database = createApplicationDatabase(config, supervised ? ordinaryDatabaseClient : undefined);
   await database.initialize();
   await database.runMigrations();
   const sshKeys = new PostgresSshKeyRepository(database);
@@ -187,6 +183,7 @@ async function main(): Promise<void> {
         },
       ),
   );
+  await superviseWorkspaces?.(workspaces);
   const artifactGateway = new HttpArtifactGateway(
     {
       url: config.artifactService.url,
@@ -229,6 +226,7 @@ async function main(): Promise<void> {
         reason: error instanceof Error ? error.message : "unknown",
       }),
     { ...process.env, SSH_AUTH_SOCK: sshAgentHostSocket },
+    !supervised,
   );
   await fleetClientAddress?.prepare();
   const inference = new PiInferenceRuntimeFactory(
@@ -314,15 +312,7 @@ async function main(): Promise<void> {
     reportWarning("Scheduled jobs couldn't be checked; checking will retry."),
   );
   jobs = new JobService(agents, jobRepository, jobRuns);
-  // A startup during durable maintenance defers interrupted-run recovery until the
-  // chosen database generation is available and before admitting new work.
-  let recoveredRuns = false;
-  async function recoverRuns() {
-    if (!recoveredRuns) {
-      await jobScheduler.recover();
-      recoveredRuns = true;
-    }
-  }
+  await jobScheduler.recover();
   const voice = await createVoiceRuntime(config.voice, agents, (message) =>
     reportWarning(message),
   );
@@ -330,12 +320,7 @@ async function main(): Promise<void> {
     config,
     verifier,
   );
-  const admission =
-    config.backup && process.env.BACKUP_WORKSPACE_CONTROL
-      ? new RuntimeAdmission()
-      : undefined;
   const app = await createHttpApplication({
-    ...(admission ? { runtimeAdmission: admission } : {}),
     ...(config.backup
       ? { backup: { ...config.backup, authentication: passwordAuthentication } }
       : {}),
@@ -395,7 +380,7 @@ async function main(): Promise<void> {
     telemetry: createTelemetryReader(config.telemetry),
     verifier,
     sessions: new SessionService(
-      new PostgresSessionRepository(database),
+      new PostgresSessionRepository(database, supervised),
       passwordAuthentication,
       new SessionCipher(config.sessionEncryptionKey),
     ),
@@ -462,52 +447,13 @@ async function main(): Promise<void> {
     // Last, so what shutting down recorded is exported too, within the export deadline.
     await activeTelemetry()?.shutdown();
   });
-  if (admission && process.env.BACKUP_WORKSPACE_CONTROL) {
-    const gate = new WorkspaceWriterGate(
-      new WorkspaceClaimWriters(
-        workspaceClients.apps,
-        workspaceClients.core,
-        config.workspacePods.namespace,
-        config.workspacePods.claimName,
-      ),
-      {
-        async park() {
-          await Promise.all([workspaces.park(), admission.park()]);
-        },
-        beforeResume: recoverRuns,
-        unpark() {
-          workspaces.unpark();
-          admission.unpark();
-        },
-      },
-      "/workspace-maintenance/private",
-    );
-    await gate.load();
-    if (!gate.held) await recoverRuns();
-    const endpoint = await gate.serve(process.env.BACKUP_WORKSPACE_CONTROL);
-    app.addHook("onClose", async () => {
-      endpoint.close();
-    });
-  } else await recoverRuns();
-  if (config.backup && process.env.BACKUP_FLEET_CONTROL) {
-    const rpc = new FleetDefinitionRpc(fleetHome(config.fleet.home).socket);
-    const control = await serveFleetControl(
-      process.env.BACKUP_FLEET_CONTROL,
-      new FleetDefinitionsService(rpc),
-    );
-    app.addHook("onClose", async () => {
-      control.close();
-      rpc.close();
-    });
-  }
   closeOnTermination(app);
   await app.listen({ host: "0.0.0.0", port: config.port });
-  const run = admission ? admission.periodic.bind(admission) : undefined;
-  summaries.start(run);
-  providerChecks.start(run);
-  credentialSync.start(run);
-  attachmentExpiry.start(run);
-  jobScheduler.start(run);
+  summaries.start();
+  providerChecks.start();
+  credentialSync.start();
+  attachmentExpiry.start();
+  jobScheduler.start();
   workspaces.start();
   fleet.start();
   fleetClientAddress?.start();

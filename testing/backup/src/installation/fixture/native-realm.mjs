@@ -217,6 +217,14 @@ export async function nativeRealm(dir, site, person, app, driver) {
     return {
       admission,
       endpoint,
+      oidc: {
+        issuer: origin + "/realms/everything",
+        audience: "everything-api",
+        protocolUrl: origin + "/realms/everything/protocol/openid-connect",
+        jwksUrl: origin + "/realms/everything/protocol/openid-connect/certs",
+        clientId: "everything-web",
+        clientSecret: values["everything-web"],
+      },
       token,
       password,
       extra,

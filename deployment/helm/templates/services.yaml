@@ -22,6 +22,11 @@ metadata:
   labels:
     {{- include "stack.labels" $context | nindent 4 }}
 spec:
+  {{- $publish := false }}
+  {{- range $ports }}{{- if .publishNotReadyAddresses }}{{- $publish = true }}{{- end }}{{- end }}
+  {{- if $publish }}
+  publishNotReadyAddresses: true
+  {{- end }}
   selector:
     {{- include "stack.selectorLabels" $context | nindent 4 }}
   ports:

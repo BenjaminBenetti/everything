@@ -69,7 +69,13 @@ export function BackupSettings() {
     async function refresh() {
       try {
         const status = await readBackupStatus(controller.signal);
-        if (!controller.signal.aborted) setState(status);
+        if (controller.signal.aborted) return;
+        if (watching && status === "unavailable") {
+          setError("Reconnecting to backup status…");
+        } else {
+          setState(status);
+          setError("");
+        }
       } catch {
         if (!controller.signal.aborted) setError("Couldn’t read backup status. Reopen Settings to retry.");
       } finally {
@@ -148,6 +154,7 @@ export function BackupSettings() {
       <Button variant="light" disabled={pending} onClick={() => setAction("import")}>Import</Button>
     </div>}
     {phase === "idle" && action && <>
+      <p>Saving or checking a snapshot can interrupt a running teammate, tool, or upload. Finished messages and files are kept.</p>
       <p>{action === "export" ? "Save one encrypted file. Keep the recovery key somewhere separate so you can restore it later." : "Choose a backup from this or another installation. You’ll review the replacement before restoring it."}</p>
       {action === "import" && <label className="field">Backup file<input type="file" accept=".evb,application/octet-stream" onChange={e => setFile(e.target.files?.[0])} /></label>}
       <label className="field">Recovery key<input type={action === "import" ? "password" : "text"} spellCheck={false} autoComplete="off" value={key} onChange={e => { setKey(e.target.value); setSaved(false); }} /></label>
@@ -162,12 +169,12 @@ export function BackupSettings() {
     </>}
     {state && phase === "upload" && <p role="status">Uploaded {bytes(state.received ?? 0)} of {bytes(state.size ?? 0)}. {pending ? "" : "If the upload was interrupted, discard it and select the file again."}</p>}
     {phase && steps[phase] && <p role="status">{phase === "failed" && state?.reason ? failures[state.reason] : steps[phase]}</p>}
-    {phase === "failed" && state?.store && <p>Check {groups[state.store].toLowerCase()} and the backup limits for this installation.</p>}
+    {phase === "failed" && state?.store && <p>Check {(groups[state.store] ?? "the affected storage").toLowerCase()} and the backup limits for this installation.</p>}
     {state && phase === "download" && <form method="post" action="/v1/settings/backup/download">
       <p>Your encrypted backup is ready.</p><Button type="submit">Download backup</Button>
     </form>}
     {state?.review && state.inventory && phase === "review" && <>
-      <p>Restoring replaces the platform data on this installation with the saved snapshot. Review the files and space below. Fleet workers stay on this installation.</p>
+      <p>Restoring replaces the platform data on this installation with the saved snapshot. Running work on this installation may stop. Review the files and space below. Fleet workers stay on this installation.</p>
       <table><caption>Replacement inventory · format {state.inventory.version}</caption>
         <thead><tr><th>Data</th><th>Current</th><th>From backup</th></tr></thead>
         <tbody>{Object.entries(state.inventory.stores).map(([group, counts]) => {

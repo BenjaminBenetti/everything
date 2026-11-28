@@ -18,6 +18,8 @@ export interface CatalogTable {
   name: string;
   /** Replace a transient build-source capability with an unreachable hash. */
   regenerateHash?: string;
+  /** A service may discard an unfinished operation from the saved-state projection. */
+  savedRecord?: (document: string) => boolean;
   /** Rewrap selected secret-bearing records. All other raw JSON passes through losslessly. */
   transform?: (document: string) => Promise<string>;
   /** An identity column whose high-water mark must survive deletions. */
@@ -27,6 +29,11 @@ export interface CatalogPolicy {
   tables: readonly CatalogTable[];
   exclude: readonly string[];
   migrations: string;
+  /** A destination-owned table may retain a narrowly scoped local capability during replacement. */
+  localReset?: {
+    table: string;
+    clearOthers(runner: QueryRunner): Promise<void>;
+  };
 }
 
 /** Identifiers used in SQL come from local EntitySchemas, the local policy, or the validated
@@ -142,6 +149,7 @@ export class PostgresCatalog {
               const doc = batch[0]?.doc;
               if (!doc)
                 throw new Error("Database record exceeds the supported size.");
+              if (table.savedRecord && !table.savedRecord(doc)) continue;
               await writeRecord(
                 file,
                 table.transform ? await table.transform(doc) : doc,
@@ -203,8 +211,16 @@ export class PostgresCatalog {
             // Hold all owning relations until the local coordinator commits or aborts.
             await runner.query(
               "TRUNCATE " +
-                names.map((n) => "public." + identifier(n)).join(","),
+                names
+                  .filter((n) => n !== this.policy.localReset?.table)
+                  .map((n) => "public." + identifier(n))
+                  .join(","),
             );
+            if (this.policy.localReset) {
+              if (!this.policy.exclude.includes(this.policy.localReset.table))
+                throw new Error("Invalid local reset table.");
+              await this.policy.localReset.clearOthers(runner);
+            }
           } else {
             for (const name of names) {
               if (
@@ -243,6 +259,7 @@ export class PostgresCatalog {
                 !sameNames(Object.keys(obj), columns)
               )
                 throw new Error("Database row does not match its schema.");
+              if (table.savedRecord && !table.savedRecord(document)) continue;
               args[0] = document;
               if (table.regenerateHash)
                 args[1] = randomBytes(32).toString("hex");

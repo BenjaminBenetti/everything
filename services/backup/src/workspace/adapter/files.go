@@ -10,6 +10,8 @@ import (
 	"regexp"
 )
 
+const partialUploads = ".attachment-uploads"
+
 var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 // Copy requires every saved teammate and the shared directory. Only the two known host relay
@@ -26,7 +28,7 @@ func Copy(ctx context.Context, source, target string, teammates []string) error 
 		if path.Dir(name) != "." {
 			return true, nil
 		}
-		if name == ".fleet-client" || name == ".ssh-agent" {
+		if name == ".fleet-client" || name == ".ssh-agent" || name == partialUploads {
 			return false, nil
 		}
 		if _, ok := expected[name]; !ok || !entry.IsDir() {

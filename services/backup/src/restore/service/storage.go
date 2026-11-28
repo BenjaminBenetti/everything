@@ -62,3 +62,12 @@ func validateReview(r Review, incoming codec.Inventory) error {
 	}
 	return nil
 }
+
+// The browser binding is derived by the authenticated local gateway and lives only for this
+// activation. An archive cannot designate a browser session to retain.
+type sessionBindingKey struct{}
+
+func SessionBinding(ctx context.Context) string {
+	binding, _ := ctx.Value(sessionBindingKey{}).(string)
+	return binding
+}
