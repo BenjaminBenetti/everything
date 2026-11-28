@@ -1,3 +1,10 @@
+import { PeerNamedSecrets } from "../adapter/peer-named-secrets.js";
+import { SessionCipher } from "@everything/security/session-cipher";
+import {
+  AppCredentialOwner,
+  portableAppCipher,
+} from "../adapter/app-credential-owner.js";
+import { liveSecrets } from "../adapter/secret-inventory.js";
 import { createArtifactDataDatabase } from "../../database/factory/artifact-data-database.js";
 import { AppDatabases } from "../adapter/app-databases.js";
 import { isAbsolute } from "node:path";
@@ -50,6 +57,38 @@ async function main() {
       process.env.BACKUP_OWNERS ?? "/run/backup-owners",
       process.env.BACKUP_STAGING ?? "/backup/jobs",
     );
+    if (process.env.BACKUP_SECRET_PEER) {
+      const token = process.env.BACKUP_CREDENTIAL_TOKEN,
+        secret = process.env.BACKUP_CREDENTIAL_KEY;
+      if (!token || !secret || !/^[a-f0-9]{64}$/.test(secret))
+        throw new Error("Missing credential owner configuration.");
+      const cipher = new SessionCipher(
+        Buffer.from(secret, "hex").toString("base64"),
+      );
+      const peer = new PeerNamedSecrets(
+        process.env.BACKUP_SECRET_PEER,
+        token,
+        cipher,
+      );
+      await serveCatalogOwner(
+        {
+          store: "credentials",
+          db,
+          probe: () => peer.probe(),
+          catalog: (_op, key) =>
+            new AppCredentialOwner(
+              peer,
+              () => liveSecrets(db),
+              process.env.BACKUP_CREDENTIAL_JOURNAL ??
+                "/backup/credential-journal",
+              cipher,
+              portableAppCipher(key),
+            ),
+        },
+        process.env.BACKUP_OWNERS ?? "/run/backup-owners",
+        process.env.BACKUP_STAGING ?? "/backup/jobs",
+      );
+    }
     return;
   }
   if (!directory || (operation !== "capture" && operation !== "stage"))

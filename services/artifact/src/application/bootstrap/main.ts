@@ -1,3 +1,5 @@
+import { SessionCipher } from "@everything/security/session-cipher";
+import { NamedKubernetesSecrets } from "../../backup/adapter/named-kubernetes-secrets.js";
 import type { FastifyInstance } from "fastify";
 import { createKeycloakTokenVerifier } from "@everything/security/keycloak";
 import { KeycloakClientCredentials } from "@everything/security/client-credentials";
@@ -185,7 +187,28 @@ async function main(): Promise<void> {
     credentials,
   );
 
+  const credentialKey = process.env.BACKUP_CREDENTIAL_KEY,
+    credentialToken = process.env.BACKUP_CREDENTIAL_TOKEN;
+  if (
+    Boolean(credentialKey) !== Boolean(credentialToken) ||
+    (credentialKey && !/^[0-9a-f]{64}$/.test(credentialKey))
+  )
+    throw new Error("Invalid backup credential configuration.");
   const internal = await createInternalApplication({
+    ...(credentialKey && credentialToken
+      ? {
+          backupCredentials: {
+            store: new NamedKubernetesSecrets(
+              clients.core,
+              config.cluster.artifactNamespace,
+            ),
+            token: credentialToken,
+            cipher: new SessionCipher(
+              Buffer.from(credentialKey, "hex").toString("base64"),
+            ),
+          },
+        }
+      : {}),
     verifier: createKeycloakTokenVerifier({
       jwksUrl: config.jwksUrl,
       issuer: config.issuer,

@@ -1,3 +1,7 @@
+import {
+  namedSecretController,
+  type SecretEndpoint,
+} from "../../backup/controller/named-secret-controller.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { errorHandler } from "@everything/errors/fastify";
 import { requireAuthentication } from "@everything/security/fastify";
@@ -37,6 +41,7 @@ import type { ArtifactVisibilityService } from "../../artifact/service/artifact-
 /** Use cases served by the internal API. */
 export interface InternalDependencies {
   readonly verifier: TokenVerifier;
+  readonly backupCredentials?: SecretEndpoint;
   readonly artifacts: ArtifactService;
   readonly lifecycle: ArtifactLifecycleService;
   readonly visibility: ArtifactVisibilityService;
@@ -84,6 +89,11 @@ export async function createInternalApplication(
     ajv: strictRequestValidation,
   });
   app.setErrorHandler(errorHandler);
+  const backup = dependencies.backupCredentials;
+  if (backup)
+    await app.register(async (scope) => namedSecretController(scope, backup), {
+      prefix: "/internal/backup/v1/credentials",
+    });
   await healthController(app, dependencies.readiness);
   await app.register(
     async (scope) =>

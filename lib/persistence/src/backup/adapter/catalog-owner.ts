@@ -17,8 +17,9 @@ export interface OwnerTransfer {
 }
 
 export interface CatalogOwner {
-  store: "everything" | "artifacts" | "app-databases";
+  store: "everything" | "artifacts" | "app-databases" | "credentials";
   db: DataSource;
+  probe?: () => Promise<void>;
   /** Only capture and import pass the recovery key. Other operations never open credentials. */
   catalog(operation: string, key?: string): OwnerTransfer;
 }
@@ -59,7 +60,8 @@ export async function serveCatalogOwner(
         const input = JSON.parse(Buffer.concat(parts).toString("utf8"));
         const op = req.url?.slice(1);
         let result: unknown = {};
-        if (op === "probe") {
+        if (op === "probe" && owner.probe) await owner.probe();
+        else if (op === "probe") {
           const [row] = await owner.db.query(
             "SELECT current_database() AS db, current_user AS owner, current_setting('max_prepared_transactions')::int AS slots",
           );

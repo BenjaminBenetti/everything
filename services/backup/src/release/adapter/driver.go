@@ -26,6 +26,10 @@ import (
 
 // These names are chart-owned. An archive cannot select a participant or socket.
 var owners = [...]string{"everything", "app-databases", "artifacts", "workspaces", "content", "images", "app-disks", "credentials", "realm", "fleet-definitions", "telemetry"}
+
+// Secret staging reads the destination catalog before its PostgreSQL owner takes an exclusive
+// replacement lock. Capture still writes the catalog before the dependent owners.
+var stageOwners = [...]string{"everything", "app-databases", "credentials", "artifacts", "workspaces", "content", "images", "app-disks", "realm", "fleet-definitions", "telemetry"}
 var transactionID = regexp.MustCompile("^[a-f0-9]{32}$")
 var jobName = regexp.MustCompile("^job-[0-9]+$")
 
@@ -156,10 +160,13 @@ func (d Driver) Recover(ctx context.Context) error {
 	if json.Unmarshal(raw, &j) != nil || !transactionID.MatchString(j.ID) || len(j.Participants) > len(owners) {
 		return errors.New("invalid activation journal")
 	}
-	for index, name := range j.Participants {
-		if name != owners[index] {
-			return errors.New("unknown activation participant")
-		}
+	legacy, current := true, true
+	for i, name := range j.Participants {
+		legacy = legacy && owners[i] == name
+		current = current && stageOwners[i] == name
+	}
+	if !legacy && !current {
+		return errors.New("unknown activation participant")
 	}
 	if j.Commit && len(j.Participants) != len(owners) {
 		return errors.New("incomplete commit decision")
@@ -280,7 +287,7 @@ func (d Driver) Replace(ctx context.Context, p, revision, key string) error {
 		return service.ErrState
 	}
 	j.Votes = make(map[string]string)
-	for _, name := range owners {
+	for _, name := range stageOwners {
 		j.Participants = append(j.Participants, name)
 		// The owner may prepare successfully even if its response is lost.
 		if err = d.record(j); err != nil {

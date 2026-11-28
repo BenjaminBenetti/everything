@@ -1,4 +1,7 @@
 # Keep the adapter in the pod that owns this release's existing RWO claim.
+env:
+  BACKUP_CREDENTIAL_TOKEN: { secretName: backup-peer-credentials, key: token }
+  BACKUP_CREDENTIAL_KEY: { secretName: backup-peer-credentials, key: encryption-key }
 ports:
   backup-owner: { containerPort: 8096, servicePort: 8096, serviceName: backup-content }
 volumes:

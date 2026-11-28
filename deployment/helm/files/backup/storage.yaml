@@ -10,6 +10,7 @@ volumes:
   backup-journal: { persistentVolume: { size: 16Mi } }
   backup-workspaces: { emptyDir: {} }
   backup-everything: { emptyDir: {} }
+  backup-credentials: { emptyDir: {} }
   backup-artifacts: { emptyDir: {} }
   backup-app-data: { emptyDir: {} }
   backup-no-token: { emptyDir: {} }
@@ -30,6 +31,7 @@ sidecars:
       backup-journal: /decisions
       backup-workspaces: /run/backup-owners/workspaces
       backup-everything: /run/backup-owners/everything
+      backup-credentials: /run/backup-owners/credentials
       backup-artifacts: /run/backup-owners/artifacts
       backup-app-data: /run/backup-owners/app-databases
       backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
@@ -56,6 +58,9 @@ sidecars:
     image: everything-artifact
     command: [node, build/backup/bootstrap/offline-catalog.js, serve]
     env:
+      BACKUP_SECRET_PEER: http://artifact:8081
+      BACKUP_CREDENTIAL_TOKEN: { secretName: backup-peer-credentials, key: token }
+      BACKUP_CREDENTIAL_KEY: { secretName: backup-peer-credentials, key: encryption-key }
       BACKUP_DATABASE_URL: postgresql://artifact@postgres:5432/artifact
       BACKUP_DATABASE_PASSWORD:
         {
@@ -64,6 +69,7 @@ sidecars:
         }
     volumeMounts:
       backup-jobs: /backup
+      backup-credentials: /run/backup-owners/credentials
       backup-artifacts: /run/backup-owners/artifacts
       backup-app-data: /run/backup-owners/app-databases
       backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
