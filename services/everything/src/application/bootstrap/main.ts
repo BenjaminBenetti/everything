@@ -310,7 +310,9 @@ async function main(): Promise<void> {
   const voice = await createVoiceRuntime(config.voice, agents, (message) =>
     reportWarning(message),
   );
+  const passwordAuthentication = new KeycloakPasswordAuthentication(config, verifier);
   const app = await createHttpApplication({
+    ...(config.backup ? { backup: { ...config.backup, authentication: passwordAuthentication } } : {}),
     apiDocumentation,
     keys: new SshEnabledKeys(
       new KeyService(
@@ -368,7 +370,7 @@ async function main(): Promise<void> {
     verifier,
     sessions: new SessionService(
       new PostgresSessionRepository(database),
-      new KeycloakPasswordAuthentication(config, verifier),
+      passwordAuthentication,
       new SessionCipher(config.sessionEncryptionKey),
     ),
     publicOrigin: config.publicOrigin,

@@ -432,6 +432,10 @@ services:
       OIDC_ISSUER: "{{ tpl .Values.global.publicOrigin . }}/auth/realms/{{ .Values.global.realm }}"
       OIDC_JWKS_URL: "http://keycloak:8080/auth/realms/{{ .Values.global.realm }}/protocol/openid-connect/certs"
       OIDC_AUDIENCE: everything-api
+      # Enable Settings backup routes only with a deployment-owned storage driver and the stable
+      # subject of its human operator. A private Unix socket connects the API to the helper.
+      BACKUP_OPERATOR_SUBJECT: ""
+      BACKUP_SOCKET: ""
       PUBLIC_ORIGIN: "{{ tpl .Values.global.publicOrigin . }}"
       CHATGPT_REDIRECT_URI: http://127.0.0.1:8080/v1/providers/chatgpt/callback
       OIDC_PROTOCOL_URL: "http://keycloak:8080/auth/realms/{{ .Values.global.realm }}/protocol/openid-connect"

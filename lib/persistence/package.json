@@ -22,6 +22,10 @@
     "./transaction": {
       "types": "./build/transaction/service/serializable-transaction.d.ts",
       "default": "./build/transaction/service/serializable-transaction.js"
+    },
+    "./backup": {
+      "types": "./build/backup/adapter/postgres-catalog.d.ts",
+      "default": "./build/backup/adapter/postgres-catalog.js"
     }
   },
   "scripts": {
