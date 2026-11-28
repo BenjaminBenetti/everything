@@ -226,6 +226,44 @@ test(
               "INSERT INTO artifacts(id,owner_id,slug,kind,title,description,created_by_id,created_by_name,updated_by_id,updated_by_name) VALUES($1,$2,$3,$3,$4,'',$2,'Fixture',$2,'Fixture')",
               [id, person, kind, site],
             );
+          const role = "artifact_" + app.replaceAll("-", "");
+          const appSql = (text) =>
+            pg("psql", [
+              "-XAt",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-d",
+              "artifact_data",
+              "-c",
+              text,
+            ]);
+          appSql(
+            "CREATE ROLE " +
+              role +
+              " NOLOGIN CONNECTION LIMIT 20; GRANT " +
+              role +
+              " TO artifact WITH ADMIN OPTION; CREATE SCHEMA " +
+              role +
+              " AUTHORIZATION " +
+              role,
+          );
+          const notes = role + ".notes",
+            seq = role + ".notes_id_seq";
+          appSql(
+            "SET ROLE " +
+              role +
+              "; CREATE TABLE " +
+              notes +
+              " (id bigserial PRIMARY KEY, rank bigint GENERATED ALWAYS AS IDENTITY, title text NOT NULL DEFAULT 'team''s note', active boolean DEFAULT true, created timestamptz DEFAULT now(), CONSTRAINT notes_rank_unique UNIQUE(rank)); CREATE INDEX notes_title_idx ON " +
+              notes +
+              " (title); INSERT INTO " +
+              notes +
+              " DEFAULT VALUES; SELECT setval('" +
+              seq +
+              "'," +
+              (original ? "890" : "300") +
+              ",true);",
+          );
           for (const p of [
             "jobs",
             "owners",
@@ -392,6 +430,9 @@ test(
           );
           if (original) {
             file = await settings.export(key);
+            appSql(
+              "SELECT setval('" + seq + "',1200,true); DELETE FROM " + notes,
+            );
             fleet.config.theme.name = "After export";
             fleet.state.fleets.team.settings.triggers[0].prompt = "changed";
             assert.ok(!file.includes(webhook) && !file.includes(payload));
@@ -424,6 +465,27 @@ test(
           assert.equal(
             await readFile(join(dir, "workspace", mate, "note"), "utf8"),
             "source",
+          );
+          assert.equal(
+            appSql("SELECT title FROM " + notes + " WHERE id=1"),
+            "team's note",
+          );
+          assert.equal(appSql("SELECT nextval('" + seq + "')"), "891");
+          assert.equal(
+            appSql(
+              "SELECT indexname FROM pg_indexes WHERE schemaname='" +
+                role +
+                "' AND indexname='notes_title_idx'",
+            ),
+            "notes_title_idx",
+          );
+          assert.equal(
+            appSql(
+              "INSERT INTO " +
+                notes +
+                " DEFAULT VALUES RETURNING rank,title,active,created IS NOT NULL",
+            ).split("\n")[0],
+            "2|team's note|t|t",
           );
           const [record] = await artifacts.query(
             "SELECT key_hash FROM app_api_keys WHERE artifact_id=$1 AND owner_id=$2",
@@ -481,6 +543,19 @@ test(
               " bytes, SHA-256 " +
               digest(file),
           );
+        } catch (error) {
+          if (pgOnline) {
+            const log = await readFile(join(dir, "pg.log"), "utf8");
+            const errors = log
+              .split("\n")
+              .filter((line) => line.includes("ERROR:"))
+              .slice(-4);
+            for (const line of errors)
+              t.diagnostic(
+                line.replace(/artifact_[0-9a-f]{32}/g, "fixture_schema"),
+              );
+          }
+          throw error;
         } finally {
           if (settings) await settings.close();
           for (const c of children.reverse()) {

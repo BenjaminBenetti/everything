@@ -1,4 +1,14 @@
 import {
+  quoted,
+  checkFeatures,
+  columnDefinition,
+  columnFeatures,
+  secondaryIndexes,
+  checkIndexes,
+  type AppColumn as Column,
+  type AppIndex,
+} from "./app-table-features.js";
+import {
   resolvePrepared,
   transactionVote,
 } from "@everything/persistence/backup-owner";
@@ -32,14 +42,10 @@ const types = new Set([
   "jsonb",
   "numeric",
 ]);
-interface Column {
-  name: string;
-  type: string;
-  required: boolean;
-}
 interface Table {
   name: string;
   columns: Column[];
+  indexes?: AppIndex[];
   primary?: { name: string; columns: string[] };
 }
 interface App {
@@ -47,11 +53,6 @@ interface App {
   tables: Table[];
 }
 
-function quoted(name: string) {
-  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name))
-    throw new Error("Unsupported app database identifier.");
-  return '"' + name + '"';
-}
 function transactionName(id: string) {
   if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("Invalid decision.");
   return "evb_app_data_" + id;
@@ -79,9 +80,11 @@ function checkTable(table: Table) {
   }
   for (const col of table.columns) {
     quoted(col.name);
+    checkFeatures(col);
     if (!types.has(col.type) || typeof col.required !== "boolean")
       throw new Error("Unsupported app column.");
   }
+  checkIndexes(table.indexes, table.columns);
 }
 
 /** Portable data-only subset for release-owned app schemas. A schema using a SQL program, custom
@@ -102,6 +105,7 @@ export class AppDatabases implements OwnerTransfer {
       await r.connect();
       await r.startTransaction("REPEATABLE READ");
       await r.query("SET LOCAL search_path = pg_catalog");
+      await r.query("SET LOCAL standard_conforming_strings = on");
       await r.query("SET LOCAL timezone = 'UTC'");
       await r.query("SET LOCAL lock_timeout = '5s'");
       const [identity] = await r.query(
@@ -165,27 +169,41 @@ export class AppDatabases implements OwnerTransfer {
         AND NOT c.relhasrules AND c.relacl IS NULL AND c.reloptions IS NULL
         AND c.reltablespace=0 AND c.relreplident='d' AND c.relam=(SELECT oid FROM pg_am WHERE amname='heap')) AS allowed
         FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
-        WHERE n.nspname=$1 AND NOT (c.relkind='i' AND EXISTS (
-          SELECT 1 FROM pg_index i WHERE i.indexrelid=c.oid AND i.indisprimary)) ORDER BY c.relname`,
+        WHERE n.nspname=$1 AND c.relkind<>'i' AND NOT (c.relkind='S' AND EXISTS(
+          SELECT 1 FROM pg_depend d JOIN pg_class t ON t.oid=d.refobjid AND t.relnamespace=c.relnamespace AND t.relkind='r'
+          WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype IN ('a','i') AND d.refobjsubid>0)) ORDER BY c.relname`,
         [name],
       );
       for (const relation of relations) {
         if (!relation.allowed) throw new Error("Unsupported app relation.");
         const columns = await r.query(
           `SELECT a.attname AS name,t.typname AS type,a.attnotnull AS required,
+          a.attidentity AS identity,pg_get_expr(def.adbin,def.adrelid) AS expr,pg_get_serial_sequence($1,a.attname) AS seq,
           (t.typnamespace='pg_catalog'::regnamespace AND a.atttypmod=-1 AND a.attcollation=t.typcollation AND
-           NOT a.atthasdef AND a.attidentity='' AND a.attgenerated='' AND a.attacl IS NULL AND a.attoptions IS NULL AND a.attstorage=t.typstorage AND a.attcompression='' AND a.attinhcount=0) AS allowed
-          FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid WHERE a.attrelid=$1::regclass
+           a.attgenerated='' AND a.attacl IS NULL AND a.attoptions IS NULL AND a.attstorage=t.typstorage AND a.attcompression='' AND a.attinhcount=0) AS allowed
+          FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid LEFT JOIN pg_attrdef def ON def.adrelid=a.attrelid AND def.adnum=a.attnum WHERE a.attrelid=$1::regclass
           AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`,
           [quoted(name) + "." + quoted(relation.name)],
         );
         const table: Table = {
           name: relation.name,
-          columns: columns.map((c: Column & { allowed: boolean }) => {
-            if (!c.allowed) throw new Error("Unsupported app column.");
-            return { name: c.name, type: c.type, required: c.required };
-          }),
+          columns: [],
         };
+        for (const c of columns) {
+          if (!c.allowed) throw new Error("Unsupported app column.");
+          const col: Column = {
+            name: c.name,
+            type: c.type,
+            required: c.required,
+          };
+          await columnFeatures(r, name, col, c.expr, c.identity, c.seq);
+          table.columns.push(col);
+        }
+        const indexes = await secondaryIndexes(
+          r,
+          quoted(name) + "." + quoted(table.name),
+        );
+        if (indexes.length) table.indexes = indexes;
         const primary = await r.query(
           `SELECT k.conname AS name,
           ARRAY(SELECT a.attname FROM unnest(k.conkey) WITH ORDINALITY col(num,pos)
@@ -212,7 +230,7 @@ export class AppDatabases implements OwnerTransfer {
         }
         checkTable(table);
         const unsupported = await r.query(
-          `SELECT 1 FROM pg_constraint WHERE conrelid=$1::regclass AND contype NOT IN ('n','p')
+          `SELECT 1 FROM pg_constraint WHERE conrelid=$1::regclass AND contype NOT IN ('n','p','u')
           UNION ALL SELECT 1 FROM pg_description WHERE classoid='pg_class'::regclass AND objoid=$1::regclass
           UNION ALL SELECT 1 FROM pg_seclabel WHERE classoid='pg_class'::regclass AND objoid=$1::regclass
           UNION ALL SELECT 1 FROM pg_policy WHERE polrelid=$1::regclass
@@ -223,6 +241,23 @@ export class AppDatabases implements OwnerTransfer {
         if (unsupported.length) throw new Error("Unsupported table metadata.");
         tables.push(table);
       }
+      const sequences = await r.query(
+        "SELECT relname FROM pg_class WHERE relnamespace=$1::text::regnamespace AND relkind='S' ORDER BY relname",
+        [name],
+      );
+      const matched = tables
+        .flatMap((table) =>
+          table.columns.flatMap((c) => (c.sequence ? [c.sequence.name] : [])),
+        )
+        .sort();
+      if (
+        sequences.length !== matched.length ||
+        sequences.some(
+          (seq: { relname: string }, index: number) =>
+            seq.relname !== matched[index],
+        )
+      )
+        throw new Error("Unclassified app sequence.");
       result.push({ id, tables });
     }
     return result;
@@ -373,13 +408,21 @@ export class AppDatabases implements OwnerTransfer {
             await r.query("SET LOCAL ROLE " + role);
           }
           for (const table of app.tables) {
-            const columns = table.columns.map(
-              (c) =>
-                quoted(c.name) +
-                " pg_catalog." +
-                quoted(c.type) +
-                (c.required ? " NOT NULL" : ""),
-            );
+            const schema = preview ? "pg_temp" : role;
+            const columns: string[] = [];
+            for (const c of table.columns)
+              columns.push(await columnDefinition(r, schema, c, preview));
+            for (const idx of table.indexes ?? [])
+              if (idx.constraint)
+                columns.push(
+                  "CONSTRAINT " +
+                    quoted(idx.name) +
+                    " UNIQUE " +
+                    (idx.nullsEqual ? "NULLS NOT DISTINCT " : "") +
+                    "(" +
+                    idx.columns.map(quoted).join(",") +
+                    ")",
+                );
             if (table.primary)
               columns.push(
                 "CONSTRAINT " +
@@ -393,6 +436,38 @@ export class AppDatabases implements OwnerTransfer {
             await r.query(
               `CREATE ${preview ? "TEMP " : ""}TABLE ${target} (${columns.join(",")})`,
             );
+            for (const c of table.columns) {
+              const seq = c.sequence;
+              if (!seq) continue;
+              const fq = schema + "." + quoted(seq.name);
+              if (seq.kind === "serial")
+                await r.query(
+                  "ALTER SEQUENCE " +
+                    fq +
+                    " OWNED BY " +
+                    target +
+                    "." +
+                    quoted(c.name),
+                );
+              await r.query(
+                "SELECT pg_catalog.setval($1::regclass,$2::bigint,$3::boolean)",
+                [fq, seq.last, seq.called],
+              );
+            }
+            for (const idx of table.indexes ?? [])
+              if (!idx.constraint)
+                await r.query(
+                  "CREATE " +
+                    (idx.unique ? "UNIQUE " : "") +
+                    "INDEX " +
+                    quoted(idx.name) +
+                    " ON " +
+                    target +
+                    " (" +
+                    idx.columns.map(quoted).join(",") +
+                    ")" +
+                    (idx.nullsEqual ? " NULLS NOT DISTINCT" : ""),
+                );
             for (;;) {
               const row = await input.next();
               if (row.done) throw new Error("Incomplete app data.");
@@ -406,7 +481,7 @@ export class AppDatabases implements OwnerTransfer {
               )
                 throw new Error("Invalid app row.");
               await r.query(
-                `INSERT INTO ${target} SELECT * FROM json_populate_record(NULL::${target},$1::json)`,
+                `INSERT INTO ${target} OVERRIDING SYSTEM VALUE SELECT * FROM json_populate_record(NULL::${target},$1::json)`,
                 [row.value],
               );
             }
