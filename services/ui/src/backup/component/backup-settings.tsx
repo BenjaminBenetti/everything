@@ -4,6 +4,7 @@ import { backupLimits, type BackupStatus } from "@everything/settings-contracts/
 import { backupRequest, generateRecoveryKey, readBackupStatus } from "../adapter/backup-requests.js";
 
 const groups: Record<string, string> = {
+  runtime: "Active work on this installation", "workspace-runtime": "Teammate workspace writers",
   everything: "Workspace records", workspaces: "Teammate and shared files", artifacts: "App records",
   content: "App source files", images: "App images", "app-disks": "App disks", "app-databases": "App databases",
   credentials: "Saved keys and app credentials", realm: "Accounts and app identities",
@@ -30,6 +31,17 @@ function bytes(n: number) {
   if (n < 1024 ** 2) return (n / 1024).toFixed(1) + " KiB";
   if (n < 1024 ** 3) return (n / 1024 ** 2).toFixed(1) + " MiB";
   return (n / 1024 ** 3).toFixed(1) + " GiB";
+}
+
+function BackupLimits() {
+  return <details>
+    <summary>Backup limits and compatibility</summary>
+    <p>Format 1 supports one encrypted file up to 64 GiB, with up to 128 GiB of file data and 500,000 entries. The installation needs room for staging and a previous copy. Each protected storage phase has a 10-minute deadline.</p>
+    <p>Hosted app storage supports up to 100,000 content or image references and 256 app disks of up to 50 GiB each. App databases support ordinary tables, primary keys, B-tree indexes, typed defaults and owned sequences. Custom database objects require review.</p>
+    <p>App keys and grants support up to 4,096 saved values, 256 KiB per value and 64 MiB of sealed credential data.</p>
+    <p>Account backup supports up to 512 local people and 1,024 managed app clients within 4 MiB. Federated logins and custom realm permissions require review. Reconnect ChatGPT on the destination.</p>
+    <p>Reusable Fleet settings support up to 256 definitions within 1 MiB. Hosted telemetry supports up to 20,000 retained log, trace and index files within 64 GiB.</p>
+  </details>;
 }
 
 /** Settings owns no backup data. The session-bound helper retains the job if the dialog closes. */
@@ -122,10 +134,14 @@ export function BackupSettings() {
     <label className="field">Operator username<input autoComplete="username" value={user} onChange={e => setUser(e.target.value)} /></label>
     <label className="field">Operator password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
   </>;
-  if (state === "unavailable") return <p className="settings-status">Backup is unavailable. The installation must be able to save and restore all of its storage.</p>;
+  if (state === "unavailable") return <div className="settings-status"><p>Backup is unavailable. The installation must be able to pause local writers and restore every required store.</p><BackupLimits /></div>;
+  if (typeof state === "object" && state.phase === "unavailable" && state.store) return <div className="settings-status">
+    <p>Backup is unavailable. {groups[state.store]} needs operator attention before the installation can save or restore a file.</p><BackupLimits />
+  </div>;
   if (state === "restricted") return <p className="settings-status">Sign in as the installation’s backup operator using the session that started the operation.</p>;
   return <div className="settings-status">
     {error && <p role="alert" className="form-error">{error}</p>}
+    {phase === "idle" && <BackupLimits />}
     {!state && <p role="status">Checking backup availability…</p>}
     {phase === "idle" && !action && <div>
       <Button disabled={pending} onClick={() => setAction("export")}>Export</Button>{" "}
@@ -146,6 +162,7 @@ export function BackupSettings() {
     </>}
     {state && phase === "upload" && <p role="status">Uploaded {bytes(state.received ?? 0)} of {bytes(state.size ?? 0)}. {pending ? "" : "If the upload was interrupted, discard it and select the file again."}</p>}
     {phase && steps[phase] && <p role="status">{phase === "failed" && state?.reason ? failures[state.reason] : steps[phase]}</p>}
+    {phase === "failed" && state?.store && <p>Check {groups[state.store].toLowerCase()} and the backup limits for this installation.</p>}
     {state && phase === "download" && <form method="post" action="/v1/settings/backup/download">
       <p>Your encrypted backup is ready.</p><Button type="submit">Download backup</Button>
     </form>}

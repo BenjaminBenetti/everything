@@ -1,4 +1,4 @@
-import type { BackupStatus } from "@everything/settings-contracts/backup";
+import { isBackupStore, type BackupStatus } from "@everything/settings-contracts/backup";
 
 /** Calls are same-origin POSTs. Recovery keys and credentials never appear in a URL or cache. */
 export async function backupRequest(
@@ -19,6 +19,8 @@ export async function backupRequest(
 
 export async function readBackupStatus(signal?: AbortSignal): Promise<BackupStatus | "unavailable" | "restricted"> {
   const res = await backupRequest("status", undefined, signal);
+  const store = res.headers.get("X-Backup-Store");
+  if (res.status === 503 && isBackupStore(store)) return { phase: "unavailable", store };
   if (res.status === 404 || res.status === 503) return "unavailable";
   if (res.status === 403) return "restricted";
   if (!res.ok) throw new Error("Couldn’t read backup status.");

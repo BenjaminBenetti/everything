@@ -1,7 +1,11 @@
+env:
+  REGISTRY_HTTP_ADDR: "127.0.0.1:5001"
 # Keep the adapter in the pod that owns this release's existing RWO claim.
 ports:
+  admission: { containerPort: 8098, servicePort: 8098, serviceName: backup-admission-images }
   backup-owner: { containerPort: 8096, servicePort: 8096, serviceName: backup-images }
 volumes:
+  admission: { persistentVolume: { size: 16Mi } }
   backup-scratch: { emptyDir: {} }
   backup-no-token: { emptyDir: {} }
 sidecars:
@@ -18,3 +22,16 @@ sidecars:
     resources:
       requests: { cpu: 25m, memory: 32Mi }
       limits: { cpu: "1", memory: 256Mi }
+  native-admission:
+    image: everything-backup
+    command: [/usr/local/bin/backup-admission]
+    env:
+      BACKUP_ADMISSION_STORE: images
+      BACKUP_ADMISSION_TOKEN: { secretName: backup-peer-admission-images, key: token }
+      EVERYTHING_REALM: "{{ .Values.global.realm }}"
+    volumeMounts:
+      admission: /admission
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+    resources:
+      requests: { cpu: 10m, memory: 16Mi }
+      limits: { cpu: "1", memory: 96Mi }

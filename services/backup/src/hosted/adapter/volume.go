@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	content "everything/backup/src/content/adapter"
@@ -71,12 +74,97 @@ func (v Volume) checkRepositories(ctx context.Context, inv *Inventory) error {
 			if err != nil {
 				return err
 			}
-			if tags[name] != string(link) {
+			if expected, known := tags[name]; known && expected != string(link) {
 				return errors.New("hosted image tag has no matching saved build")
 			}
 		}
 		return nil
 	})
+}
+
+// Retained tags can outlive build history retention. They stay bound to an existing dynamic
+// app ID, and each is resolved by digest through the same native closure verifier.
+func retained(inv Inventory, refs []image.Image) error {
+	owned := map[string]bool{}
+	for _, id := range inv.Apps {
+		owned[id] = true
+	}
+	seen := map[string]bool{}
+	for _, ref := range inv.Images {
+		owned[ref.ArtifactID] = true
+		seen[fmt.Sprintf("%s/%d", ref.ArtifactID, ref.Build)] = true
+	}
+	if len(refs)+len(inv.Images) > maxReferences {
+		return errors.New("too many retained image tags")
+	}
+	for _, r := range refs {
+		key := fmt.Sprintf("%s/%d", r.ArtifactID, r.Build)
+		if !owned[r.ArtifactID] || !uuid.MatchString(r.ArtifactID) || r.Build < 1 || len(r.Digest) != 71 || !strings.HasPrefix(r.Digest, "sha256:") || !digest.MatchString(r.Digest[7:]) || seen[key] {
+			return errors.New("unbound retained app image")
+		}
+		seen[key] = true
+	}
+	return nil
+}
+func (v Volume) extraTags(ctx context.Context, inv Inventory) ([]image.Image, error) {
+	var extra []image.Image
+	known := map[string]bool{}
+	for _, r := range inv.Images {
+		known[fmt.Sprintf("%s/%d", strings.ReplaceAll(r.ArtifactID, "-", ""), r.Build)] = true
+	}
+	if ok, e := exists(v.live()); !ok || e != nil {
+		return nil, e
+	}
+	e := walkFiles(ctx, v.live(), func(name string, _ fs.FileInfo) error {
+		match := tagPath.FindStringSubmatch(name)
+		if match == nil || known[match[1]+"/"+match[2]] {
+			return nil
+		}
+		n, e := strconv.Atoi(match[2])
+		if e != nil {
+			return e
+		}
+		buf, e := os.ReadFile(filepath.Join(v.live(), name))
+		if e != nil {
+			return e
+		}
+		id := match[1]
+		id = id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
+		extra = append(extra, image.Image{ArtifactID: id, Build: n, Digest: string(buf)})
+		if len(extra) > maxReferences {
+			return errors.New("too many retained image tags")
+		}
+		return nil
+	})
+	if e != nil {
+		return nil, e
+	}
+	return extra, retained(inv, extra)
+}
+func readTagIndex(input string, inv Inventory) ([]image.Image, error) {
+	dir := filepath.Join(input, "tags")
+	entries, e := os.ReadDir(dir)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	if e != nil || len(entries) != 1 || !digest.MatchString(entries[0].Name()) {
+		return nil, errors.New("invalid retained image index")
+	}
+	f, e := os.Open(filepath.Join(dir, entries[0].Name()))
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	raw, e := io.ReadAll(io.LimitReader(f, maxInventoryBytes+1))
+	if e != nil || len(raw) > maxInventoryBytes {
+		return nil, errors.New("invalid retained image index")
+	}
+	sum := sha256.Sum256(raw)
+	var refs []image.Image
+	if hex.EncodeToString(sum[:]) != entries[0].Name() || json.Unmarshal(raw, &refs) != nil {
+		return nil, errors.New("retained image index differs")
+	}
+	return refs, retained(inv, refs)
 }
 
 // Capture resolves all native repository links and verifies every reachable address before transfer.
@@ -103,10 +191,43 @@ func (v Volume) Capture(ctx context.Context, into string, inv Inventory) error {
 		return err
 	}
 	defer to.Close()
-	for _, ref := range inv.Images {
-		if err = image.ProjectImage(ctx, from, to, ref); err != nil {
+	extra, err := v.extraTags(ctx, inv)
+	if err != nil {
+		return err
+	}
+	if len(extra) > 0 {
+		raw, err := json.Marshal(extra)
+		if err != nil || len(raw) > maxInventoryBytes {
+			return errors.New("retained image index exceeds limit")
+		}
+		hash := sha256.Sum256(raw)
+		if err = to.Mkdir("tags", 0700); err != nil {
 			return err
 		}
+		if err = to.WriteFile("tags/"+hex.EncodeToString(hash[:]), raw, 0600); err != nil {
+			return err
+		}
+	}
+	// A completed untagged upload or abandoned manifest revision is not part of a
+	// build's digest closure. Refuse it rather than losing its only repository link.
+	remaining := map[string]bool{}
+	if present, e := exists(v.live()); e != nil {
+		return e
+	} else if present {
+		if e = walkFiles(ctx, v.live(), func(name string, _ fs.FileInfo) error {
+			remaining[filepath.Join(repositories, name)] = true
+			return nil
+		}); e != nil {
+			return e
+		}
+	}
+	for _, ref := range slices.Concat(inv.Images, extra) {
+		if err = image.ProjectRetainedImage(ctx, from, to, ref, func(name string) { delete(remaining, name) }); err != nil {
+			return err
+		}
+	}
+	if len(remaining) != 0 {
+		return errors.New("hosted repository contains objects outside retained build tags")
 	}
 	return nil
 }
@@ -194,13 +315,20 @@ func (v Volume) build(ctx context.Context, input, stage string, inv Inventory) e
 		return err
 	}
 	defer to.Close()
-	for _, ref := range inv.Images {
+	extra, err := readTagIndex(input, inv)
+	if err != nil {
+		return err
+	}
+	for _, ref := range slices.Concat(inv.Images, extra) {
 		if err = image.RestoreImage(ctx, from, to, ref); err != nil {
 			return err
 		}
 	}
 	// Refuse unclaimed image blobs. They must belong to a verified catalog closure.
 	return walkFiles(ctx, input, func(name string, info fs.FileInfo) error {
+		if filepath.Dir(name) == "tags" {
+			return nil
+		}
 		if _, err := blobHash("images", name); err != nil {
 			return err
 		}

@@ -2,6 +2,7 @@
 // The same human download drives both replacements with independent installation keys and volumes.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import {
@@ -18,9 +19,11 @@ import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { settingsRequests } from "../fixture/settings-requests.mjs";
+import { nativeRegistry } from "../fixture/native-registry.mjs";
+import { nativeObserve } from "../fixture/native-observe.mjs";
 import { nativeRealm } from "../fixture/native-realm.mjs";
 import { fleetDefinitions } from "../fixture/fleet-definitions.mjs";
-import { absentStores } from "../fixture/absent-stores.mjs";
+import { fixtureRuntimeFence } from "../fixture/runtime-fence.mjs";
 import { appVolumes } from "../fixture/release-apps.mjs";
 import { secretSite } from "../../../../../services/artifact/src/backup/test/secret-api-fixture.ts";
 import { createApplicationDatabase } from "../../../../../services/everything/build/persistence/factory/application-database.js";
@@ -60,6 +63,14 @@ async function waitFor(file) {
   }
   throw new Error("fixture endpoint did not become ready");
 }
+function archiveMember(layer, name) {
+  const tar = spawnSync("tar", ["-xOf", "-", name], {
+    input: gunzipSync(layer),
+    maxBuffer: 16 << 20,
+  });
+  assert.equal(tar.status, 0);
+  return tar.stdout;
+}
 async function seedRegistry(dir, app, assetBinary) {
   const p = join(dir, "image-source");
   await mkdir(p);
@@ -71,19 +82,61 @@ async function seedRegistry(dir, app, assetBinary) {
     await writeFile(name, bytes);
     return { digest: "sha256:" + h, size: bytes.length };
   };
-  const config = await blob('{"architecture":"amd64","os":"linux"}'),
-    images = [];
+  const images = [],
+    context = join(dir, "image-context");
+  await mkdir(context);
+  await writeFile(
+    join(context, "app"),
+    await readFile(join(dirname(assetBinary), "hosted-app")),
+    { mode: 0o755 },
+  );
   for (const text of [
     "old runnable fixture image",
     "current runnable fixture image",
+    "retained image after build history was pruned",
   ]) {
-    const layer = await blob(text);
+    await writeFile(join(context, "release.txt"), text);
+    const tar = spawnSync(
+      "tar",
+      [
+        "--format=ustar",
+        "--mtime=@0",
+        "--numeric-owner",
+        "--owner=0",
+        "--group=0",
+        "-cf",
+        "-",
+        "-C",
+        context,
+        "app",
+        "release.txt",
+      ],
+      { maxBuffer: 16 << 20 },
+    );
+    assert.equal(tar.status, 0);
+    const layer = await blob(gzipSync(tar.stdout));
+    const config = await blob(
+      JSON.stringify({
+        architecture: process.arch === "arm64" ? "arm64" : "amd64",
+        os: "linux",
+        config: { Entrypoint: ["/app"] },
+        rootfs: { type: "layers", diff_ids: ["sha256:" + digest(tar.stdout)] },
+      }),
+    );
     const manifest = await blob(
       JSON.stringify({
         schemaVersion: 2,
         mediaType: "application/vnd.oci.image.manifest.v1+json",
-        config,
-        layers: [layer],
+        config: {
+          ...config,
+          mediaType: "application/vnd.oci.image.config.v1+json",
+        },
+        layers: [
+          {
+            ...layer,
+            mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
+          },
+        ],
       }),
     );
     images.push({
@@ -98,7 +151,7 @@ async function seedRegistry(dir, app, assetBinary) {
   return images;
 }
 test(
-  "one Settings file restores populated stock catalogs, workspaces, hosted app bytes, images, disks and app credentials",
+  "one offline Settings file restores eleven populated release stores and a working hosted app",
   { timeout: 300000 },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), "evb-release-")),
@@ -113,9 +166,23 @@ test(
       txFixture = randomBytes(32).toString("hex");
     let file, refs, sourcePassword;
     const payload = Buffer.from("published stylesheet with its original bytes"),
-      h = digest(payload),
-      oldLayer = digest("old runnable fixture image");
+      h = digest(payload);
     try {
+      run(
+        "go",
+        [
+          "build",
+          "-trimpath",
+          "-ldflags=-s -w",
+          "-o",
+          join(root, "hosted-app"),
+          join(repo, "testing/backup/src/installation/fixture/hosted-app.go"),
+        ],
+        {
+          cwd: join(repo, "services/backup"),
+          env: { ...process.env, CGO_ENABLED: "0" },
+        },
+      );
       for (const [name, target] of [
         [
           "driver",
@@ -125,6 +192,7 @@ test(
           ),
         ],
         ["workspace", "./src/application/workspaces"],
+        ["observe-supervisor", "./src/application/observe"],
         ["assets", "./src/application/assets"],
       ])
         run("go", ["build", "-p", "1", "-o", join(root, name), target], {
@@ -149,9 +217,11 @@ test(
         const children = [],
           dbs = [];
         let pgOnline = false,
+          registry,
+          telemetry,
           realm,
           fleet,
-          empty,
+          closeRuntimeFence,
           settings,
           sec,
           volumes;
@@ -161,7 +231,13 @@ test(
             env: { ...env, ...extra },
             stdio: ["ignore", "ignore", "pipe"],
           });
-          child.stderr.resume();
+          if (args[0] === "helper")
+            child.stderr.on("data", (d) => {
+              for (const line of String(d).split("\n"))
+                if (line.startsWith("fixture activation:"))
+                  t.diagnostic(line.slice(0, 240));
+            });
+          else child.stderr.resume();
           children.push(child);
           return child;
         };
@@ -319,7 +395,7 @@ test(
               "INSERT INTO artifact_revisions(id,owner_id,artifact_id,number,author_id,author_name,files,file_count,total_size) VALUES ($1,$2,$3,1,$2,'Fixture',$4,1,$5)",
               [randomUUID(), person, staticApp, files, payload.length],
             );
-            for (const i of refs)
+            for (const i of refs.slice(0, 2))
               await artifacts.query(
                 "INSERT INTO artifact_builds(id,owner_id,artifact_id,number,author_id,author_name,status,dockerfile,build_args,files,file_count,total_size,image_digest,source_token_hash) VALUES($1,$2,$3,$4,$2,'Fixture','succeeded','FROM scratch','{}',$5,1,$6,$7,$8)",
                 [
@@ -358,10 +434,22 @@ test(
           );
           const sockets = join(dir, "owners"),
             jobs = join(dir, "jobs");
-          realm = await nativeRealm(dir, site, person, app);
+          telemetry = await nativeObserve(
+            dir,
+            join(root, "observe-supervisor"),
+            site,
+          );
+          registry = await nativeRegistry(dir, join(root, "driver"));
+          realm = await nativeRealm(
+            dir,
+            site,
+            person,
+            app,
+            join(root, "driver"),
+          );
           if (original) sourcePassword = realm.password;
           fleet = await fleetDefinitions(dir, site);
-          empty = await absentStores(dir);
+          closeRuntimeFence = await fixtureRuntimeFence(dir);
           for (const store of [
             "everything",
             "artifacts",
@@ -428,8 +516,22 @@ test(
             await waitFor(join(sockets, store, "private", "owner.sock"));
           start(
             join(root, "driver"),
-            ["helper", dir, volumes.url, volumes.reader],
-            { FIXTURE_ASSET_TOKEN: txFixture, FIXTURE_DISK_TOKEN: volumes.key },
+            [
+              "helper",
+              dir,
+              volumes.url,
+              volumes.reader,
+              telemetry.url,
+              registry.admission.control,
+              realm.admission.control,
+            ],
+            {
+              FIXTURE_ASSET_TOKEN: txFixture,
+              FIXTURE_DISK_TOKEN: volumes.key,
+              FIXTURE_OBSERVE_TOKEN: telemetry.token,
+              FIXTURE_IMAGES_ADMISSION: registry.admission.token,
+              FIXTURE_REALM_ADMISSION: realm.admission.token,
+            },
           );
           await waitFor(join(dir, "helper.sock"));
           settings = await settingsRequests(
@@ -439,6 +541,8 @@ test(
           );
           if (original) {
             file = await settings.export(key);
+            await telemetry.ready();
+            await telemetry.append("after export");
             appSql(
               "SELECT setval('" + seq + "',1200,true); DELETE FROM " + notes,
             );
@@ -502,6 +606,15 @@ test(
           );
           assert.equal((await realm.login(sourcePassword)).sub, person);
           assert.equal((await realm.operator()).sub, realm.extra);
+          assert.deepEqual(
+            (await telemetry.search("logs")).map((e) => e.message),
+            ["source telemetry"],
+          );
+          assert.ok(
+            JSON.stringify(await telemetry.search("traces")).includes(
+              "source operation",
+            ),
+          );
           const claims = await realm.appLogin();
           assert.equal(claims.everything_app_owner, person);
           assert.equal(claims.everything_app_id, app);
@@ -530,6 +643,27 @@ test(
             "fixture granted bytes",
           );
           assert.equal(await readFile(sentinel, "utf8"), site);
+          const layers = await registry.pull(app, refs);
+          assert.deepEqual(
+            layers.map((b) => archiveMember(b, "release.txt").toString()),
+            [
+              "old runnable fixture image",
+              "current runnable fixture image",
+              "retained image after build history was pruned",
+            ],
+          );
+          const binary = archiveMember(layers[1], "app");
+          assert.equal(
+            digest(binary),
+            digest(await readFile(join(root, "hosted-app"))),
+          );
+          const exe = join(dir, "verified-app");
+          await writeFile(exe, binary, { mode: 0o700 });
+          assert.equal(
+            run(exe, [join(volumes.active(), "user.txt")], { env: {} }),
+            "source disk",
+          );
+          const oldLayer = digest(layers[0]);
           const verified = join(dir, "verified-images");
           run(join(root, "assets"), ["capture-images"], {
             input: JSON.stringify({
@@ -539,17 +673,18 @@ test(
             }),
           });
           assert.equal(
-            await readFile(
-              join(
-                verified,
-                "blobs/sha256",
-                oldLayer.slice(0, 2),
-                oldLayer,
-                "data",
+            digest(
+              await readFile(
+                join(
+                  verified,
+                  "blobs/sha256",
+                  oldLayer.slice(0, 2),
+                  oldLayer,
+                  "data",
+                ),
               ),
-              "utf8",
             ),
-            "old runnable fixture image",
+            oldLayer,
           );
           t.diagnostic(
             site +
@@ -580,9 +715,11 @@ test(
               await exited;
             }
           }
-          if (empty) await empty();
+          await closeRuntimeFence?.();
           await fleet?.close();
           await realm?.close();
+          await registry?.close();
+          await telemetry?.close();
           await volumes?.close();
           await sec?.close();
           for (const db of dbs.reverse()) await db.destroy();

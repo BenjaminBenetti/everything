@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -20,9 +21,11 @@ import (
 	"syscall"
 	"time"
 
+	admission "everything/backup/src/admission/adapter"
 	"everything/backup/src/archive/codec"
 	disk "everything/backup/src/disk/adapter"
 	hosted "everything/backup/src/hosted/adapter"
+	observe "everything/backup/src/observe/adapter"
 	"everything/backup/src/restore/service"
 )
 
@@ -39,21 +42,26 @@ var jobName = regexp.MustCompile("^job-[0-9]+$")
 // Driver keeps recovery decisions outside the disposable upload directories.
 type Driver struct {
 	Sockets, Journal string
+	WorkspaceWriters string
 	Hosted           map[string]hosted.Peer
 	Disks            *disk.Owner
+	Observe          *observe.Owner
+	Admission        []admission.Peer
 }
 
 type request struct {
-	Vote string `json:"vote,omitempty"`
-	ID   string `json:"id,omitempty"`
-	Job  string `json:"job,omitempty"`
-	Key  string `json:"key,omitempty"`
+	Commit bool   `json:"commit,omitempty"`
+	Vote   string `json:"vote,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Job    string `json:"job,omitempty"`
+	Key    string `json:"key,omitempty"`
 }
 type inspection struct {
 	Revision string       `json:"revision"`
 	Totals   codec.Totals `json:"totals"`
 }
 type decision struct {
+	Resolved     bool              `json:"resolved,omitempty"`
 	Votes        map[string]string `json:"votes,omitempty"`
 	ID           string            `json:"id"`
 	Participants []string          `json:"participants"`
@@ -61,7 +69,26 @@ type decision struct {
 }
 
 // call reaches exactly one local chart-owned socket, with no redirects or network fallback.
-func (d Driver) call(ctx context.Context, owner, verb string, in request, result any) error {
+func (d Driver) call(ctx context.Context, owner, verb string, in request, result any) (failure error) {
+	defer func() {
+		if failure != nil {
+			failure = &service.StorageFailure{Store: owner, Cause: failure}
+		}
+	}()
+	if owner == "telemetry" && d.Observe != nil {
+		out, err := d.Observe.Apply(ctx, verb, in.ID, in.Job)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w", owner, verb, err)
+		}
+		if result == nil {
+			return nil
+		}
+		body, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(body, result)
+	}
 	if owner == "app-disks" && d.Disks != nil {
 		out, err := d.Disks.Apply(ctx, verb, in.ID, in.Job)
 		if err != nil || result == nil {
@@ -88,6 +115,9 @@ func (d Driver) call(ctx context.Context, owner, verb string, in request, result
 		in.Key = ""
 	}
 	socket := filepath.Join(d.Sockets, owner, "private", "owner.sock")
+	if owner == "workspace-runtime" && d.WorkspaceWriters != "" {
+		socket = d.WorkspaceWriters
+	}
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
@@ -121,6 +151,16 @@ func (d Driver) call(ctx context.Context, owner, verb string, in request, result
 
 // Available checks the runtime fence and every required storage owner before admitting jobs.
 func (d Driver) Available(ctx context.Context) error {
+	if d.WorkspaceWriters != "" {
+		if err := d.call(ctx, "workspace-runtime", "probe", request{}, nil); err != nil {
+			return err
+		}
+	}
+	for _, p := range d.Admission {
+		if e := p.Call(ctx, "probe", ""); e != nil {
+			return e
+		}
+	}
 	for _, name := range append([]string{"runtime"}, owners[:]...) {
 		if err := d.call(ctx, name, "probe", request{}, nil); err != nil {
 			return err
@@ -191,13 +231,36 @@ func (d Driver) Recover(ctx context.Context) error {
 	if j.Commit {
 		verb = "commit"
 	}
-	for _, name := range j.Participants {
-		if err = d.call(ctx, name, verb, request{ID: j.ID, Vote: j.Votes[name]}, nil); err != nil {
+	if !j.Resolved && len(j.Participants) > 0 {
+		for _, name := range j.Participants {
+			if err = d.call(ctx, name, verb, request{ID: j.ID, Vote: j.Votes[name]}, nil); err != nil {
+				return err
+			}
+		}
+		// A native writer may serve new changes as soon as its own resume succeeds.
+		// Never replay an already applied data generation after admission has reopened.
+		j.Resolved = true
+		if err = d.record(j); err != nil {
+			return err
+		}
+	}
+	for _, p := range d.Admission {
+		if err = p.Call(ctx, "resume", j.ID); err != nil {
 			return err
 		}
 	}
 	if d.Disks != nil {
 		if err = d.Disks.Resume(ctx, j.ID, j.Commit); err != nil {
+			return err
+		}
+	}
+	if d.Observe != nil {
+		if _, err = d.Observe.Apply(ctx, "resume", j.ID, ""); err != nil {
+			return err
+		}
+	}
+	if d.WorkspaceWriters != "" {
+		if err = d.call(ctx, "workspace-runtime", "resume", request{ID: j.ID, Commit: j.Commit}, nil); err != nil {
 			return err
 		}
 	}
@@ -234,6 +297,21 @@ func (d Driver) begin(ctx context.Context, p, key string) (decision, request, er
 	in := request{ID: j.ID, Job: name, Key: key}
 	if err := d.call(ctx, "runtime", "pause", request{ID: j.ID}, nil); err != nil {
 		return j, in, err
+	}
+	if d.WorkspaceWriters != "" {
+		if err := d.call(ctx, "workspace-runtime", "pause", request{ID: j.ID}, nil); err != nil {
+			return j, in, err
+		}
+	}
+	for _, p := range d.Admission {
+		if err := p.Call(ctx, "pause", j.ID); err != nil {
+			return j, in, err
+		}
+	}
+	if d.Observe != nil {
+		if _, err := d.Observe.Apply(ctx, "pause", j.ID, ""); err != nil {
+			return j, in, fmt.Errorf("park telemetry: %w", err)
+		}
 	}
 	if d.Disks != nil {
 		return j, in, d.Disks.Pause(ctx, j.ID)
@@ -340,7 +418,7 @@ func (d Driver) Replace(ctx context.Context, p, revision, key string) error {
 			Vote string `json:"vote"`
 		}
 		if err = d.call(ctx, name, "stage", in, &result); err != nil {
-			return err
+			return fmt.Errorf("prepare %s: %w", name, err)
 		}
 		if name == "everything" || name == "artifacts" || name == "app-databases" {
 			if _, err = strconv.ParseUint(result.Vote, 10, 64); err != nil {

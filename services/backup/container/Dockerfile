@@ -4,7 +4,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libzstd-dev && 
 WORKDIR /src
 COPY services/backup/go.mod ./
 COPY services/backup/src ./src
-RUN GOPROXY=off go build -trimpath -o /out/backup-helper ./src/application/bootstrap && \
+RUN CGO_ENABLED=0 GOPROXY=off go build -trimpath -o /out/observe-supervisor ./src/application/observe && \
+    GOPROXY=off go build -trimpath -o /out/backup-admission ./src/application/admission && \
+    GOPROXY=off go build -trimpath -o /out/backup-helper ./src/application/bootstrap && \
     GOPROXY=off go build -trimpath -o /out/backup-workspaces ./src/application/workspaces && \
     GOPROXY=off go build -trimpath -o /out/backup-disk ./src/application/disk && \
     GOPROXY=off go build -trimpath -o /out/backup-hosted ./src/application/hosted && \

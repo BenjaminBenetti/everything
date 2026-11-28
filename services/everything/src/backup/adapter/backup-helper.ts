@@ -1,3 +1,4 @@
+import { isBackupStore } from "@everything/settings-contracts/backup";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import type { FastifyReply } from "fastify";
@@ -36,6 +37,10 @@ export class BackupHelper {
     }
     if (response.statusCode === 200 && command === "status") {
       return reply.type("application/json").send(response);
+    }
+    const store = response.headers["x-backup-store"];
+    if (response.statusCode === 503 && command === "status" && isBackupStore(store)) {
+      reply.header("X-Backup-Store", store);
     }
     response.destroy();
     if (response.statusCode === 403) throw new BackupOperatorRequired();

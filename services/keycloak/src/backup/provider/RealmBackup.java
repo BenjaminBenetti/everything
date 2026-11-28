@@ -373,8 +373,14 @@ public final class RealmBackup {
   private void checkCollisions(Snapshot old, Snapshot next) {
     String operator = System.getenv("BACKUP_OPERATOR_SUBJECT");
     Map<String, Person> owners = new HashMap<>();
-    old.users.forEach(u -> owners.put(u.id, u));
+    Map<String, String> credentialOwners = new HashMap<>();
+    for (Person u : old.users) {
+      owners.put(u.id, u);
+      for (Verifier c : u.credentials) credentialOwners.put(c.id, u.id);
+    }
     for (Person p : next.users) {
+      for (Verifier c : p.credentials)
+        require(p.id.equals(credentialOwners.getOrDefault(c.id, p.id)));
       var byName = session.users().getUserByUsername(realm, p.username);
       require(byName == null || byName.getId().equals(p.id));
       if (p.email != null && !realm.isDuplicateEmailsAllowed()) {

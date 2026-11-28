@@ -1,3 +1,4 @@
+import { nativeAdmission } from "./native-registry.mjs";
 import { KeycloakAppApiClients } from "../../../../../services/artifact/build/capability/adapter/keycloak-app-api-clients.js";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -17,7 +18,7 @@ async function localPort() {
 }
 /** The unmodified official Keycloak distribution plus the release provider, in its own data
  * directory. Human passwords, internal capabilities and application client secrets are synthetic. */
-export async function nativeRealm(dir, site, person, app) {
+export async function nativeRealm(dir, site, person, app, driver) {
   const source = process.env.FIXTURE_KEYCLOAK_DIST,
     java = process.env.FIXTURE_JAVA_HOME;
   assert.ok(
@@ -26,7 +27,9 @@ export async function nativeRealm(dir, site, person, app) {
   );
   const home = join(dir, "keycloak"),
     port = await localPort(),
-    origin = "http://127.0.0.1:" + port;
+    upstream = "http://127.0.0.1:" + port;
+  const admission = await nativeAdmission(dir, driver, "realm", upstream);
+  const origin = admission.url + "/auth";
   await cp(source, home, {
     recursive: true,
     filter: (path) => !path.startsWith(source + "/data"),
@@ -76,6 +79,7 @@ export async function nativeRealm(dir, site, person, app) {
       "--http-host=127.0.0.1",
       "--http-port=" + port,
       "--cache=local",
+      "--http-relative-path=/auth",
       "--import-realm",
     ],
     {
@@ -99,6 +103,7 @@ export async function nativeRealm(dir, site, person, app) {
   const closed = once(child, "exit");
   await log.close();
   async function close() {
+    await admission.close();
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
       await closed;
@@ -210,6 +215,7 @@ export async function nativeRealm(dir, site, person, app) {
       return login(client.clientId, client.clientSecret);
     }
     return {
+      admission,
       endpoint,
       token,
       password,

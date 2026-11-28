@@ -11,8 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	admission "everything/backup/src/admission/adapter"
 	disk "everything/backup/src/disk/adapter"
 	hosted "everything/backup/src/hosted/adapter"
+	observe "everything/backup/src/observe/adapter"
 	"everything/backup/src/release/adapter"
 	"everything/backup/src/restore/service"
 	"everything/backup/src/settings/controller"
@@ -31,6 +33,7 @@ func serve() error {
 	root, socket := os.Getenv("BACKUP_STAGING"), os.Getenv("BACKUP_SOCKET")
 	driver := adapter.Driver{Sockets: os.Getenv("BACKUP_OWNERS"), Journal: os.Getenv("BACKUP_JOURNAL")}
 	if os.Getenv("BACKUP_HOSTED_OWNERS") == "stock" {
+		driver.WorkspaceWriters = filepath.Join(filepath.Dir(socket), "workspace-writers.sock")
 		driver.Hosted = make(map[string]hosted.Peer)
 		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		token, err := os.ReadFile("/run/backup-peers/disks/token")
@@ -39,6 +42,27 @@ func serve() error {
 		}
 		driver.Disks = &disk.Owner{Jobs: root, Journal: driver.Journal, Namespace: os.Getenv("BACKUP_APP_NAMESPACE"), Control: "http://artifact:8081", Token: string(token), Client: client}
 		clear(token)
+		for _, kind := range []string{"images", "realm"} {
+			t, e := os.ReadFile("/run/backup-peers/admission-" + kind + "/token")
+			if e != nil || len(t) != 64 {
+				return errors.New("invalid admission binding")
+			}
+			driver.Admission = append(driver.Admission, admission.Peer{URL: "http://backup-admission-" + kind + ":8098", Token: string(t), Client: client})
+			clear(t)
+		}
+		switch os.Getenv("BACKUP_OBSERVE_PROFILE") {
+		case "enabled":
+			observeToken, err := os.ReadFile("/run/backup-peers/telemetry/token")
+			if err != nil || len(observeToken) != 64 {
+				return errors.New("invalid release telemetry binding")
+			}
+			driver.Observe = &observe.Owner{Enabled: true, Jobs: root, URL: "http://backup-telemetry:8096", Token: string(observeToken), Client: client}
+			clear(observeToken)
+		case "disabled":
+			driver.Observe = &observe.Owner{Jobs: root}
+		default:
+			return errors.New("missing release telemetry profile")
+		}
 		for _, store := range []string{"content", "images"} {
 			token, err := os.ReadFile(filepath.Join("/run/backup-peers", store, "token"))
 			if err != nil {

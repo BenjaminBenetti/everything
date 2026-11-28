@@ -25,14 +25,14 @@ export class AttachmentExpiryScheduler {
   // ===========================================
 
   /** Catch up after startup, then expire on an interval without overlapping passes. */
-  start(): void {
+  start(run: (work: () => Promise<void>) => Promise<void> = work => work()): void {
     if (this.timer || this.stopped) return;
     this.timer = setInterval(
-      () => void this.refresh(),
+      () => void run(() => this.refresh()),
       attachmentRetention.sweepIntervalMs,
     );
     this.timer.unref();
-    void this.refresh();
+    void run(() => this.refresh());
   }
 
   /** Finish the current pass before the application closes its database. */

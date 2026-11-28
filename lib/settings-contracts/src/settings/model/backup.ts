@@ -5,6 +5,13 @@ export const backupLimits = {
   recoveryKeyLength: 43,
 } as const;
 
+/** Only these release-owned category identifiers may reach a browser. */
+export const backupStores = ["runtime", "workspace-runtime", "everything", "workspaces", "artifacts", "content", "images", "app-disks", "app-databases", "credentials", "realm", "fleet-definitions", "telemetry"] as const;
+export type BackupStore = (typeof backupStores)[number];
+export function isBackupStore(name: unknown): name is BackupStore {
+  return backupStores.some(store => name === store);
+}
+
 /** Counts for one named storage category on disk. */
 export interface BackupTotals {
   files: number;
@@ -14,7 +21,8 @@ export interface BackupTotals {
 
 /** Non-secret progress for the browser session which initiated the operation. */
 export interface BackupStatus {
-  phase: "idle" | "upload" | "exporting" | "checking" | "review" | "restoring" |
+  store?: BackupStore;
+  phase: "unavailable" | "idle" | "upload" | "exporting" | "checking" | "review" | "restoring" |
     "download" | "restored" | "cancelling" | "failed" | "cleanup-required" | "restored-cleanup-required" | "recovery-required";
   reason?: "version" | "integrity" | "space" | "timeout" | "activation" | "storage";
   received?: number;

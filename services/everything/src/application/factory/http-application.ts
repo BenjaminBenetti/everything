@@ -1,3 +1,4 @@
+import type { RuntimeAdmission } from "../../backup/adapter/runtime-admission.js";
 import { backupController, type BackupConfig } from "../../backup/controller/backup-controller.js";
 import type { KeyOperations } from "../../key/interface/key-operations.js";
 import { keyController } from "../../key/controller/key-controller.js";
@@ -85,6 +86,7 @@ import {
 
 /** Use cases and transport settings supplied by the composition root. */
 export interface HttpDependencies {
+  readonly runtimeAdmission?: RuntimeAdmission;
   readonly backup?: BackupConfig;
   readonly apiDocumentation: ApiDocumentationReader & ApiDocumentationPublisher;
   readonly verifier: TokenVerifier;
@@ -157,6 +159,7 @@ export async function createHttpApplication(
     },
     ajv: strictRequestValidation,
   });
+  dependencies.runtimeAdmission?.install(app);
   await app.register(helmet);
   // Before every route, so refused upgrades are cleaned up whichever hook refuses them.
   await registerVoiceWebSocket(app);

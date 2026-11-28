@@ -21,8 +21,14 @@ of false, 0, or "" still replaces the target value.
 {{- if and .root.Values.backup.operatorSubject (eq .name "everything") -}}
 {{- include "stack.mergeInto" (dict "target" $service "overrides" (.root.Files.Get "files/backup/storage.yaml" | fromYaml)) -}}
 {{- $_ := set (index $service.volumes "backup-jobs").persistentVolume "size" .root.Values.backup.stagingSize -}}
+{{- $observe := include "stack.service" (dict "root" .root "name" "openobserve") | fromYaml -}}
+{{- $_ := set (index $service.sidecars "backup-helper").env "BACKUP_OBSERVE_PROFILE" (ternary "enabled" "disabled" $observe.enabled) -}}
+{{- if $observe.enabled -}}
+{{- $_ := set $service.volumes "backup-peer-telemetry" (dict "secret" "backup-peer-telemetry") -}}
+{{- $_ := set (index $service.sidecars "backup-helper").volumeMounts "backup-peer-telemetry" "/run/backup-peers/telemetry" -}}
 {{- end -}}
-{{- if and .root.Values.backup.operatorSubject (has .name (list "artifact" "registry" "keycloak")) -}}
+{{- end -}}
+{{- if and .root.Values.backup.operatorSubject (has .name (list "artifact" "registry" "keycloak" "openobserve")) -}}
 {{- include "stack.mergeInto" (dict "target" $service "overrides" (.root.Files.Get (printf "files/backup/%s.yaml" .name) | fromYaml)) -}}
 {{- end -}}
 {{- if and .root.Values.backup.operatorSubject (eq .name "postgres") -}}

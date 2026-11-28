@@ -168,13 +168,18 @@ func (r ctxReader) Read(b []byte) (int, error) {
 // ProjectImage copies a digest closure from a frozen Distribution filesystem into a private
 // archive projection. RestoreImage materializes it in a new private destination registry tree.
 func ProjectImage(ctx context.Context, registry, projection *os.Root, i Image) error {
-	return transfer(ctx, registry, projection, i, false)
+	return transfer(ctx, registry, projection, i, false, nil)
 }
 func RestoreImage(ctx context.Context, projection, staging *os.Root, i Image) error {
-	return transfer(ctx, projection, staging, i, true)
+	return transfer(ctx, projection, staging, i, true, nil)
 }
 
-func transfer(ctx context.Context, source, target *os.Root, i Image, restore bool) error {
+// ProjectRetainedImage reports every verified native repository link. The release owner accounts
+// for the whole hosted namespace before claiming that a portable capture is complete.
+func ProjectRetainedImage(ctx context.Context, source, target *os.Root, i Image, verified func(string)) error {
+	return transfer(ctx, source, target, i, false, verified)
+}
+func transfer(ctx context.Context, source, target *os.Root, i Image, restore bool, verified func(string)) error {
 	repo, err := repoFor(i)
 	if err != nil {
 		return err
@@ -186,6 +191,15 @@ func transfer(ctx context.Context, source, target *os.Root, i Image, restore boo
 		sourcePrefix, targetPrefix = targetPrefix, sourcePrefix
 	}
 	tag := path.Join(repo, "_manifests", "tags", fmt.Sprintf("build-%d", i.Build))
+	verifyLink := func(name, digest string) error {
+		if e := link(registry, name, digest, restore); e != nil {
+			return e
+		}
+		if verified != nil {
+			verified(name)
+		}
+		return nil
+	}
 	pending := []object{{i.Digest, true, -1}}
 	seen := map[object]bool{}
 	for len(pending) > 0 {
@@ -201,7 +215,7 @@ func transfer(ctx context.Context, source, target *os.Root, i Image, restore boo
 		if len(seen)+len(pending) > maxDescriptors {
 			return errors.New("image closure exceeds supported limits")
 		}
-		if err = link(registry, linkFor(repo, o), o.digest, restore); err != nil {
+		if err = verifyLink(linkFor(repo, o), o.digest); err != nil {
 			return err
 		}
 		hash := o.digest[7:]
@@ -211,10 +225,10 @@ func transfer(ctx context.Context, source, target *os.Root, i Image, restore boo
 		}
 		pending = append(pending, children...)
 	}
-	if err = link(registry, path.Join(tag, "current/link"), i.Digest, restore); err != nil {
+	if err = verifyLink(path.Join(tag, "current/link"), i.Digest); err != nil {
 		return err
 	}
-	return link(registry, path.Join(tag, "index/sha256", i.Digest[7:], "link"), i.Digest, restore)
+	return verifyLink(path.Join(tag, "index/sha256", i.Digest[7:], "link"), i.Digest)
 }
 
 func copyBlob(ctx context.Context, source, target *os.Root, from, to string, o object) ([]object, error) {

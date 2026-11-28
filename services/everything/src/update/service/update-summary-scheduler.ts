@@ -29,11 +29,11 @@ export class UpdateSummaryScheduler {
   // ===========================================
 
   /** Catch up on startup, then check for new updates without involving feed polling. */
-  start(): void {
+  start(run: (work: () => Promise<void>) => Promise<void> = work => work()): void {
     if (this.timer || this.cancellation.signal.aborted) return;
-    this.timer = setInterval(() => void this.refresh(), 5_000);
+    this.timer = setInterval(() => void run(() => this.refresh()), 5_000);
     this.timer.unref();
-    void this.refresh();
+    void run(() => this.refresh());
   }
 
   /** Abort active inference and drain its result before the database closes. */

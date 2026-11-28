@@ -1,4 +1,30 @@
 # The realm resource authenticates the fixed backup capability and preserves the local operator.
 env:
+  KC_HTTP_HOST: "127.0.0.1"
+  KC_HTTP_PORT: "8082"
   BACKUP_REALM_TOKEN: { secretName: backup-peer-realm, key: token }
   BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"
+ports:
+  admission: { containerPort: 8098, servicePort: 8098, serviceName: backup-admission-realm }
+  health-proxy: { containerPort: 9001 }
+probes:
+  startup: { httpGet: { path: /health/started, port: health-proxy } }
+  readiness: { httpGet: { path: /health/ready, port: health-proxy } }
+  liveness: { httpGet: { path: /health/live, port: health-proxy } }
+volumes:
+  admission: { persistentVolume: { size: 16Mi } }
+  backup-no-token: { emptyDir: {} }
+sidecars:
+  native-admission:
+    image: everything-backup
+    command: [/usr/local/bin/backup-admission]
+    env:
+      BACKUP_ADMISSION_STORE: realm
+      BACKUP_ADMISSION_TOKEN: { secretName: backup-peer-admission-realm, key: token }
+      EVERYTHING_REALM: "{{ .Values.global.realm }}"
+    volumeMounts:
+      admission: /admission
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+    resources:
+      requests: { cpu: 10m, memory: 16Mi }
+      limits: { cpu: "1", memory: 96Mi }

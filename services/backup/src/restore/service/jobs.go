@@ -29,6 +29,7 @@ var ErrSpace = volume.ErrSpace
 
 // Status is the only job information visible to its initiating browser session.
 type Status struct {
+	Store        string           `json:"store,omitempty"`
 	Reason       string           `json:"reason,omitempty"`
 	Phase        string           `json:"phase"`
 	Received     int64            `json:"received,omitempty"`
@@ -264,7 +265,7 @@ func (s *Jobs) run(j *job, phase string, fn func(context.Context) (Status, error
 				s.current = nil
 				return
 			}
-			j.status = Status{Phase: "failed", Reason: failureReason(phase, err)}
+			j.status = Status{Phase: "failed", Reason: failureReason(phase, err), Store: FailureStore(err)}
 			return
 		}
 		if result.Phase != "review" {

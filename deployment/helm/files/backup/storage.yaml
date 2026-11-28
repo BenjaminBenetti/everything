@@ -1,12 +1,16 @@
 # Overlay for the Everything StatefulSet when this release designates a backup operator.
 env:
+  BACKUP_WORKSPACE_CONTROL: /run/backup/private/workspace-writers.sock
   BACKUP_FLEET_CONTROL: /run/fleet-definitions/private/control.sock
   BACKUP_SOCKET: /run/backup/private/helper.sock
   BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"
 volumes:
+  workspace-maintenance: { mountPath: /workspace-maintenance, persistentVolume: { size: 16Mi } }
   fleet-definitions-rpc: { mountPath: /run/fleet-definitions, emptyDir: {} }
   backup-fleets: { emptyDir: {} }
   backup-realm: { emptyDir: {} }
+  backup-admission-images: { secret: backup-peer-admission-images }
+  backup-admission-realm: { secret: backup-peer-admission-realm }
   backup-peer-disks: { secret: backup-peer-disks }
   backup-peer-content: { secret: backup-peer-content }
   backup-peer-images: { secret: backup-peer-images }
@@ -30,6 +34,8 @@ sidecars:
       BACKUP_OWNERS: /run/backup-owners
       BACKUP_SOCKET: /run/backup/private/helper.sock
     volumeMounts:
+      backup-admission-images: /run/backup-peers/admission-images
+      backup-admission-realm: /run/backup-peers/admission-realm
       backup-peer-disks: /run/backup-peers/disks
       backup-peer-content: /run/backup-peers/content
       backup-peer-images: /run/backup-peers/images

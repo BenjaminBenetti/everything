@@ -40,6 +40,9 @@ func blobPath(store, hash string) string {
 }
 
 func blobHash(store, name string) (string, error) {
+	if store == "images" && path.Dir(name) == "tags" && digest.MatchString(path.Base(name)) {
+		return path.Base(name), nil
+	}
 	hash := path.Base(name)
 	if store == "images" {
 		hash = path.Base(path.Dir(name))
@@ -195,6 +198,12 @@ func ReadBlobs(ctx context.Context, src io.Reader, dir, store string) error {
 			return errors.New("hosted store exceeds the supported inventory size")
 		}
 		name := filepath.Join(dir, blobPath(store, hash))
+		if store == "images" && path.Dir(h.Name) == "tags" {
+			if h.Size > maxInventoryBytes {
+				return errors.New("retained image index too large")
+			}
+			name = filepath.Join(dir, "tags", hash)
+		}
 		if err = os.MkdirAll(filepath.Dir(name), 0700); err != nil {
 			return err
 		}

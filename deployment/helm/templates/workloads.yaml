@@ -61,6 +61,9 @@ spec:
       containers:
         - name: {{ $service.containerName | default $name }}
           {{- include "stack.containerImage" (dict "root" $ "name" $name "image" $service.image "upstreamImage" $service.upstreamImage) | nindent 10 }}
+          {{- with $service.command }}
+          command: {{ toJson . }}
+          {{- end }}
           {{- with $service.args }}
           args:
             {{- toYaml . | nindent 12 }}

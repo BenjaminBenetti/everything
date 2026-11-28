@@ -15,6 +15,19 @@ export class WorkspaceReconciler implements AgentWorkspaces {
   private timer: ReturnType<typeof setInterval> | undefined;
   private running: Promise<void> | undefined;
   private stopped = false;
+  private parked = false;
+  private readonly removals = new Set<Promise<void>>();
+
+  /** Drain controller and explicit file removals before the PVC owner copies or swaps data. */
+  async park(): Promise<void> {
+    this.parked = true;
+    await this.running;
+    await Promise.all(this.removals);
+  }
+  unpark() {
+    this.parked = false;
+    void this.refresh();
+  }
 
   /** Receive desired identities, infrastructure operations, durable files, and safe reporting. */
   constructor(
@@ -47,7 +60,7 @@ export class WorkspaceReconciler implements AgentWorkspaces {
 
   /** Coalesce startup, periodic, and explicit reconciliation requests. */
   refresh(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
+    if (this.stopped || this.parked) return Promise.resolve();
     if (this.running) return this.running;
     this.running = this.reconcileAll()
       .catch(() => this.reportFailure())
@@ -73,12 +86,19 @@ export class WorkspaceReconciler implements AgentWorkspaces {
 
   /** Remove infrastructure before deleting files, serialized against stale reconciliation snapshots. */
   async remove(agentId: string): Promise<void> {
-    await this.locks
+    if (this.parked) throw new Error("Teammate storage is being restored.");
+    const removal = this.locks
       .acquire(agentId, async () => {
         await this.pods.remove(agentId);
         await this.files.remove(agentId);
       })
       .catch(() => this.reportFailure(agentId));
+    this.removals.add(removal);
+    try {
+      await removal;
+    } finally {
+      this.removals.delete(removal);
+    }
   }
 
   /** Re-read desired state under each lock so deleted teammates cannot be resurrected by old listings. */
@@ -92,7 +112,7 @@ export class WorkspaceReconciler implements AgentWorkspaces {
       ...directories,
     ]);
     for (const agentId of identities) {
-      if (this.stopped) break;
+      if (this.stopped || this.parked) break;
       try {
         await this.locks.acquire(agentId, async () => {
           const target = await this.targets.getById(

@@ -51,6 +51,9 @@ func Handler(s *service.Jobs) http.Handler {
 			err := s.Available(ctx)
 			cancel()
 			if err != nil {
+				if store := service.FailureStore(err); store != "" {
+					w.Header().Set("X-Backup-Store", store)
+				}
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}

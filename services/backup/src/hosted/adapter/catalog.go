@@ -3,9 +3,7 @@ package adapter
 
 import (
 	"context"
-
 	"errors"
-
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,6 +20,7 @@ var job = regexp.MustCompile("^job-[0-9]+$")
 
 // Inventory contains only fixed-shape references. The peer never receives SQL, paths or URLs.
 type Inventory struct {
+	Apps   []string            `json:"apps,omitempty"`
 	Files  []content.Reference `json:"files,omitempty"`
 	Images []image.Image       `json:"images,omitempty"`
 }
@@ -45,6 +44,24 @@ func ReadInventory(ctx context.Context, dir, store string) (out Inventory, err e
 	case "content":
 		tables = append(tables, "artifact_revisions")
 	case "images":
+		err = catalog.Read(ctx, filepath.Join(dir, "artifacts.rows"), func(r struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		}) error {
+			if !uuid.MatchString(r.ID) {
+				return errors.New("invalid application identity")
+			}
+			if r.Kind == "dynamic" {
+				out.Apps = append(out.Apps, r.ID)
+				if len(out.Apps) > maxReferences {
+					return errors.New("too many application repositories")
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return out, err
+		}
 		tables = append(tables, "artifact_deployments")
 	default:
 		return out, errors.New("unknown hosted store")

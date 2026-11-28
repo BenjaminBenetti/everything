@@ -1,3 +1,8 @@
+import { RuntimeAdmission } from "../../backup/adapter/runtime-admission.js";
+import {
+  WorkspaceClaimWriters,
+  WorkspaceWriterGate,
+} from "../../backup/adapter/workspace-writers.js";
 import { FleetDefinitionRpc } from "../../backup/adapter/fleet-rpc.js";
 import { FleetDefinitionsService } from "../../backup/adapter/fleet-definitions.js";
 import { serveFleetControl } from "../../backup/adapter/fleet-control.js";
@@ -166,9 +171,10 @@ async function main(): Promise<void> {
   const agents = new AgentService(agentRepository, models);
   const workspaceFiles = new FileSystemWorkspaces(config.agentsDirectory);
   await workspaceFiles.createShared();
+  const workspaceClients = createWorkspacePodClients();
   const workspaces = new WorkspaceReconciler(
     new PostgresWorkspaceTargetRepository(database),
-    new KubernetesWorkspacePods(createWorkspacePodClients(), {
+    new KubernetesWorkspacePods(workspaceClients, {
       ...config.workspacePods,
       key: config.sessionEncryptionKey,
     }),
@@ -308,8 +314,15 @@ async function main(): Promise<void> {
     reportWarning("Scheduled jobs couldn't be checked; checking will retry."),
   );
   jobs = new JobService(agents, jobRepository, jobRuns);
-  // Before requests are accepted, so no new run can be mistaken for an interrupted one.
-  await jobScheduler.recover();
+  // A startup during durable maintenance defers interrupted-run recovery until the
+  // chosen database generation is available and before admitting new work.
+  let recoveredRuns = false;
+  async function recoverRuns() {
+    if (!recoveredRuns) {
+      await jobScheduler.recover();
+      recoveredRuns = true;
+    }
+  }
   const voice = await createVoiceRuntime(config.voice, agents, (message) =>
     reportWarning(message),
   );
@@ -317,7 +330,12 @@ async function main(): Promise<void> {
     config,
     verifier,
   );
+  const admission =
+    config.backup && process.env.BACKUP_WORKSPACE_CONTROL
+      ? new RuntimeAdmission()
+      : undefined;
   const app = await createHttpApplication({
+    ...(admission ? { runtimeAdmission: admission } : {}),
     ...(config.backup
       ? { backup: { ...config.backup, authentication: passwordAuthentication } }
       : {}),
@@ -444,6 +462,33 @@ async function main(): Promise<void> {
     // Last, so what shutting down recorded is exported too, within the export deadline.
     await activeTelemetry()?.shutdown();
   });
+  if (admission && process.env.BACKUP_WORKSPACE_CONTROL) {
+    const gate = new WorkspaceWriterGate(
+      new WorkspaceClaimWriters(
+        workspaceClients.apps,
+        workspaceClients.core,
+        config.workspacePods.namespace,
+        config.workspacePods.claimName,
+      ),
+      {
+        async park() {
+          await Promise.all([workspaces.park(), admission.park()]);
+        },
+        beforeResume: recoverRuns,
+        unpark() {
+          workspaces.unpark();
+          admission.unpark();
+        },
+      },
+      "/workspace-maintenance/private",
+    );
+    await gate.load();
+    if (!gate.held) await recoverRuns();
+    const endpoint = await gate.serve(process.env.BACKUP_WORKSPACE_CONTROL);
+    app.addHook("onClose", async () => {
+      endpoint.close();
+    });
+  } else await recoverRuns();
   if (config.backup && process.env.BACKUP_FLEET_CONTROL) {
     const rpc = new FleetDefinitionRpc(fleetHome(config.fleet.home).socket);
     const control = await serveFleetControl(
@@ -457,11 +502,12 @@ async function main(): Promise<void> {
   }
   closeOnTermination(app);
   await app.listen({ host: "0.0.0.0", port: config.port });
-  summaries.start();
-  providerChecks.start();
-  credentialSync.start();
-  attachmentExpiry.start();
-  jobScheduler.start();
+  const run = admission ? admission.periodic.bind(admission) : undefined;
+  summaries.start(run);
+  providerChecks.start(run);
+  credentialSync.start(run);
+  attachmentExpiry.start(run);
+  jobScheduler.start(run);
   workspaces.start();
   fleet.start();
   fleetClientAddress?.start();

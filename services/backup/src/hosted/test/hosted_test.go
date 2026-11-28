@@ -117,6 +117,7 @@ func TestSameArchiveAcrossHostedVolumes(t *testing.T) {
 	refs := newRegistry(t, reg)
 	files := []any{map[string]any{"path": "index.html", "size": len(data), "sha256": h}}
 	tables := filepath.Join(projection, "artifacts")
+	records(t, tables, "artifacts", map[string]any{"id": app, "kind": "dynamic"})
 	records(t, tables, "artifact_revisions", map[string]any{"artifact_id": app, "files": files})
 	records(t, tables, "artifact_builds", map[string]any{"artifact_id": app, "number": 1, "status": "succeeded", "image_digest": refs[0].Digest, "files": files}, map[string]any{"artifact_id": app, "number": 2, "status": "succeeded", "image_digest": refs[1].Digest, "files": files})
 	records(t, tables, "artifact_deployments", map[string]any{"artifact_id": app, "build": 2, "image_digest": refs[1].Digest})
@@ -204,6 +205,17 @@ func TestSameArchiveAcrossHostedVolumes(t *testing.T) {
 		})
 	}
 	t.Logf("identical archive SHA-256 %x, %d bytes, two runnable build closures and two completed content blobs", sha256.Sum256(saved), len(saved))
+}
+
+func TestCaptureRejectsUnreferencedHostedRevision(t *testing.T) {
+	root := t.TempDir()
+	refs := newRegistry(t, root)
+	digest := strings.Repeat("a", 64)
+	put(t, root, "docker/registry/v2/repositories/artifacts/"+strings.ReplaceAll(app, "-", "")+"/_manifests/revisions/sha256/"+digest+"/link", []byte("sha256:"+digest))
+	v := hosted.Volume{Store: "images", Root: root, Scratch: t.TempDir()}
+	if e := v.Capture(t.Context(), filepath.Join(t.TempDir(), "data"), hosted.Inventory{Images: refs}); e == nil {
+		t.Fatal("unreferenced hosted manifest silently omitted")
+	}
 }
 
 func TestRejectsInconsistentClosureBeforeActivation(t *testing.T) {
