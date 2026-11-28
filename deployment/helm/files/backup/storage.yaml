@@ -3,6 +3,8 @@ env:
   BACKUP_SOCKET: /run/backup/private/helper.sock
   BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"
 volumes:
+  backup-peer-content: { secret: backup-peer-content }
+  backup-peer-images: { secret: backup-peer-images }
   backup-api: { mountPath: /run/backup, emptyDir: {} }
   backup-jobs: { persistentVolume: {} }
   backup-journal: { persistentVolume: { size: 16Mi } }
@@ -15,11 +17,14 @@ sidecars:
   backup-helper:
     image: everything-backup
     env:
+      BACKUP_HOSTED_OWNERS: stock
       BACKUP_STAGING: /backup/jobs
       BACKUP_JOURNAL: /decisions/private
       BACKUP_OWNERS: /run/backup-owners
       BACKUP_SOCKET: /run/backup/private/helper.sock
     volumeMounts:
+      backup-peer-content: /run/backup-peers/content
+      backup-peer-images: /run/backup-peers/images
       backup-api: /run/backup
       backup-jobs: /backup
       backup-journal: /decisions

@@ -38,6 +38,14 @@ func (r checkedReader) Read(b []byte) (int, error) {
 // Copy includes all complete content blobs, including old or currently unreferenced bytes.
 // Each saved revision/build reference must resolve and every blob must match its path hash.
 func Copy(ctx context.Context, source, target string, references []Reference) error {
+	return copyContent(ctx, source, target, references, false)
+}
+
+// CopyPublished reads the stock PVC, leaving its private restoration journal on the installation.
+func CopyPublished(ctx context.Context, source, target string, references []Reference) error {
+	return copyContent(ctx, source, target, references, true)
+}
+func copyContent(ctx context.Context, source, target string, references []Reference, live bool) error {
 	pending := map[string]int64{}
 	for _, r := range references {
 		if !hashName.MatchString(r.SHA256) || r.Size < 0 {
@@ -54,6 +62,12 @@ func Copy(ctx context.Context, source, target string, references []Reference) er
 	}
 	defer root.Close()
 	err = volume.CopyFrozen(ctx, source, target, func(name string, entry os.DirEntry) (bool, error) {
+		if live && name == ".everything-backup" && entry.IsDir() {
+			return false, nil
+		}
+		if live && name == "lost+found" && entry.IsDir() {
+			return false, nil
+		}
 		parts := strings.Split(name, "/")
 		if len(parts) == 1 && entry.IsDir() && (name == "incoming" || name == "content") {
 			return true, nil

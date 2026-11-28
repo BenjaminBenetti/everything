@@ -22,6 +22,9 @@ of false, 0, or "" still replaces the target value.
 {{- include "stack.mergeInto" (dict "target" $service "overrides" (.root.Files.Get "files/backup/storage.yaml" | fromYaml)) -}}
 {{- $_ := set (index $service.volumes "backup-jobs").persistentVolume "size" .root.Values.backup.stagingSize -}}
 {{- end -}}
+{{- if and .root.Values.backup.operatorSubject (has .name (list "artifact" "registry")) -}}
+{{- include "stack.mergeInto" (dict "target" $service "overrides" (.root.Files.Get (printf "files/backup/%s.yaml" .name) | fromYaml)) -}}
+{{- end -}}
 {{- if and .root.Values.backup.operatorSubject (eq .name "postgres") -}}
 {{- $_ := set $service "args" (concat $service.args (list "-c" "max_prepared_transactions=8")) -}}
 {{- end -}}

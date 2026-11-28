@@ -1,0 +1,20 @@
+# Keep the adapter in the pod that owns this release's existing RWO claim.
+ports:
+  backup-owner: { containerPort: 8096, servicePort: 8096, serviceName: backup-images }
+volumes:
+  backup-scratch: { emptyDir: {} }
+  backup-no-token: { emptyDir: {} }
+sidecars:
+  backup-images:
+    image: everything-backup
+    command: [/usr/local/bin/backup-hosted]
+    env:
+      BACKUP_STORE: images
+      BACKUP_PEER_TOKEN: { secretName: backup-peer-images, key: token }
+    volumeMounts:
+      data: /assets
+      backup-scratch: /scratch
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+    resources:
+      requests: { cpu: 25m, memory: 32Mi }
+      limits: { cpu: "1", memory: 256Mi }

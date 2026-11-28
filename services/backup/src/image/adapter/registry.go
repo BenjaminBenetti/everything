@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"everything/backup/src/volume/model"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 var digestPattern = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
@@ -104,6 +106,27 @@ func linkFor(repo string, o object) string {
 	return path.Join(repo, "_layers", "sha256", hash, "link")
 }
 
+// Open only ordinary native components. A repository link or blob must never redirect the
+// reader into a different namespace on the registry volume.
+func regular(root *os.Root, name string) (*os.File, error) {
+	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+		st, err := root.Lstat(parent)
+		if err != nil || !st.IsDir() {
+			return nil, errors.New("invalid registry directory")
+		}
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("invalid registry file")
+	}
+	return f, nil
+}
+
 func link(root *os.Root, name, digest string, create bool) error {
 	if create {
 		if err := root.MkdirAll(path.Dir(name), 0700); err != nil {
@@ -118,7 +141,7 @@ func link(root *os.Root, name, digest string, create bool) error {
 			return err
 		}
 	}
-	f, err := root.Open(name)
+	f, err := regular(root, name)
 	if err != nil {
 		return err
 	}
@@ -195,13 +218,13 @@ func transfer(ctx context.Context, source, target *os.Root, i Image, restore boo
 }
 
 func copyBlob(ctx context.Context, source, target *os.Root, from, to string, o object) ([]object, error) {
-	f, err := source.Open(from)
+	f, err := regular(source, from)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || (o.size >= 0 && info.Size() != o.size) || (o.manifest && info.Size() > maxManifest) {
+	if err != nil || !info.Mode().IsRegular() || (info.Size() > model.MaxContentBytes) || (o.size >= 0 && info.Size() != o.size) || (o.manifest && info.Size() > maxManifest) {
 		return nil, errors.New("image blob size mismatch")
 	}
 	if err = target.MkdirAll(path.Dir(to), 0700); err != nil {
@@ -229,7 +252,7 @@ func copyBlob(ctx context.Context, source, target *os.Root, from, to string, o o
 	}
 	if sink == nil {
 		// Multiple old releases can share layers. Validate a preexisting staging object too.
-		prior, err := target.Open(to)
+		prior, err := regular(target, to)
 		if err != nil {
 			return nil, err
 		}

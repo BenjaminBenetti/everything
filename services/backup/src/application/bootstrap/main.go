@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	hosted "everything/backup/src/hosted/adapter"
 	"everything/backup/src/release/adapter"
 	"everything/backup/src/restore/service"
 	"everything/backup/src/settings/controller"
@@ -28,6 +29,18 @@ func main() {
 func serve() error {
 	root, socket := os.Getenv("BACKUP_STAGING"), os.Getenv("BACKUP_SOCKET")
 	driver := adapter.Driver{Sockets: os.Getenv("BACKUP_OWNERS"), Journal: os.Getenv("BACKUP_JOURNAL")}
+	if os.Getenv("BACKUP_HOSTED_OWNERS") == "stock" {
+		driver.Hosted = make(map[string]hosted.Peer)
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		for _, store := range []string{"content", "images"} {
+			token, err := os.ReadFile(filepath.Join("/run/backup-peers", store, "token"))
+			if err != nil {
+				return err
+			}
+			driver.Hosted[store] = hosted.Peer{Store: store, Jobs: root, URL: "http://backup-" + store + ":8096", Token: string(token), Client: client}
+			clear(token)
+		}
+	}
 	for _, path := range []string{root, driver.Sockets, driver.Journal, socket} {
 		if !filepath.IsAbs(path) {
 			return errors.New("missing backup configuration")

@@ -20,6 +20,7 @@ import (
 	"syscall"
 
 	"everything/backup/src/archive/codec"
+	hosted "everything/backup/src/hosted/adapter"
 	"everything/backup/src/restore/service"
 )
 
@@ -29,7 +30,10 @@ var transactionID = regexp.MustCompile("^[a-f0-9]{32}$")
 var jobName = regexp.MustCompile("^job-[0-9]+$")
 
 // Driver keeps recovery decisions outside the disposable upload directories.
-type Driver struct{ Sockets, Journal string }
+type Driver struct {
+	Sockets, Journal string
+	Hosted           map[string]hosted.Peer
+}
 
 type request struct {
 	Vote string `json:"vote,omitempty"`
@@ -50,6 +54,17 @@ type decision struct {
 
 // call reaches exactly one local chart-owned socket, with no redirects or network fallback.
 func (d Driver) call(ctx context.Context, owner, verb string, in request, result any) error {
+	if peer, ok := d.Hosted[owner]; ok {
+		out, err := peer.Apply(ctx, verb, hosted.Operation{ID: in.ID, Job: in.Job})
+		if err != nil || result == nil {
+			return err
+		}
+		body, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(body, result)
+	}
 	if owner != "everything" && owner != "credentials" && owner != "realm" {
 		in.Key = ""
 	}
