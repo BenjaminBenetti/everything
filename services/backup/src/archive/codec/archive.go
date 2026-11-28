@@ -52,9 +52,9 @@ type accounting struct {
 	roots         map[string]bool
 }
 
-func newAccounting() *accounting {
+func newAccounting(required []string) *accounting {
 	a := &accounting{inventory: Inventory{Version: 1, Stores: map[string]Totals{}}, digest: sha256.New(), roots: map[string]bool{}}
-	for _, s := range stores {
+	for _, s := range required {
 		a.inventory.Stores[s] = Totals{}
 	}
 	return a
@@ -99,7 +99,7 @@ func (a *accounting) record(name string, mode int64, size int64, directory bool,
 }
 
 func (a *accounting) finish() (Inventory, error) {
-	if len(a.roots) != len(stores) {
+	if len(a.roots) != len(a.inventory.Stores) {
 		return Inventory{}, errors.New("required backup stores are missing")
 	}
 	a.inventory.SHA256 = hex.EncodeToString(a.digest.Sum(nil))
@@ -121,6 +121,23 @@ func (r checkingReader) Read(p []byte) (int, error) {
 
 // Export writes one encrypted file. The caller owns the immutable source and discards partial output.
 func Export(ctx context.Context, dir string, dst io.Writer, key string) (Inventory, error) {
+	enc, err := newEncoder(dst, key)
+	if err != nil {
+		return Inventory{}, err
+	}
+	inv, err := writeTar(ctx, dir, enc, stores[:])
+	if err != nil {
+		return Inventory{}, err
+	}
+	return inv, enc.finish()
+}
+
+// WriteMountedDisk writes an uncompressed, self-checking tree to the release-private disk
+// channel. The user file is compressed once, after the disk has been copied.
+func WriteMountedDisk(ctx context.Context, projection string, w io.Writer) (Inventory, error) {
+	return writeTar(ctx, projection, w, []string{"app-disks"})
+}
+func writeTar(ctx context.Context, dir string, dst io.Writer, required []string) (Inventory, error) {
 	if err := volume.ValidateMounts(dir); err != nil {
 		return Inventory{}, err
 	}
@@ -129,12 +146,8 @@ func Export(ctx context.Context, dir string, dst io.Writer, key string) (Invento
 		return Inventory{}, err
 	}
 	defer root.Close()
-	enc, err := newEncoder(dst, key)
-	if err != nil {
-		return Inventory{}, err
-	}
-	tw := tar.NewWriter(enc)
-	a := newAccounting()
+	tw := tar.NewWriter(dst)
+	a := newAccounting(required)
 	err = walk(ctx, root, ".", func(name string, info fs.FileInfo) error {
 		if info.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
 			return errors.New("special filesystem permissions require review")
@@ -202,9 +215,6 @@ func Export(ctx context.Context, dir string, dst io.Writer, key string) (Invento
 	if err = tw.Close(); err != nil {
 		return Inventory{}, err
 	}
-	if err = enc.finish(); err != nil {
-		return Inventory{}, err
-	}
 	return inventory, nil
 }
 
@@ -252,6 +262,18 @@ func Extract(ctx context.Context, src io.Reader, staging string, key string) (in
 	if err != nil {
 		return Inventory{}, err
 	}
+	inv, err = readTar(ctx, dec, staging, stores[:])
+	if err == nil && !dec.done {
+		return Inventory{}, errors.Join(ErrIntegrity, volume.RemoveStage(staging))
+	}
+	return inv, err
+}
+
+// ReadMountedDisk validates the disk stream into a newly created private directory.
+func ReadMountedDisk(ctx context.Context, src io.Reader, staging string) (Inventory, error) {
+	return readTar(ctx, src, staging, []string{"app-disks"})
+}
+func readTar(ctx context.Context, src io.Reader, staging string, required []string) (inv Inventory, err error) {
 	if err = os.Mkdir(staging, 0700); err != nil {
 		return Inventory{}, err
 	}
@@ -265,14 +287,14 @@ func Extract(ctx context.Context, src io.Reader, staging string, key string) (in
 		return Inventory{}, err
 	}
 	defer root.Close()
-	tr := tar.NewReader(checkingReader{ctx, dec})
+	tr := tar.NewReader(checkingReader{ctx, src})
 	type directoryMode struct {
 		name  string
 		mode  fs.FileMode
 		mtime time.Time
 	}
 	var directories []directoryMode
-	a := newAccounting()
+	a := newAccounting(required)
 	for {
 		h, err := tr.Next()
 		if err != nil {
@@ -296,7 +318,7 @@ func Extract(ctx context.Context, src io.Reader, staging string, key string) (in
 			}
 			// tar.Reader accepts EOF at its own two zero blocks. Require the encrypted end marker too.
 			var extra [1]byte
-			if n, err := io.ReadFull(dec, extra[:]); n != 0 || err != io.EOF || !dec.done {
+			if n, err := io.ReadFull(src, extra[:]); n != 0 || err != io.EOF {
 				return Inventory{}, ErrIntegrity
 			}
 			for i := len(directories) - 1; i >= 0; i-- {

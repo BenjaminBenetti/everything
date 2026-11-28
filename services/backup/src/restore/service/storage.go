@@ -18,6 +18,7 @@ type Review struct {
 	Revision       string                  `json:"revision,omitempty"`
 	Existing       map[string]codec.Totals `json:"existing"`
 	RequiredBytes  int64                   `json:"requiredBytes"`
+	DiskBytes      int64                   `json:"diskBytes,omitempty"`
 	AvailableBytes int64                   `json:"availableBytes"`
 	Reconnect      []string                `json:"reconnect"`
 }

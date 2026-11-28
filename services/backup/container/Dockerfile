@@ -6,6 +6,7 @@ COPY services/backup/go.mod ./
 COPY services/backup/src ./src
 RUN GOPROXY=off go build -trimpath -o /out/backup-helper ./src/application/bootstrap && \
     GOPROXY=off go build -trimpath -o /out/backup-workspaces ./src/application/workspaces && \
+    GOPROXY=off go build -trimpath -o /out/backup-disk ./src/application/disk && \
     GOPROXY=off go build -trimpath -o /out/backup-hosted ./src/application/hosted && \
     GOPROXY=off go build -trimpath -o /out/backup-assets ./src/application/assets
 

@@ -1,10 +1,13 @@
 # Keep the adapter in the pod that owns this release's existing RWO claim.
 env:
+  BACKUP_DISK_CONTROL_TOKEN: { secretName: backup-peer-disks, key: token }
+  BACKUP_DISK_IMAGE: '{{ with .Values.global.image.registry }}{{ trimSuffix "/" . }}/{{ end }}everything-backup:{{ .Values.global.image.tag | default .Chart.AppVersion }}'
   BACKUP_CREDENTIAL_TOKEN: { secretName: backup-peer-credentials, key: token }
   BACKUP_CREDENTIAL_KEY: { secretName: backup-peer-credentials, key: encryption-key }
 ports:
   backup-owner: { containerPort: 8096, servicePort: 8096, serviceName: backup-content }
 volumes:
+  backup-app-maintenance: { mountPath: /backup-app-maintenance, persistentVolume: { size: 16Mi } }
   backup-scratch: { emptyDir: {} }
   backup-no-token: { emptyDir: {} }
 sidecars:

@@ -2,20 +2,17 @@
 package adapter
 
 import (
-	"bufio"
 	"context"
-	"encoding/binary"
-	"encoding/json"
+
 	"errors"
-	"io"
-	"os"
+
 	"path/filepath"
 	"regexp"
 	"slices"
 
+	catalog "everything/backup/src/catalog/adapter"
 	content "everything/backup/src/content/adapter"
 	image "everything/backup/src/image/adapter"
-	"everything/backup/src/volume/model"
 )
 
 var digest = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -41,38 +38,6 @@ type row struct {
 	Files    []content.Reference `json:"files"`
 }
 
-func rows(ctx context.Context, file string, visit func(row) error) error {
-	f, err := os.Open(file)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	r := bufio.NewReader(f)
-	for n := 0; ; n++ {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		var size uint32
-		if err = binary.Read(r, binary.BigEndian, &size); err == io.EOF {
-			return nil
-		}
-		if err != nil || size == 0 || size > 16<<20 || n >= model.MaxEntries {
-			return errors.New("invalid artifact catalog frame")
-		}
-		data := make([]byte, size)
-		if _, err = io.ReadFull(r, data); err != nil {
-			return err
-		}
-		var item row
-		if err = json.Unmarshal(data, &item); err != nil {
-			return err
-		}
-		if err = visit(item); err != nil {
-			return err
-		}
-	}
-}
-
 // ReadInventory covers all saved revisions, successful historical builds and deployed releases.
 func ReadInventory(ctx context.Context, dir, store string) (out Inventory, err error) {
 	tables := []string{"artifact_builds"}
@@ -91,7 +56,7 @@ func ReadInventory(ctx context.Context, dir, store string) (out Inventory, err e
 	}
 	images := map[tag]string{}
 	for _, table := range tables {
-		err = rows(ctx, filepath.Join(dir, table+".rows"), func(r row) error {
+		err = catalog.Read(ctx, filepath.Join(dir, table+".rows"), func(r row) error {
 			if !uuid.MatchString(r.Artifact) {
 				return errors.New("invalid catalog app")
 			}

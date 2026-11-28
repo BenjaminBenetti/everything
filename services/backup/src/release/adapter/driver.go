@@ -18,8 +18,10 @@ import (
 	"regexp"
 	"strconv"
 	"syscall"
+	"time"
 
 	"everything/backup/src/archive/codec"
+	disk "everything/backup/src/disk/adapter"
 	hosted "everything/backup/src/hosted/adapter"
 	"everything/backup/src/restore/service"
 )
@@ -29,7 +31,8 @@ var owners = [...]string{"everything", "app-databases", "artifacts", "workspaces
 
 // Secret staging reads the destination catalog before its PostgreSQL owner takes an exclusive
 // replacement lock. Capture still writes the catalog before the dependent owners.
-var stageOwners = [...]string{"everything", "app-databases", "credentials", "artifacts", "workspaces", "content", "images", "app-disks", "realm", "fleet-definitions", "telemetry"}
+var credentialsFirst = [...]string{"everything", "app-databases", "credentials", "artifacts", "workspaces", "content", "images", "app-disks", "realm", "fleet-definitions", "telemetry"}
+var stageOwners = [...]string{"everything", "app-databases", "credentials", "app-disks", "artifacts", "workspaces", "content", "images", "realm", "fleet-definitions", "telemetry"}
 var transactionID = regexp.MustCompile("^[a-f0-9]{32}$")
 var jobName = regexp.MustCompile("^job-[0-9]+$")
 
@@ -37,6 +40,7 @@ var jobName = regexp.MustCompile("^job-[0-9]+$")
 type Driver struct {
 	Sockets, Journal string
 	Hosted           map[string]hosted.Peer
+	Disks            *disk.Owner
 }
 
 type request struct {
@@ -58,6 +62,17 @@ type decision struct {
 
 // call reaches exactly one local chart-owned socket, with no redirects or network fallback.
 func (d Driver) call(ctx context.Context, owner, verb string, in request, result any) error {
+	if owner == "app-disks" && d.Disks != nil {
+		out, err := d.Disks.Apply(ctx, verb, in.ID, in.Job)
+		if err != nil || result == nil {
+			return err
+		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, result)
+	}
 	if peer, ok := d.Hosted[owner]; ok {
 		out, err := peer.Apply(ctx, verb, hosted.Operation{ID: in.ID, Job: in.Job})
 		if err != nil || result == nil {
@@ -160,12 +175,13 @@ func (d Driver) Recover(ctx context.Context) error {
 	if json.Unmarshal(raw, &j) != nil || !transactionID.MatchString(j.ID) || len(j.Participants) > len(owners) {
 		return errors.New("invalid activation journal")
 	}
-	legacy, current := true, true
+	legacy, middle, current := true, true, true
 	for i, name := range j.Participants {
 		legacy = legacy && owners[i] == name
+		middle = middle && credentialsFirst[i] == name
 		current = current && stageOwners[i] == name
 	}
-	if !legacy && !current {
+	if !legacy && !current && !middle {
 		return errors.New("unknown activation participant")
 	}
 	if j.Commit && len(j.Participants) != len(owners) {
@@ -177,6 +193,11 @@ func (d Driver) Recover(ctx context.Context) error {
 	}
 	for _, name := range j.Participants {
 		if err = d.call(ctx, name, verb, request{ID: j.ID, Vote: j.Votes[name]}, nil); err != nil {
+			return err
+		}
+	}
+	if d.Disks != nil {
+		if err = d.Disks.Resume(ctx, j.ID, j.Commit); err != nil {
 			return err
 		}
 	}
@@ -211,10 +232,18 @@ func (d Driver) begin(ctx context.Context, p, key string) (decision, request, er
 		return j, request{}, err
 	}
 	in := request{ID: j.ID, Job: name, Key: key}
-	return j, in, d.call(ctx, "runtime", "pause", request{ID: j.ID}, nil)
+	if err := d.call(ctx, "runtime", "pause", request{ID: j.ID}, nil); err != nil {
+		return j, in, err
+	}
+	if d.Disks != nil {
+		return j, in, d.Disks.Pause(ctx, j.ID)
+	}
+	return j, in, nil
 }
 
 func (d Driver) Capture(ctx context.Context, p, key string) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	_, in, err := d.begin(ctx, p, key)
 	if err != nil {
 		return err
@@ -250,6 +279,8 @@ func (d Driver) inspect(ctx context.Context, in request) (string, map[string]cod
 }
 
 func (d Driver) Prepare(ctx context.Context, p, key string, inv codec.Inventory) (r service.Review, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	_, in, err := d.begin(ctx, p, key)
 	if err != nil {
 		return r, err
@@ -265,6 +296,12 @@ func (d Driver) Prepare(ctx context.Context, p, key string, inv codec.Inventory)
 		}
 		r.RequiredBytes += inv.Stores[name].Bytes
 	}
+	if d.Disks != nil {
+		r.DiskBytes, err = d.Disks.Capacity(ctx, p)
+		if err != nil {
+			return r, err
+		}
+	}
 	var st syscall.Statfs_t
 	if err = syscall.Statfs(p, &st); err != nil {
 		return r, err
@@ -275,6 +312,8 @@ func (d Driver) Prepare(ctx context.Context, p, key string, inv codec.Inventory)
 }
 
 func (d Driver) Replace(ctx context.Context, p, revision, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	j, in, err := d.begin(ctx, p, key)
 	if err != nil {
 		return err
@@ -287,7 +326,11 @@ func (d Driver) Replace(ctx context.Context, p, revision, key string) error {
 		return service.ErrState
 	}
 	j.Votes = make(map[string]string)
-	for _, name := range stageOwners {
+	order := stageOwners[:]
+	if d.Disks == nil && len(d.Hosted) == 0 {
+		order = owners[:]
+	} // Existing all-socket deployments keep their original durable vote order.
+	for _, name := range order {
 		j.Participants = append(j.Participants, name)
 		// The owner may prepare successfully even if its response is lost.
 		if err = d.record(j); err != nil {

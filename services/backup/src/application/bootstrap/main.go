@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	disk "everything/backup/src/disk/adapter"
 	hosted "everything/backup/src/hosted/adapter"
 	"everything/backup/src/release/adapter"
 	"everything/backup/src/restore/service"
@@ -32,6 +33,12 @@ func serve() error {
 	if os.Getenv("BACKUP_HOSTED_OWNERS") == "stock" {
 		driver.Hosted = make(map[string]hosted.Peer)
 		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		token, err := os.ReadFile("/run/backup-peers/disks/token")
+		if err != nil {
+			return err
+		}
+		driver.Disks = &disk.Owner{Jobs: root, Journal: driver.Journal, Namespace: os.Getenv("BACKUP_APP_NAMESPACE"), Control: "http://artifact:8081", Token: string(token), Client: client}
+		clear(token)
 		for _, store := range []string{"content", "images"} {
 			token, err := os.ReadFile(filepath.Join("/run/backup-peers", store, "token"))
 			if err != nil {

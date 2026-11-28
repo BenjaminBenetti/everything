@@ -158,6 +158,7 @@ export function BackupSettings() {
           return <tr key={group}><th scope="row">{groups[group] ?? group}</th><td>{current?.files ?? 0} files · {bytes(current?.bytes ?? 0)}</td><td>{counts.files} files · {bytes(counts.bytes)}</td></tr>;
         })}</tbody></table>
       <p>{bytes(state.review.requiredBytes)} required · {bytes(state.review.availableBytes)} available.</p>
+      {!!state.review.diskBytes && <p>Restoring app disks requests {bytes(state.review.diskBytes)} of additional persistent storage. The current disks stay on this installation.</p>}
       <label className="field">Type REPLACE to confirm<input value={phrase} autoComplete="off" onChange={e => setPhrase(e.target.value)} /></label>
       {credentials}
       <Button disabled={pending || phrase !== "REPLACE" || !user || !password} onClick={() => void run(async signal => {

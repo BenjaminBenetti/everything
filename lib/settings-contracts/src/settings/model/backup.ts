@@ -24,6 +24,7 @@ export interface BackupStatus {
     existing: Record<string, BackupTotals>;
     requiredBytes: number;
     availableBytes: number;
+    diskBytes?: number;
     reconnect: string[];
   };
   confirmation?: string;

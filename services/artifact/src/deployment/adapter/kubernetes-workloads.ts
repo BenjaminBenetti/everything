@@ -1,3 +1,11 @@
+import { randomBytes } from "node:crypto";
+import {
+  activeDisk,
+  diskTransaction,
+  shadowName,
+  retiredDisk,
+  generationAnnotation,
+} from "../../backup/model/disk-binding.js";
 import {
   PatchStrategy,
   type KubernetesObject,
@@ -74,8 +82,10 @@ export class KubernetesWorkloads implements WorkloadOrchestrator {
   async apply(workload: ArtifactWorkload): Promise<void> {
     const diskGi = workload.settings.diskGi;
     if (diskGi !== null) {
-      await this.createDisk(workload, diskGi);
-      await this.serverSideApply(statefulSetManifest(workload, this.settings));
+      const claim = await this.createDisk(workload, diskGi);
+      await this.serverSideApply(
+        statefulSetManifest(workload, this.settings, claim),
+      );
       await this.deleteDeployment(workload.artifactId);
     } else {
       await this.serverSideApply(deploymentManifest(workload, this.settings));
@@ -104,6 +114,37 @@ export class KubernetesWorkloads implements WorkloadOrchestrator {
         namespace,
       }),
     );
+    // Remove locally retained restore generations when the owner deletes this app.
+    const selector =
+      artifactLabels.managedBy +
+      "=" +
+      managerName +
+      "," +
+      artifactLabels.artifactId +
+      "=" +
+      artifactId +
+      "," +
+      diskTransaction;
+    const generations =
+      await this.clients.core.listNamespacedPersistentVolumeClaim({
+        namespace,
+        labelSelector: selector,
+      });
+    for (const p of generations.items) {
+      const tx = p.metadata?.labels?.[diskTransaction];
+      if (
+        tx &&
+        p.metadata?.name === shadowName(artifactId, tx) &&
+        p.metadata?.uid
+      )
+        await ignoreNotFound(() =>
+          this.clients.core.deleteNamespacedPersistentVolumeClaim({
+            namespace,
+            name: p.metadata!.name!,
+            body: { preconditions: { uid: p.metadata!.uid! } },
+          }),
+        );
+    }
     await ignoreNotFound(() =>
       this.clients.core.deleteNamespacedPersistentVolumeClaim({
         name: diskClaimName(artifactId),
@@ -240,18 +281,61 @@ export class KubernetesWorkloads implements WorkloadOrchestrator {
   }
 
   /** Create the disk once; its size never changes afterwards. */
-  private async createDisk(
-    workload: ArtifactWorkload,
-    sizeGi: number,
-  ): Promise<void> {
+  private async createDisk(workload: ArtifactWorkload, sizeGi: number) {
+    const namespace = this.settings.namespace,
+      name = diskClaimName(workload.artifactId);
     try {
       await this.clients.core.createNamespacedPersistentVolumeClaim({
-        namespace: this.settings.namespace,
+        namespace,
         body: diskClaimManifest(workload, sizeGi, this.settings),
       });
-    } catch (error) {
-      if ((error as { code?: unknown }).code !== 409) throw error;
+      return name;
+    } catch (e) {
+      if ((e as { code?: number }).code !== 409) throw e;
     }
+    const anchor = await this.clients.core.readNamespacedPersistentVolumeClaim({
+      namespace,
+      name,
+    });
+    if (anchor.metadata?.annotations?.[retiredDisk]) {
+      // A previous point-in-time restore retired this app's old disk. A later new disk request
+      // starts with an empty destination generation while the prior bytes remain recoverable.
+      activeDisk(workload.artifactId, anchor);
+      const tx = randomBytes(16).toString("hex"),
+        body = diskClaimManifest(workload, sizeGi, this.settings);
+      body.metadata!.name = shadowName(workload.artifactId, tx);
+      body.metadata!.labels![diskTransaction] = tx;
+      await this.clients.core.createNamespacedPersistentVolumeClaim({
+        namespace,
+        body,
+      });
+      anchor.metadata.annotations[generationAnnotation] = tx;
+      delete anchor.metadata.annotations[retiredDisk];
+      await this.clients.core.replaceNamespacedPersistentVolumeClaim({
+        namespace,
+        name,
+        body: anchor,
+      });
+    }
+    const claim = activeDisk(workload.artifactId, anchor);
+    if (claim !== name) {
+      const generation =
+        await this.clients.core.readNamespacedPersistentVolumeClaim({
+          namespace,
+          name: claim,
+        });
+      const labels = generation.metadata?.labels,
+        tx = labels?.[diskTransaction];
+      if (
+        !tx ||
+        labels?.[artifactLabels.managedBy] !== managerName ||
+        labels?.[artifactLabels.artifactId] !== workload.artifactId ||
+        shadowName(workload.artifactId, tx) !== claim ||
+        generation.metadata?.deletionTimestamp
+      )
+        throw new Error("Restored disk ownership mismatch.");
+    }
+    return claim;
   }
 
   /** Delete the artifact's Deployment, if any. */
