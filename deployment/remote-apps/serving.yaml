@@ -74,7 +74,12 @@ spec:
           image: nginx:stable-alpine
           command: [nginx, -c, /conf/nginx.conf, -g, "daemon off;"]
           ports: [{ name: https, containerPort: 8443 }]
-          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          securityContext:
+            {
+              allowPrivilegeEscalation: false,
+              readOnlyRootFilesystem: true,
+              capabilities: { drop: [ALL] },
+            }
           volumeMounts:
             - { name: conf, mountPath: /conf, readOnly: true }
             - { name: tls, mountPath: /tls, readOnly: true }
@@ -82,14 +87,29 @@ spec:
         - name: static-sites
           image: images.example.invalid/everything-artifact:FEATURE_VERSION
           command: [node, build/placement/bootstrap/remote-static.js]
-          env: [{ name: APP_REGISTRY_ORIGIN, value: "https://registry.apps.example.invalid" }]
-          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
-          volumeMounts: [{ name: reader, mountPath: /var/run/app-registry, readOnly: true }]
+          env:
+            [
+              {
+                name: APP_REGISTRY_ORIGIN,
+                value: "https://registry.apps.example.invalid",
+              },
+            ]
+          securityContext:
+            {
+              allowPrivilegeEscalation: false,
+              readOnlyRootFilesystem: true,
+              capabilities: { drop: [ALL] },
+            }
+          volumeMounts:
+            [{ name: reader, mountPath: /var/run/app-registry, readOnly: true }]
       volumes:
         - { name: conf, configMap: { name: app-serving } }
         - { name: tmp, emptyDir: {} }
         - { name: tls, secret: { secretName: serving-tls, defaultMode: 288 } }
-        - { name: reader, secret: { secretName: site-reader, defaultMode: 288 } }
+        - {
+            name: reader,
+            secret: { secretName: site-reader, defaultMode: 288 },
+          }
 ---
 apiVersion: v1
 kind: Service

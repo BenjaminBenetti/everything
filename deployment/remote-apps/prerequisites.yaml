@@ -69,14 +69,16 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: artifact-controller, namespace: example-apps-artifacts }
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: artifact-controller }
+roleRef:
+  { apiGroup: rbac.authorization.k8s.io, kind: Role, name: artifact-controller }
 subjects:
   - { kind: ServiceAccount, name: artifact-controller, namespace: example-apps }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: artifact-controller, namespace: example-apps-builds }
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: artifact-controller }
+roleRef:
+  { apiGroup: rbac.authorization.k8s.io, kind: Role, name: artifact-controller }
 subjects:
   - { kind: ServiceAccount, name: artifact-controller, namespace: example-apps }
 ---
@@ -140,6 +142,11 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: app-registry-observer, namespace: example-apps }
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: app-registry-observer }
+roleRef:
+  {
+    apiGroup: rbac.authorization.k8s.io,
+    kind: Role,
+    name: app-registry-observer,
+  }
 subjects:
   - { kind: ServiceAccount, name: artifact-controller, namespace: example-apps }

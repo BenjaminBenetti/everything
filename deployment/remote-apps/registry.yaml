@@ -83,13 +83,19 @@ spec:
             - { name: REGISTRY_HTTP_ADDR, value: "127.0.0.1:5000" }
             - { name: REGISTRY_HTTP_RELATIVEURLS, value: "true" }
             - { name: REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY, value: /data }
-          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          securityContext:
+            { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
           volumeMounts: [{ name: data, mountPath: /data }]
         - name: tls
           image: nginx:stable-alpine
           command: [nginx, -c, /conf/nginx.conf, -g, "daemon off;"]
           ports: [{ name: https, containerPort: 5443 }]
-          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          securityContext:
+            {
+              allowPrivilegeEscalation: false,
+              readOnlyRootFilesystem: true,
+              capabilities: { drop: [ALL] },
+            }
           volumeMounts:
             - { name: identity, mountPath: /identity, readOnly: true }
             - { name: conf, mountPath: /conf, readOnly: true }
@@ -102,7 +108,10 @@ spec:
           downwardAPI:
             items: [{ path: uid, fieldRef: { fieldPath: metadata.uid } }]
         - { name: data, persistentVolumeClaim: { claimName: app-registry } }
-        - { name: auth, secret: { secretName: registry-htpasswd, defaultMode: 288 } }
+        - {
+            name: auth,
+            secret: { secretName: registry-htpasswd, defaultMode: 288 },
+          }
         - { name: tls, secret: { secretName: registry-tls, defaultMode: 288 } }
         - { name: tmp, emptyDir: {} }
 ---
@@ -111,7 +120,8 @@ kind: Service
 metadata:
   name: app-registry
   namespace: example-apps
-  annotations: { everything.dev/registry-origin: "https://registry.apps.example.invalid" }
+  annotations:
+    { everything.dev/registry-origin: "https://registry.apps.example.invalid" }
 spec:
   type: ClusterIP
   selector: { app: app-registry }
