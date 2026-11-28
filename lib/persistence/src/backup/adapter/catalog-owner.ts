@@ -22,7 +22,8 @@ export interface CatalogOwner {
     | "artifacts"
     | "app-databases"
     | "credentials"
-    | "fleet-definitions";
+    | "fleet-definitions"
+    | "realm";
   db: DataSource;
   probe?: () => Promise<void>;
   /** Only capture and import pass the recovery key. Other operations never open credentials. */

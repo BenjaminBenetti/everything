@@ -1,3 +1,4 @@
+import { RealmOwner, RealmPeer, realmKey } from "../adapter/realm-owner.js";
 import { FleetControl } from "../adapter/fleet-control.js";
 import { FleetOwner } from "../adapter/fleet-owner.js";
 import { isAbsolute } from "node:path";
@@ -57,6 +58,31 @@ async function main() {
       process.env.BACKUP_OWNERS ?? "/run/backup-owners",
       process.env.BACKUP_STAGING ?? "/backup/jobs",
     );
+    if (process.env.BACKUP_REALM_URL && process.env.BACKUP_REALM_TOKEN) {
+      const peer = new RealmPeer(
+        process.env.BACKUP_REALM_URL,
+        process.env.BACKUP_REALM_TOKEN,
+      );
+      const local = realmKey(installationKey, false);
+      await serveCatalogOwner(
+        {
+          store: "realm",
+          db,
+          probe: async () => {
+            await peer.snapshot();
+          },
+          catalog: (_op, key) =>
+            new RealmOwner(
+              peer,
+              process.env.BACKUP_REALM_JOURNAL ?? "/backup/realm-decisions",
+              local,
+              key ? realmKey(key, true) : undefined,
+            ),
+        },
+        process.env.BACKUP_OWNERS ?? "/run/backup-owners",
+        process.env.BACKUP_STAGING ?? "/backup/jobs",
+      );
+    }
     if (process.env.BACKUP_FLEET_CONTROL) {
       const control = new FleetControl(process.env.BACKUP_FLEET_CONTROL);
       const owner = new FleetOwner(

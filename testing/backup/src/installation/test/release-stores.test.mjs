@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { settingsRequests } from "../fixture/settings-requests.mjs";
+import { nativeRealm } from "../fixture/native-realm.mjs";
 import { fleetDefinitions } from "../fixture/fleet-definitions.mjs";
 import { absentStores } from "../fixture/absent-stores.mjs";
 import { appVolumes } from "../fixture/release-apps.mjs";
@@ -98,7 +99,7 @@ async function seedRegistry(dir, app, assetBinary) {
 }
 test(
   "one Settings file restores populated stock catalogs, workspaces, hosted app bytes, images, disks and app credentials",
-  { timeout: 150000 },
+  { timeout: 300000 },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), "evb-release-")),
       person = randomUUID(),
@@ -110,7 +111,7 @@ test(
       webhook = newAppApiKey(),
       key = randomBytes(32).toString("base64url"),
       txFixture = randomBytes(32).toString("hex");
-    let file, refs;
+    let file, refs, sourcePassword;
     const payload = Buffer.from("published stylesheet with its original bytes"),
       h = digest(payload),
       oldLayer = digest("old runnable fixture image");
@@ -148,6 +149,7 @@ test(
         const children = [],
           dbs = [];
         let pgOnline = false,
+          realm,
           fleet,
           empty,
           settings,
@@ -356,6 +358,8 @@ test(
           );
           const sockets = join(dir, "owners"),
             jobs = join(dir, "jobs");
+          realm = await nativeRealm(dir, site, person, app);
+          if (original) sourcePassword = realm.password;
           fleet = await fleetDefinitions(dir, site);
           empty = await absentStores(dir);
           for (const store of [
@@ -365,6 +369,7 @@ test(
             "workspaces",
             "credentials",
             "fleet-definitions",
+            "realm",
           ])
             await mkdir(join(sockets, store), { recursive: true });
           for (const name of ["everything", "artifact"])
@@ -397,6 +402,9 @@ test(
                       ),
                     }
                   : {
+                      BACKUP_REALM_URL: realm.endpoint,
+                      BACKUP_REALM_TOKEN: realm.token,
+                      BACKUP_REALM_JOURNAL: join(dir, "realm-journal"),
                       BACKUP_FLEET_CONTROL: fleet.controlPath,
                       BACKUP_FLEET_JOURNAL: join(dir, "fleet-journal"),
                     }),
@@ -415,6 +423,7 @@ test(
             "workspaces",
             "credentials",
             "fleet-definitions",
+            "realm",
           ])
             await waitFor(join(sockets, store, "private", "owner.sock"));
           start(
@@ -491,6 +500,12 @@ test(
             "SELECT key_hash FROM app_api_keys WHERE artifact_id=$1 AND owner_id=$2",
             [app, person],
           );
+          assert.equal((await realm.login(sourcePassword)).sub, person);
+          assert.equal((await realm.operator()).sub, realm.extra);
+          const claims = await realm.appLogin();
+          assert.equal(claims.everything_app_owner, person);
+          assert.equal(claims.everything_app_id, app);
+          assert.ok([claims.aud].flat().includes("everything-api"));
           assert.equal(fleet.config.theme.name, "Gruvbox Dark");
           assert.equal(
             fleet.config.remoteMcp.gatewayUrl,
@@ -567,6 +582,7 @@ test(
           }
           if (empty) await empty();
           await fleet?.close();
+          await realm?.close();
           await volumes?.close();
           await sec?.close();
           for (const db of dbs.reverse()) await db.destroy();

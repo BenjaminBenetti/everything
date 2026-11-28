@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 
-/** This disposable installation runs no identity server or telemetry backend. Mark
+/** This disposable installation runs no telemetry backend. Mark
  * those fixture categories empty. Actual app writers drain through their separate production gate. */
 export async function absentStores(root) {
   const servers = [];
-  for (const store of ["runtime", "realm", "telemetry"]) {
+  for (const store of ["runtime", "telemetry"]) {
     const dir = join(root, "owners", store, "private");
     await mkdir(dir, { recursive: true });
     let active;

@@ -1,0 +1,4 @@
+# The realm resource authenticates the fixed backup capability and preserves the local operator.
+env:
+  BACKUP_REALM_TOKEN: { secretName: backup-peer-realm, key: token }
+  BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"

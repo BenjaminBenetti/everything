@@ -6,6 +6,7 @@ env:
 volumes:
   fleet-definitions-rpc: { mountPath: /run/fleet-definitions, emptyDir: {} }
   backup-fleets: { emptyDir: {} }
+  backup-realm: { emptyDir: {} }
   backup-peer-disks: { secret: backup-peer-disks }
   backup-peer-content: { secret: backup-peer-content }
   backup-peer-images: { secret: backup-peer-images }
@@ -37,6 +38,7 @@ sidecars:
       backup-journal: /decisions
       backup-workspaces: /run/backup-owners/workspaces
       backup-fleets: /run/backup-owners/fleet-definitions
+      backup-realm: /run/backup-owners/realm
       backup-everything: /run/backup-owners/everything
       backup-credentials: /run/backup-owners/credentials
       backup-artifacts: /run/backup-owners/artifacts
@@ -50,6 +52,8 @@ sidecars:
     command: [node, build/backup/bootstrap/offline-catalog.js, serve]
     env:
       BACKUP_FLEET_CONTROL: /run/fleet-definitions/private/control.sock
+      BACKUP_REALM_URL: "http://keycloak:8080/auth/realms/{{ .Values.global.realm }}/everything-backup"
+      BACKUP_REALM_TOKEN: { secretName: backup-peer-realm, key: token }
       BACKUP_DATABASE_URL: postgresql://everything@postgres:5432/everything
       BACKUP_DATABASE_PASSWORD:
         {
@@ -62,6 +66,7 @@ sidecars:
       fleet-definitions-rpc: /run/fleet-definitions
       backup-jobs: /backup
       backup-fleets: /run/backup-owners/fleet-definitions
+      backup-realm: /run/backup-owners/realm
       backup-everything: /run/backup-owners/everything
       backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
   backup-app-catalog:
