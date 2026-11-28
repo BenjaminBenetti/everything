@@ -27,7 +27,7 @@ export function WorkspaceSettingsProvider({
 }
 
 /** Resolve the settings supplied at the composition root. */
-function useWorkspaceSettings(): WorkspaceSettings {
+export function useWorkspaceSettings(): WorkspaceSettings {
   const settings = useContext(SettingsContext);
   if (!settings) throw new Error("WorkspaceSettingsProvider is required");
   return settings;

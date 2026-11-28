@@ -48,21 +48,7 @@ export class StaticSite {
   async resolve(artifact: Artifact, path: string): Promise<StaticResolution> {
     if (artifact.liveRevision === null) return { kind: "missing" };
     const files = await this.index(artifact, artifact.liveRevision);
-    const relative = path.replace(/^\/+/, "");
-    if (
-      relative.split("/").some((segment) => segment === "." || segment === "..")
-    )
-      return { kind: "missing" };
-    const requested =
-      !relative || relative.endsWith("/") ? `${relative}index.html` : relative;
-    const file = files.get(requested);
-    if (file) return { kind: "file", file, status: 200 };
-    if (files.has(`${relative}/index.html`))
-      return { kind: "redirect", location: `/${artifact.slug}/${relative}/` };
-    const notFound = files.get("404.html");
-    return notFound
-      ? { kind: "file", file: notFound, status: 404 }
-      : { kind: "missing" };
+    return resolveStaticFile(files, artifact.slug, path);
   }
 
   // ===========================================
@@ -93,4 +79,27 @@ export class StaticSite {
       this.indexes.delete(this.indexes.keys().next().value!);
     return index;
   }
+}
+
+/** Resolve one request against an already-indexed revision on either cluster. */
+export function resolveStaticFile(
+  files: ReadonlyMap<string, ArtifactFile>,
+  slug: string,
+  path: string,
+): StaticResolution {
+  const relative = path.replace(/^\/+/, "");
+  if (
+    relative.split("/").some((segment) => segment === "." || segment === "..")
+  )
+    return { kind: "missing" };
+  const requested =
+    !relative || relative.endsWith("/") ? `${relative}index.html` : relative;
+  const file = files.get(requested);
+  if (file) return { kind: "file", file, status: 200 };
+  if (files.has(`${relative}/index.html`))
+    return { kind: "redirect", location: `/${slug}/${relative}/` };
+  const notFound = files.get("404.html");
+  return notFound
+    ? { kind: "file", file: notFound, status: 404 }
+    : { kind: "missing" };
 }

@@ -11,6 +11,7 @@ export const BuildEntity = new EntitySchema<BuildRecord>({
   tableName: "artifact_builds",
   columns: {
     ...baseColumns,
+    targetId: { name: "target_id", type: "text", default: "local" },
     ownerId: { name: "owner_id", type: "text" },
     artifactId: { name: "artifact_id", type: "uuid" },
     number: { type: "integer" },

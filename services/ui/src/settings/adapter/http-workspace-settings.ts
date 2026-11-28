@@ -1,4 +1,5 @@
 import type {
+  AppDeploymentSettings,
   GeneralSettings,
   TeammateOrder,
   WorkerSettings,
@@ -18,6 +19,17 @@ export class HttpWorkspaceSettings implements WorkspaceSettings {
   // ===========================================
   // Operations
   // ===========================================
+
+  /** POST includes the origin the human-session gate requires, including for status. */
+  deployment(change?: {
+    id: string;
+    activate: boolean;
+  }): Promise<AppDeploymentSettings> {
+    return this.transport.request("/v1/settings/app-deployment", {
+      method: "POST",
+      body: JSON.stringify(change ?? {}),
+    });
+  }
 
   /** Read the signed-in owner's general settings. */
   general(signal?: AbortSignal): Promise<GeneralSettings> {

@@ -19,6 +19,11 @@ export interface KubernetesClients {
 export function createKubernetesClients(): KubernetesClients {
   const config = new KubeConfig();
   config.loadFromDefault();
+  return kubernetesClients(config);
+}
+
+/** Construct namespaced adapters from an explicit cluster identity. */
+export function kubernetesClients(config: KubeConfig): KubernetesClients {
   return {
     core: config.makeApiClient(CoreV1Api),
     apps: config.makeApiClient(AppsV1Api),

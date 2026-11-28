@@ -271,13 +271,14 @@ export class AppCredentials {
     const dynamic = artifacts.filter((artifact) => artifact.kind === "dynamic");
     if (!dynamic.length) return new Map();
     const owners = [...new Set(dynamic.map((artifact) => artifact.ownerId))];
+    const ownerId = owners.length === 1 ? owners[0] : undefined;
     const single = dynamic.length === 1 ? dynamic[0]!.id : undefined;
     const [bindings, stored, held, generations] = await Promise.all([
       Promise.all(owners.map((ownerId) => this.grants.list({ ownerId }))).then(
         (lists) => lists.flat(),
       ),
-      this.secrets.stored(single),
-      this.observer.heldCredentials(single),
+      this.secrets.stored(single, ownerId),
+      this.observer.heldCredentials(single, ownerId),
       this.grants.generations(dynamic.map((artifact) => artifact.id)),
     ]);
     const records = new Map(
@@ -328,6 +329,7 @@ export class AppCredentials {
               binding.credentialId,
               binding.version,
             ),
+            artifact.id,
           )) ?? "",
       })),
     );

@@ -1,9 +1,12 @@
+import type { AppTarget } from "../../placement/interface/app-target.js";
+import type { DeploymentTargets } from "../../placement/service/deployment-targets.js";
 import type {
   ActivateRevisionInput,
   ArtifactAuthor,
   PublishRevisionInput,
 } from "@everything/artifact-contracts";
-import type { ArtifactRepository } from "../../artifact/interface/artifact-repository.js";
+import type { StaticReleaseStore } from "../interface/static-release-store.js";
+import type { NewRevision } from "../model/revision.js";
 import type { Artifact } from "../../artifact/model/artifact.js";
 import type { ArtifactLock } from "../../artifact/service/artifact-lock.js";
 import {
@@ -27,11 +30,12 @@ export class RevisionService {
 
   /** Inject storage, content, lookup, and the per-artifact lock. */
   constructor(
-    private readonly artifacts: Pick<ArtifactRepository, "update">,
+    private readonly releases: StaticReleaseStore,
     private readonly revisions: RevisionRepository,
     private readonly content: Pick<ContentStore, "sizes">,
     private readonly lookup: ArtifactLookup,
     private readonly lock: ArtifactLock,
+    private readonly targets?: DeploymentTargets<AppTarget>,
   ) {}
 
   // ===========================================
@@ -56,14 +60,29 @@ export class RevisionService {
       );
       const scope = { ownerId, artifactId: id };
       const number = (await this.revisions.latestNumber(scope)) + 1;
-      await this.revisions.create(scope, {
+      const target = await this.targets?.selected();
+      const siteIndex = await target?.content?.publish(
+        id,
         number,
-        author: actor,
-        files: manifest.files,
-        totalSize: manifest.totalSize,
-      });
+        manifest.files,
+      );
+      const updated = await this.release(
+        ownerId,
+        artifact,
+        actor,
+        number,
+        target?.id,
+        siteIndex,
+        {
+          targetId: target?.id ?? "local",
+          number,
+          author: actor,
+          files: manifest.files,
+          totalSize: manifest.totalSize,
+        },
+      );
       await this.revisions.prune(scope, revisionRetention, number);
-      return this.release(ownerId, artifact, actor, number);
+      return updated;
     });
   }
 
@@ -84,7 +103,20 @@ export class RevisionService {
         number,
       );
       if (!revision) throw new RevisionNotFoundError(number);
-      return this.release(ownerId, artifact, actor, number);
+      const target = await this.targets?.selected();
+      const siteIndex = await target?.content?.publish(
+        id,
+        number,
+        revision.files,
+      );
+      return this.release(
+        ownerId,
+        artifact,
+        actor,
+        number,
+        target?.id,
+        siteIndex,
+      );
     });
   }
 
@@ -98,15 +130,21 @@ export class RevisionService {
     artifact: Artifact,
     actor: ArtifactAuthor,
     revision: number,
+    targetId = "local",
+    siteIndex: string | null = null,
+    newRevision?: NewRevision,
   ): Promise<Artifact> {
-    const updated = await this.artifacts.update({ ownerId }, artifact.id, {
-      release: artifact.release + 1,
-      liveRevision: revision,
-      running: true,
-      updatedBy: actor,
-    });
-    if (!updated)
-      throw new Error("The artifact disappeared during its release");
-    return updated;
+    return this.releases.commit(
+      { ownerId, artifactId: artifact.id },
+      {
+        release: artifact.release + 1,
+        liveRevision: revision,
+        targetId,
+        siteIndex,
+        running: true,
+        updatedBy: actor,
+      },
+      newRevision,
+    );
   }
 }

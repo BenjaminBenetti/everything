@@ -98,6 +98,7 @@ export class ArtifactProxy {
     private readonly privateCookies: readonly string[],
     private readonly secrets: ArtifactResponseSecrets,
     private readonly guard: Pick<AppResponseGuard, "inspect">,
+    private readonly upstreamFor?: (artifact: Artifact) => string,
   ) {}
 
   // ===========================================
@@ -120,7 +121,9 @@ export class ArtifactProxy {
     let responseHeaders: IncomingHttpHeaders = {};
     /** The app's response body, once its response arrives. */
     let body: Readable | undefined;
-    const upstream = `http://${artifactResourceName(artifact.id)}.${this.namespace}.svc.cluster.local:${servicePort}`;
+    const upstream =
+      this.upstreamFor?.(artifact) ??
+      `http://${artifactResourceName(artifact.id)}.${this.namespace}.svc.cluster.local:${servicePort}`;
     return reply.from(`${upstream}${pathAndQuery}`, {
       rewriteRequestHeaders: (_request, headers) =>
         this.appRequestHeaders(request, headers, artifact, credentials),

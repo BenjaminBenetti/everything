@@ -25,9 +25,12 @@ export interface CredentialSecrets {
     value: string,
   ): Promise<void>;
   /** List stored copies, of one app or of every app. */
-  stored(artifactId?: string): Promise<StoredCredentialSecret[]>;
+  stored(
+    artifactId?: string,
+    ownerId?: string,
+  ): Promise<StoredCredentialSecret[]>;
   /** Delete an app's stored copies except the named ones. */
   prune(artifactId: string, keep: ReadonlySet<string>): Promise<void>;
   /** Read one stored value, or undefined when the copy is absent. */
-  read(name: string): Promise<string | undefined>;
+  read(name: string, artifactId?: string): Promise<string | undefined>;
 }

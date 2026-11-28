@@ -1,3 +1,4 @@
+import { staticReleaseFixture } from "../../artifact/test/artifact-fixture.js";
 import { ArtifactLifecycleService } from "../../artifact/service/artifact-lifecycle-service.js";
 import { ArtifactVisibilityService } from "../../artifact/service/artifact-visibility-service.js";
 import assert from "node:assert/strict";
@@ -109,7 +110,13 @@ async function application(
       reconcile: async () => {},
     }),
     visibility: new ArtifactVisibilityService(artifacts, lookup, lock),
-    revisions: new RevisionService(artifacts, revisions, content, lookup, lock),
+    revisions: new RevisionService(
+      staticReleaseFixture(artifacts, revisions),
+      revisions,
+      content,
+      lookup,
+      lock,
+    ),
     builds,
     deployments: {} as DeploymentService,
     credentials: {} as AppCredentials,

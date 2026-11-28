@@ -1,4 +1,5 @@
 import type {
+  AppDeploymentSettings,
   GeneralSettings,
   TeammateOrder,
   WorkerSettings,
@@ -6,6 +7,11 @@ import type {
 
 /** The settings that apply to the whole workspace, independent of HTTP. */
 export interface WorkspaceSettings {
+  /** Read status or test and select an installer-provisioned app cluster. */
+  deployment(change?: {
+    id: string;
+    activate: boolean;
+  }): Promise<AppDeploymentSettings>;
   /** Read the signed-in owner's general preferences. */
   general(signal?: AbortSignal): Promise<GeneralSettings>;
   /** Save general preferences across the owner's devices. */

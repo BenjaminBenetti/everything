@@ -30,3 +30,11 @@ export interface WorkerSettings {
   /** Whether workers may run privileged, which Docker inside a worker needs. */
   readonly privileged: boolean;
 }
+
+/** Public placement status includes only installer-assigned names and IDs. */
+export interface AppDeploymentSettings {
+  readonly selected: string;
+  readonly remote: { readonly id: string; readonly label: string } | null;
+  readonly canConfigure: boolean;
+  readonly problem?: string;
+}

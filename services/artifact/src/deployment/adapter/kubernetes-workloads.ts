@@ -113,10 +113,15 @@ export class KubernetesWorkloads implements WorkloadOrchestrator {
   }
 
   /** List every artifact pod once and summarize them per artifact. */
-  async runtimes(): Promise<ReadonlyMap<string, ArtifactRuntime>> {
+  async runtimes(
+    artifactId?: string,
+  ): Promise<ReadonlyMap<string, ArtifactRuntime>> {
     const pods = await this.clients.core.listNamespacedPod({
       namespace: this.settings.namespace,
-      labelSelector: `${artifactLabels.managedBy}=${managerName}`,
+      labelSelector: [
+        `${artifactLabels.managedBy}=${managerName}`,
+        ...(artifactId ? [`${artifactLabels.artifactId}=${artifactId}`] : []),
+      ].join(","),
     });
     const byArtifact = new Map<string, PodObservation[]>();
     for (const pod of pods.items) {

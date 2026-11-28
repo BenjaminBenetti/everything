@@ -1,3 +1,4 @@
+import { staticReleaseFixture } from "../../artifact/test/artifact-fixture.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { artifactLimits } from "@everything/artifact-contracts";
@@ -20,7 +21,7 @@ function fixture(...uploaded: ReturnType<typeof file>[]) {
   const revisions = new MemoryRevisions();
   const content = new MemoryContent().add(...uploaded);
   const service = new RevisionService(
-    artifacts,
+    staticReleaseFixture(artifacts, revisions),
     revisions,
     content,
     new ArtifactLookup(artifacts),

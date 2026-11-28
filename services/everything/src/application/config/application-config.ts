@@ -14,6 +14,7 @@ import {
 
 /** Validated deployment settings consumed by the composition root. */
 export interface ApplicationConfig {
+  readonly deploymentOwner: string;
   readonly port: number;
   readonly issuer: string;
   readonly audience: string;
@@ -80,6 +81,7 @@ export function loadApplicationConfig(
       "ARTIFACT_PUBLIC_APPS_HOST_URL needs a hostname apart from ARTIFACT_HOST_URL's and PUBLIC_ORIGIN's, since browsers share cookies across ports",
     );
   return {
+    deploymentOwner: settings.APP_DEPLOYMENT_OWNER_SUBJECT,
     port: settings.PORT,
     issuer: settings.OIDC_ISSUER,
     jwksUrl: settings.OIDC_JWKS_URL,

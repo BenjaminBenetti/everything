@@ -8,6 +8,7 @@ export const RevisionEntity = new EntitySchema<RevisionRecord>({
   tableName: "artifact_revisions",
   columns: {
     ...baseColumns,
+    targetId: { name: "target_id", type: "text", default: "local" },
     ownerId: { name: "owner_id", type: "text" },
     artifactId: { name: "artifact_id", type: "uuid" },
     number: { type: "integer" },

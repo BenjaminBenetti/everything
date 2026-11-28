@@ -26,6 +26,8 @@ export interface ApplicationConfig {
     readonly artifact: readonly string[];
     readonly publicApps: readonly string[];
   };
+  readonly targetProfileFile: string;
+  readonly targetSettingsCaller: string;
   readonly issuer: string;
   readonly jwksUrl: string;
   readonly audience: string;
@@ -108,6 +110,8 @@ export function loadApplicationConfig(
     artifactOrigin: settings.ARTIFACT_ORIGIN,
     publicAppsOrigin: settings.PUBLIC_APPS_ORIGIN,
     viewerHostnames,
+    targetProfileFile: settings.APP_TARGET_PROFILE_FILE,
+    targetSettingsCaller: settings.APP_TARGET_SETTINGS_CALLER,
     issuer: settings.OIDC_ISSUER,
     jwksUrl: settings.OIDC_JWKS_URL,
     audience: settings.OIDC_AUDIENCE,

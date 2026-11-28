@@ -7,6 +7,8 @@ export interface BuildJob {
   readonly buildArgs: Readonly<Record<string, string>>;
   /** URL from which the job downloads the source as a tar archive. */
   readonly sourceUrl: string;
+  /** Remote context, mounted by digest without a callback to the private control plane. */
+  readonly sourceImage?: string;
   /** Image reference, with tag, to push. */
   readonly image: string;
 }
@@ -18,6 +20,8 @@ export type BuildPhase =
 /** A build's phase and, after a failure, why it failed. */
 export interface BuildProgress {
   readonly phase: BuildPhase;
+  /** Remote builds attest their pushed result through their own Job pod. */
+  readonly digest?: string;
   readonly reason: string | null;
 }
 

@@ -30,6 +30,8 @@ import type { ArtifactWorkload } from "../interface/workload-orchestrator.js";
 
 /** Where artifact workloads run. */
 export interface WorkloadSettings {
+  /** Remote builds and app pods share the enrolled Linux node architecture. */
+  readonly architecture?: "amd64" | "arm64";
   readonly namespace: string;
   /** Docker config Secret holding the registry pull credential, in the artifact namespace. */
   readonly pullSecret: string;
@@ -151,6 +153,14 @@ function podTemplate(
       },
     },
     spec: {
+      ...(settings.architecture
+        ? {
+            nodeSelector: {
+              "kubernetes.io/arch": settings.architecture,
+              "kubernetes.io/os": "linux",
+            },
+          }
+        : {}),
       automountServiceAccountToken: false,
       enableServiceLinks: false,
       imagePullSecrets: [{ name: settings.pullSecret }],
@@ -290,7 +300,7 @@ export function databaseSecretManifest(
   connection: DatabaseConnection,
   settings: WorkloadSettings,
 ): V1Secret {
-  const url = `postgresql://${connection.user}:${connection.password}@${connection.host}:${connection.port}/${connection.database}`;
+  const url = `postgresql://${connection.user}:${connection.password}@${connection.host}:${connection.port}/${connection.database}${connection.sslMode ? "?sslmode=verify-full" : ""}`;
   const values: Record<string, string> = {
     DATABASE_URL: url,
     PGHOST: connection.host,
@@ -298,6 +308,7 @@ export function databaseSecretManifest(
     PGDATABASE: connection.database,
     PGUSER: connection.user,
     PGPASSWORD: connection.password,
+    ...(connection.sslMode ? { PGSSLMODE: connection.sslMode } : {}),
   };
   return {
     apiVersion: "v1",

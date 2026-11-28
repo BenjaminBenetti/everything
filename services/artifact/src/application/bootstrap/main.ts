@@ -1,3 +1,13 @@
+import { readFile } from "node:fs/promises";
+import type { CapabilitySecretReader } from "../../capability/interface/capability-secret-reader.js";
+import type { Artifact } from "../../artifact/model/artifact.js";
+import { artifactResourceName } from "../../cluster/model/cluster-names.js";
+import type { AppTarget } from "../../placement/interface/app-target.js";
+import { DeploymentTargets } from "../../placement/service/deployment-targets.js";
+import { PlacedResources } from "../../placement/service/placed-resources.js";
+import { PostgresTargetSelection } from "../../placement/repository/postgres-target-selection.js";
+import { remoteTarget } from "../../placement/factory/remote-target.js";
+import { parseRemoteProfile } from "../../placement/config/remote-profile.js";
 import type { FastifyInstance } from "fastify";
 import { createKeycloakTokenVerifier } from "@everything/security/keycloak";
 import { KeycloakClientCredentials } from "@everything/security/client-credentials";
@@ -29,6 +39,7 @@ import { PostgresReleaseStore } from "../../deployment/repository/postgres-relea
 import { WorkloadReconciler } from "../../deployment/service/workload-reconciler.js";
 import { createArtifactDatabase } from "../../persistence/factory/artifact-database.js";
 import { PostgresRevisionRepository } from "../../revision/repository/postgres-revision-repository.js";
+import { PostgresStaticReleaseStore } from "../../revision/repository/postgres-static-release-store.js";
 import { RevisionService } from "../../revision/service/revision-service.js";
 import { ArtifactProxy } from "../../viewing/adapter/artifact-proxy.js";
 import { ProvisionedClientSecrets } from "../../viewing/adapter/provisioned-client-secrets.js";
@@ -88,60 +99,105 @@ async function main(): Promise<void> {
     clients,
     config.cluster.artifactNamespace,
   );
-  const apiKeyStore = new HashedAppApiKeyStore(
-    new PostgresAppApiKeyRepository(database),
+  const content = new FileContentStore(config.contentDirectory);
+  const local: AppTarget = {
+    id: "local",
+    label: "Local cluster",
+    verify: async () => {},
+    validateSettings: async () => {},
+    pushHost: config.registry.pushHost,
+    pullHost: config.registry.pullHost,
+    sourceUrl: config.buildSourceUrl,
+    workloads: new KubernetesWorkloads(clients, {
+      namespace: config.cluster.artifactNamespace,
+      pullSecret: config.registry.pullSecret,
+      storageClassName: config.cluster.storageClassName,
+    }),
     capabilitySecrets,
+    credentials: credentialSecrets,
+    databases: new PostgresArtifactDatabases(dataDatabase, config.artifactData),
+    runner: new BuildkitJobRunner(clients, {
+      namespace: config.cluster.buildNamespace,
+      image: config.buildkitImage,
+      pushSecret: config.registry.pushSecret,
+    }),
+    registry: new DistributionRegistry(config.registry),
+    apiEndpoints: {
+      apiUrl: config.appApi.apiUrl,
+      tokenUrl: `${config.appApi.protocolUrl}/token`,
+    },
+    upstream: (id) =>
+      `http://${artifactResourceName(id)}.${config.cluster.artifactNamespace}.svc.cluster.local:80`,
+  };
+  let profile;
+  if (config.targetProfileFile) {
+    try {
+      profile = parseRemoteProfile(
+        await readFile(config.targetProfileFile, "utf8"),
+      );
+    } catch {
+      console.error("The remote app cluster profile could not be loaded.");
+    }
+  }
+  const remote = profile
+    ? remoteTarget(profile, content, config.buildkitImage)
+    : undefined;
+  const targets = new DeploymentTargets(
+    new PostgresTargetSelection(database),
+    local,
+    remote,
   );
+  const apiClients = new KeycloakAppApiClients(
+    new KeycloakClientCredentials({
+      protocolUrl: config.appApi.protocolUrl,
+      publicOrigin: config.publicOrigin,
+      clientId: config.appApi.clientId,
+      clientSecret: config.appApi.clientSecret,
+    }),
+    { adminUrl: config.appApi.adminUrl, audience: config.appApi.audience },
+  );
+  const keyRecords = new PostgresAppApiKeyRepository(database);
+  const reconciler = new PlacedResources(
+    targets,
+    artifactRepository,
+    credentialGrants,
+    lock,
+    (target) =>
+      new WorkloadReconciler(
+        artifactRepository,
+        deploymentRepository,
+        target.workloads,
+        target.databases,
+        target.pullHost,
+        new ProvisionedArtifactCapabilities(
+          [
+            new EverythingApiCapability(apiClients, target.apiEndpoints),
+            new ApiKeyCapability(
+              new HashedAppApiKeyStore(keyRecords, target.capabilitySecrets),
+            ),
+          ],
+          target.capabilitySecrets,
+        ),
+        lock,
+        credentialGrants,
+        target.credentials,
+        target.validateSettings,
+      ),
+  );
+  const placedSecrets: CapabilitySecretReader = {
+    read: async (id, name) =>
+      (await reconciler.targetFor(id)).capabilitySecrets.read(id, name),
+  };
   const apiKeys = new AppApiKeys(
     artifactRepository,
     deploymentRepository,
     lookup,
-    apiKeyStore,
-  );
-  const content = new FileContentStore(config.contentDirectory);
-  const orchestrator = new KubernetesWorkloads(clients, {
-    namespace: config.cluster.artifactNamespace,
-    pullSecret: config.registry.pullSecret,
-    storageClassName: config.cluster.storageClassName,
-  });
-  const reconciler = new WorkloadReconciler(
-    artifactRepository,
-    deploymentRepository,
-    orchestrator,
-    new PostgresArtifactDatabases(dataDatabase, config.artifactData),
-    config.registry.pullHost,
-    new ProvisionedArtifactCapabilities(
-      [
-        new EverythingApiCapability(
-          new KeycloakAppApiClients(
-            new KeycloakClientCredentials({
-              protocolUrl: config.appApi.protocolUrl,
-              publicOrigin: config.publicOrigin,
-              clientId: config.appApi.clientId,
-              clientSecret: config.appApi.clientSecret,
-            }),
-            {
-              adminUrl: config.appApi.adminUrl,
-              audience: config.appApi.audience,
-            },
-          ),
-          {
-            apiUrl: config.appApi.apiUrl,
-            tokenUrl: `${config.appApi.protocolUrl}/token`,
-          },
-        ),
-        new ApiKeyCapability(apiKeyStore),
-      ],
-      capabilitySecrets,
-    ),
-    lock,
-    credentialGrants,
-    credentialSecrets,
+    new HashedAppApiKeyStore(keyRecords, placedSecrets),
   );
   const credentials = new AppCredentials(
     credentialGrants,
-    credentialSecrets,
-    orchestrator,
+    reconciler.credentials,
+    reconciler.observer,
     artifactRepository,
     deploymentRepository,
     reconciler,
@@ -152,15 +208,12 @@ async function main(): Promise<void> {
     buildRepository,
     deploymentRepository,
     content,
-    new BuildkitJobRunner(clients, {
-      namespace: config.cluster.buildNamespace,
-      image: config.buildkitImage,
-      pushSecret: config.registry.pushSecret,
-    }),
-    new DistributionRegistry(config.registry),
+    local.runner,
+    local.registry,
     lookup,
     lock,
-    { sourceUrl: config.buildSourceUrl, pushHost: config.registry.pushHost },
+    local,
+    targets,
   );
   const access = new ViewAccess(
     artifactRepository,
@@ -177,12 +230,13 @@ async function main(): Promise<void> {
     revisionRepository,
     buildRepository,
     deploymentRepository,
-    orchestrator,
+    reconciler.observer,
     { builds, workloads: reconciler },
     lookup,
     lock,
     { artifact: config.artifactOrigin, publicApps: config.publicAppsOrigin },
     credentials,
+    async () => (await targets.selected()).id,
   );
 
   const internal = await createInternalApplication({
@@ -192,37 +246,55 @@ async function main(): Promise<void> {
       audience: config.audience,
     }),
     artifacts,
+    placement: { targets, caller: config.targetSettingsCaller },
     lifecycle: new ArtifactLifecycleService(
       artifactRepository,
       lookup,
       lock,
       reconciler,
+      async (app, running) => {
+        const target = targets.recorded(app.targetId);
+        if (!running) {
+          await target.verifyIdentity?.();
+          return;
+        }
+        await target.verify();
+        if (app.liveDeployment !== null) {
+          const deployment = await deploymentRepository.findByRelease(
+            { ownerId: app.ownerId, artifactId: app.id },
+            app.liveDeployment,
+          );
+          if (deployment) await target.validateSettings(deployment);
+        }
+      },
     ),
     visibility: new ArtifactVisibilityService(artifactRepository, lookup, lock),
     revisions: new RevisionService(
-      artifactRepository,
+      new PostgresStaticReleaseStore(database),
       revisionRepository,
       content,
       lookup,
       lock,
+      targets,
     ),
     builds,
     deployments: new DeploymentService(
       deploymentRepository,
       buildRepository,
       reconciler,
-      orchestrator,
+      reconciler.observer,
       lookup,
       lock,
       new PostgresReleaseStore(database),
       credentials,
+      targets,
     ),
     credentials,
     distribution: new CredentialDistribution(
       credentialGrants,
-      credentialSecrets,
+      reconciler.credentials,
       artifactRepository,
-      orchestrator,
+      reconciler.observer,
       reconciler,
       lock,
     ),
@@ -242,9 +314,24 @@ async function main(): Promise<void> {
   const proxy = new ArtifactProxy(
     config.cluster.artifactNamespace,
     [...cookie.privateCookies, passCredentials.cookieName],
-    new ProvisionedClientSecrets(deploymentRepository, capabilitySecrets),
+    {
+      read: async (app) => {
+        const target = targets.recorded(app.targetId);
+        await target.verifyIdentity?.();
+        return new ProvisionedClientSecrets(
+          deploymentRepository,
+          target.capabilitySecrets,
+        ).read(app);
+      },
+    },
     new AppResponseGuard(),
+    (artifact) => targets.recorded(artifact.targetId).upstream(artifact.id),
   );
+  const staticOrigin = async (app: Artifact) => {
+    const target = targets.recorded(app.targetId);
+    await target.verifyIdentity?.();
+    return target.staticOrigin;
+  };
   // Each host serves only its own hostnames, which share no cookie host with the other's.
   const host = await createPublicApplication(
     {
@@ -255,6 +342,7 @@ async function main(): Promise<void> {
       apiKeys,
       artifacts: artifactRepository,
       site,
+      staticOrigin,
       content,
       proxy,
       artifactOrigin: config.artifactOrigin,
@@ -262,6 +350,7 @@ async function main(): Promise<void> {
       publicAppsOrigin: config.publicAppsOrigin,
     },
     config.viewerHostnames.artifact,
+    profile?.servingTls,
   );
   // Public apps are served on their own origin, with no sign-in, pass, or API key, so a public app's
   // pages run under a browser trust boundary separate from the artifact host's private apps.
@@ -269,14 +358,19 @@ async function main(): Promise<void> {
     {
       artifacts: artifactRepository,
       site,
+      staticOrigin,
       content,
       proxy,
       publicOrigin: config.publicOrigin,
     },
     config.viewerHostnames.publicApps,
+    profile?.servingTls,
   );
 
   const tasks = [
+    new PeriodicTask("App cluster moves", 5000, () =>
+      reconciler.reconcileAll(true),
+    ),
     new PeriodicTask("Build monitoring", 3000, () => builds.monitor()),
     new PeriodicTask("Workload reconciliation", 5 * 60 * 1000, () =>
       reconciler.reconcileAll(),
@@ -290,6 +384,7 @@ async function main(): Promise<void> {
     await Promise.all(tasks.map((task) => task.stop()));
     await publicApps.close();
     await host.close();
+    await remote?.close();
     await dataDatabase.destroy();
     await database.destroy();
   });

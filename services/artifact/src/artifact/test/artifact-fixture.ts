@@ -22,6 +22,7 @@ import type {
   NewDeployment,
 } from "../../deployment/model/deployment.js";
 import type { RevisionRepository } from "../../revision/interface/revision-repository.js";
+import type { StaticReleaseChanges } from "../../revision/interface/static-release-store.js";
 import type { NewRevision, Revision } from "../../revision/model/revision.js";
 import type {
   ArtifactRepository,
@@ -29,6 +30,31 @@ import type {
   WithinArtifactScope,
 } from "../interface/artifact-repository.js";
 import type { Artifact, ArtifactChanges } from "../model/artifact.js";
+
+export function staticReleaseFixture(
+  artifacts: ArtifactRepository,
+  revisions: RevisionRepository,
+) {
+  const history = new Map<string, StaticReleaseChanges>();
+  return {
+    history,
+    async commit(
+      scope: WithinArtifactScope,
+      changes: StaticReleaseChanges,
+      revision?: NewRevision,
+    ) {
+      if (revision) await revisions.create(scope, revision);
+      const updated = await artifacts.update(
+        { ownerId: scope.ownerId },
+        scope.artifactId,
+        changes,
+      );
+      if (!updated) throw new Error("Missing fixture app");
+      history.set(scope.artifactId + "/" + changes.release, changes);
+      return updated;
+    },
+  };
+}
 
 /** The owner every fixture artifact belongs to. */
 export const owner = "owner";
@@ -114,7 +140,11 @@ export class MemoryArtifacts implements ArtifactRepository {
   /** Whether the artifact is in scope. */
   private inScope(scope: ArtifactScope, artifact: Artifact): boolean {
     if ("ownerId" in scope) return artifact.ownerId === scope.ownerId;
-    if ("kind" in scope) return artifact.kind === scope.kind;
+    if ("kind" in scope)
+      return (
+        artifact.kind === scope.kind &&
+        (!scope.retiring || !!artifact.retiringTargetId)
+      );
     if (scope.visibility !== "public")
       throw new Error("Only public artifacts form a visibility scope");
     return artifact.visibility === "public";
@@ -246,6 +276,7 @@ export class MemoryRevisions implements RevisionRepository {
       ...scope,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
+      targetId: revision.targetId ?? "local",
       number: revision.number,
       author: revision.author,
       files: revision.files,

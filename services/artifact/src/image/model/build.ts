@@ -20,6 +20,8 @@ export const activeBuildStatuses = [
 
 /** One image build of a dynamic artifact from uploaded source. */
 export interface Build extends OwnedEntity {
+  /** Immutable placement identity; records predating placement belong to local. */
+  readonly targetId?: string;
   readonly artifactId: string;
   readonly number: number;
   readonly author: ArtifactAuthor;
@@ -46,6 +48,7 @@ export interface BuildRecord extends Omit<Build, "author"> {
 
 /** A new build's request. */
 export interface NewBuild {
+  readonly targetId?: string;
   readonly number: number;
   readonly author: ArtifactAuthor;
   readonly dockerfile: string;

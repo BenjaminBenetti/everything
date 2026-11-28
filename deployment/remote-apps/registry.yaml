@@ -1,0 +1,132 @@
+# Distribution listens on loopback; the TLS front end authenticates reads and writes separately.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: app-registry, namespace: example-apps }
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr crit;
+    events { worker_connections 512; }
+    http {
+      access_log off;
+      client_body_temp_path /tmp/body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      server {
+        listen 5443 ssl;
+        server_name registry.apps.example.invalid;
+        ssl_certificate /tls/tls.crt;
+        ssl_certificate_key /tls/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        client_max_body_size 0;
+        location = /_everything/publisher {
+          auth_basic "Publisher";
+          auth_basic_user_file /auth/publishers;
+          alias /identity/uid;
+        }
+        location = /_everything/reader {
+          auth_basic "Reader";
+          auth_basic_user_file /auth/readers;
+          alias /identity/uid;
+        }
+        location /v2/ {
+          auth_basic "App registry";
+          auth_basic_user_file /auth/readers;
+          limit_except GET {
+            auth_basic "App registry";
+            auth_basic_user_file /auth/publishers;
+          }
+          proxy_http_version 1.1;
+          proxy_set_header Connection "";
+          proxy_set_header Authorization "";
+          proxy_set_header Host $http_host;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_request_buffering off;
+          proxy_read_timeout 300s;
+          proxy_pass http://127.0.0.1:5000;
+        }
+        location / { return 404; }
+      }
+    }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: app-registry, namespace: example-apps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 20Gi } }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: app-registry, namespace: example-apps }
+spec:
+  replicas: 1
+  serviceName: app-registry
+  selector: { matchLabels: { app: app-registry } }
+  template:
+    metadata: { labels: { app: app-registry } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: distribution
+          image: registry:3.1.2
+          env:
+            - { name: REGISTRY_HTTP_ADDR, value: "127.0.0.1:5000" }
+            - { name: REGISTRY_HTTP_RELATIVEURLS, value: "true" }
+            - { name: REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY, value: /data }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+        - name: tls
+          image: nginx:stable-alpine
+          command: [nginx, -c, /conf/nginx.conf, -g, "daemon off;"]
+          ports: [{ name: https, containerPort: 5443 }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: identity, mountPath: /identity, readOnly: true }
+            - { name: conf, mountPath: /conf, readOnly: true }
+            - { name: auth, mountPath: /auth, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: conf, configMap: { name: app-registry } }
+        - name: identity
+          downwardAPI:
+            items: [{ path: uid, fieldRef: { fieldPath: metadata.uid } }]
+        - { name: data, persistentVolumeClaim: { claimName: app-registry } }
+        - { name: auth, secret: { secretName: registry-htpasswd, defaultMode: 288 } }
+        - { name: tls, secret: { secretName: registry-tls, defaultMode: 288 } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-registry
+  namespace: example-apps
+  annotations: { everything.dev/registry-origin: "https://registry.apps.example.invalid" }
+spec:
+  type: ClusterIP
+  selector: { app: app-registry }
+  ports: [{ name: tls, port: 443, targetPort: https }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: push-app-images, namespace: example-apps-builds }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: example-apps }
+          podSelector:
+            matchLabels: { app: app-registry }
+      ports: [{ protocol: TCP, port: 5443 }]

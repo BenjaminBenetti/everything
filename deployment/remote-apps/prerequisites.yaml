@@ -1,0 +1,145 @@
+# Example installation "example-apps" on the independent app cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: example-apps
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: example-apps-artifacts
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: example-apps-builds
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: artifact-controller, namespace: example-apps }
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: artifact-controller, namespace: example-apps-artifacts }
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [patch, create, delete]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [patch, create, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, patch, create, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [app-deployment-target]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: artifact-controller, namespace: example-apps-builds }
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [registry-push]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: artifact-controller, namespace: example-apps-artifacts }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: artifact-controller }
+subjects:
+  - { kind: ServiceAccount, name: artifact-controller, namespace: example-apps }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: artifact-controller, namespace: example-apps-builds }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: artifact-controller }
+subjects:
+  - { kind: ServiceAccount, name: artifact-controller, namespace: example-apps }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: app-boundary, namespace: example-apps-artifacts }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: example-apps }
+          podSelector:
+            matchLabels: { app: app-serving }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: build-isolation, namespace: example-apps-builds }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  # Add only the remote registry and approved build dependency mirrors.
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: app-deployment-target, namespace: example-apps-artifacts }
+immutable: true
+data:
+  registryNamespace: example-apps
+  registry: https://registry.apps.example.invalid
+  servingSuffix: upstream.apps.example.invalid
+  buildNamespace: example-apps-builds
+  architecture: amd64
+  imageVolumes: ready
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: app-registry-observer, namespace: example-apps }
+rules:
+  - apiGroups: [""]
+    resources: [services, endpoints]
+    resourceNames: [app-registry]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: app-registry-observer, namespace: example-apps }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: app-registry-observer }
+subjects:
+  - { kind: ServiceAccount, name: artifact-controller, namespace: example-apps }

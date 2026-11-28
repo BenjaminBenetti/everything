@@ -40,13 +40,17 @@ export interface WorkloadOrchestrator {
   /** Remove every Kubernetes object of the artifact, including its disk. */
   remove(artifactId: string): Promise<void>;
   /** Runtime of every artifact that has pods, by artifact ID. */
-  runtimes(): Promise<ReadonlyMap<string, ArtifactRuntime>>;
+  runtimes(
+    artifactId?: string,
+    ownerId?: string,
+  ): Promise<ReadonlyMap<string, ArtifactRuntime>>;
   /**
    * Credentials held by each pod whose processes may still run, including pods being deleted, by
    * artifact ID; of one artifact, or of every artifact when omitted.
    */
   heldCredentials(
     artifactId?: string,
+    ownerId?: string,
   ): Promise<ReadonlyMap<string, readonly PodCredentials[]>>;
   /** Recent output of the artifact's container. */
   logs(artifactId: string, options: LogOptions): Promise<string>;

@@ -8,6 +8,7 @@ export const DeploymentEntity = new EntitySchema<DeploymentRecord>({
   tableName: "artifact_deployments",
   columns: {
     ...baseColumns,
+    targetId: { name: "target_id", type: "text", default: "local" },
     ownerId: { name: "owner_id", type: "text" },
     artifactId: { name: "artifact_id", type: "uuid" },
     release: { type: "integer" },

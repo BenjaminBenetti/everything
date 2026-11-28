@@ -13,6 +13,7 @@ import type { Artifact, ArtifactChanges } from "../model/artifact.js";
 /** Every artifact of one kind across owners, for system work such as reconciling workloads. */
 export interface KindScope {
   readonly kind: ArtifactKind;
+  readonly retiring?: true;
 }
 
 /**
@@ -43,6 +44,7 @@ export interface ArtifactRepository extends Repository<
     scope: OwnerScope,
     input: CreateArtifactInput,
     author: ArtifactAuthor,
+    targetId?: string,
   ): Promise<Artifact>;
   /** Apply changes within scope, returning the updated artifact or undefined when it is missing. */
   update(

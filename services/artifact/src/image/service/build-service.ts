@@ -1,3 +1,5 @@
+import type { AppTarget } from "../../placement/interface/app-target.js";
+import type { DeploymentTargets } from "../../placement/service/deployment-targets.js";
 import { createHash, randomBytes } from "node:crypto";
 import type {
   ArtifactAuthor,
@@ -77,6 +79,7 @@ export class BuildService {
     private readonly lookup: ArtifactLookup,
     private readonly lock: ArtifactLock,
     private readonly addresses: BuildAddresses,
+    private readonly targets?: DeploymentTargets<AppTarget>,
   ) {}
 
   // ===========================================
@@ -100,11 +103,13 @@ export class BuildService {
       manifest,
       await this.content.sizes(manifest.files.map((file) => file.sha256)),
     );
-    const build = await this.lock.run(id, async () => {
+    return this.lock.run(id, async () => {
       const artifact = await this.lookup.resolveKind(ownerId, id, "dynamic");
       const scope = { ownerId, artifactId: artifact.id };
+      const target = await this.targets?.selected();
       const token = randomBytes(32).toString("base64url");
       const created = await this.builds.create(scope, {
+        targetId: target?.id ?? "local",
         number: (await this.builds.latestNumber(scope)) + 1,
         author: actor,
         dockerfile: input.dockerfile,
@@ -121,22 +126,29 @@ export class BuildService {
               artifact.liveDeployment,
             );
       await this.builds.prune(scope, buildRetention, live?.build ?? null);
-      return { created, token };
+      try {
+        const sourceImage = await target?.content?.sourceImage(
+          id,
+          created.number,
+          manifest.files,
+        );
+        await (target?.runner ?? this.runner).start({
+          ...(sourceImage ? { sourceImage } : {}),
+          buildId: created.id,
+          artifactId: id,
+          dockerfile: input.dockerfile,
+          buildArgs: input.buildArgs,
+          sourceUrl: sourceImage
+            ? ""
+            : `${target?.sourceUrl ?? this.addresses.sourceUrl}/internal/v1/build-sources/${created.id}?token=${token}`,
+          image: `${target?.pushHost ?? this.addresses.pushHost}/${imageRepository(id)}:${imageTag(created.number)}`,
+        });
+      } catch (error) {
+        await this.fail(created, "The build could not be started.", "");
+        throw error;
+      }
+      return representBuild(created);
     });
-    try {
-      await this.runner.start({
-        buildId: build.created.id,
-        artifactId: id,
-        dockerfile: input.dockerfile,
-        buildArgs: input.buildArgs,
-        sourceUrl: `${this.addresses.sourceUrl}/internal/v1/build-sources/${build.created.id}?token=${build.token}`,
-        image: `${this.addresses.pushHost}/${imageRepository(id)}:${imageTag(build.created.number)}`,
-      });
-    } catch (error) {
-      await this.fail(build.created, "The build could not be started.", "");
-      throw error;
-    }
-    return representBuild(build.created);
   }
 
   /** Report a build with the end of its log, read live while it runs. */
@@ -157,7 +169,11 @@ export class BuildService {
     if (!build) throw new BuildNotFoundError(number);
     const log =
       build.log ??
-      (await this.runner.log(build.id, buildLogLimit).catch(() => ""));
+      (await (
+        await this.backend(build)
+      ).runner
+        .log(build.id, buildLogLimit)
+        .catch(() => ""));
     return { ...representBuild(build), log };
   }
 
@@ -170,7 +186,10 @@ export class BuildService {
       { sourceTokenHash: tokenHash(token) },
       buildId,
     );
-    return build && build.status !== "succeeded" && build.status !== "failed"
+    return build &&
+      (build.targetId ?? "local") === "local" &&
+      build.status !== "succeeded" &&
+      build.status !== "failed"
       ? build.files
       : undefined;
   }
@@ -178,19 +197,24 @@ export class BuildService {
   /** Bring every unfinished build up to date with its job; one failure does not stop the rest. */
   async monitor(): Promise<void> {
     for (const build of await this.builds.list({ active: true }))
-      await this.follow(build).catch((error: unknown) =>
-        console.error("Build monitoring failed", {
-          build: build.id,
-          name: (error as Error).name,
-        }),
-      );
+      await this.lock
+        .run(build.artifactId, async () => {
+          const current = await this.builds.getById({ active: true }, build.id);
+          if (current) await this.follow(current);
+        })
+        .catch((error: unknown) =>
+          console.error("Build monitoring failed", {
+            build: build.id,
+            name: (error as Error).name,
+          }),
+        );
   }
 
   /** Remove the jobs of an artifact's unfinished builds before the artifact is deleted. */
   async cancel(ownerId: string, artifactId: string): Promise<void> {
     for (const build of await this.builds.list({ active: true }))
       if (build.ownerId === ownerId && build.artifactId === artifactId)
-        await this.runner.remove(build.id);
+        await (await this.backend(build)).runner.remove(build.id);
   }
 
   // ===========================================
@@ -199,7 +223,8 @@ export class BuildService {
 
   /** Move one build forward according to its job's phase. */
   private async follow(build: Build): Promise<void> {
-    const progress = await this.runner.progress(build.id);
+    const { runner, registry } = await this.backend(build);
+    const progress = await runner.progress(build.id);
     switch (progress.phase) {
       case "pending":
         return;
@@ -210,19 +235,21 @@ export class BuildService {
           });
         return;
       case "succeeded": {
-        const log = await this.runner.log(build.id, buildLogLimit);
+        const log = await runner.log(build.id, buildLogLimit);
         try {
-          const digest = await this.registry.digest(
+          const digest = await registry.digest(
             imageRepository(build.artifactId),
-            imageTag(build.number),
+            progress.digest ?? imageTag(build.number),
           );
+          if (progress.digest && digest !== progress.digest)
+            throw new Error("Registry digest mismatch");
           await this.builds.record({ active: true }, build.id, {
             status: "succeeded",
             imageDigest: digest,
             log,
             finishedAt: new Date().toISOString(),
           });
-          await this.runner.remove(build.id);
+          await (await this.backend(build)).runner.remove(build.id);
         } catch {
           await this.fail(
             build,
@@ -236,7 +263,7 @@ export class BuildService {
         await this.fail(
           build,
           progress.reason,
-          await this.runner.log(build.id, buildLogLimit),
+          await runner.log(build.id, buildLogLimit),
         );
         return;
       case "missing":
@@ -248,6 +275,14 @@ export class BuildService {
           );
         return;
     }
+  }
+
+  /** Background work always uses the build’s recorded registry and Job namespace. */
+  private async backend(build: Build) {
+    if (!this.targets) return { runner: this.runner, registry: this.registry };
+    const target = this.targets.recorded(build.targetId);
+    await target.verifyIdentity?.();
+    return target;
   }
 
   /** Record a failed build with its log and remove its job. */
@@ -262,6 +297,6 @@ export class BuildService {
       log,
       finishedAt: new Date().toISOString(),
     });
-    await this.runner.remove(build.id);
+    await (await this.backend(build)).runner.remove(build.id);
   }
 }

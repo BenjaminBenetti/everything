@@ -21,6 +21,10 @@ export class ArtifactLifecycleService {
     private readonly lookup: Pick<ArtifactLookup, "resolve">,
     private readonly lock: Pick<ArtifactLock, "run">,
     private readonly runtime: ArtifactRuntime,
+    private readonly preflight?: (
+      app: Artifact,
+      running: boolean,
+    ) => Promise<void>,
   ) {}
 
   // ===========================================
@@ -62,6 +66,7 @@ export class ArtifactLifecycleService {
       const release =
         app.kind === "static" ? app.liveRevision : app.liveDeployment;
       if (running && release === null) throw new AppNotPublishedError();
+      await this.preflight?.(app, running);
       const updated =
         app.running === running
           ? app
