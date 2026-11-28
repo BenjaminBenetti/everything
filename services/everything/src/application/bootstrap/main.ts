@@ -1,3 +1,6 @@
+import { FleetDefinitionRpc } from "../../backup/adapter/fleet-rpc.js";
+import { FleetDefinitionsService } from "../../backup/adapter/fleet-definitions.js";
+import { serveFleetControl } from "../../backup/adapter/fleet-control.js";
 import { FileSystemWorkspaceImageContent } from "../../workspace/adapter/file-system-workspace-image-content.js";
 import { WorkspaceImageContentService } from "../../workspace/service/workspace-image-content-service.js";
 import { KeycloakPasswordAuthentication } from "@everything/security/password-grant";
@@ -310,9 +313,14 @@ async function main(): Promise<void> {
   const voice = await createVoiceRuntime(config.voice, agents, (message) =>
     reportWarning(message),
   );
-  const passwordAuthentication = new KeycloakPasswordAuthentication(config, verifier);
+  const passwordAuthentication = new KeycloakPasswordAuthentication(
+    config,
+    verifier,
+  );
   const app = await createHttpApplication({
-    ...(config.backup ? { backup: { ...config.backup, authentication: passwordAuthentication } } : {}),
+    ...(config.backup
+      ? { backup: { ...config.backup, authentication: passwordAuthentication } }
+      : {}),
     apiDocumentation,
     keys: new SshEnabledKeys(
       new KeyService(
@@ -436,6 +444,17 @@ async function main(): Promise<void> {
     // Last, so what shutting down recorded is exported too, within the export deadline.
     await activeTelemetry()?.shutdown();
   });
+  if (config.backup && process.env.BACKUP_FLEET_CONTROL) {
+    const rpc = new FleetDefinitionRpc(fleetHome(config.fleet.home).socket);
+    const control = await serveFleetControl(
+      process.env.BACKUP_FLEET_CONTROL,
+      new FleetDefinitionsService(rpc),
+    );
+    app.addHook("onClose", async () => {
+      control.close();
+      rpc.close();
+    });
+  }
   closeOnTermination(app);
   await app.listen({ host: "0.0.0.0", port: config.port });
   summaries.start();

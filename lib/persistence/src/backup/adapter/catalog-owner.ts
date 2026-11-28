@@ -17,7 +17,12 @@ export interface OwnerTransfer {
 }
 
 export interface CatalogOwner {
-  store: "everything" | "artifacts" | "app-databases" | "credentials";
+  store:
+    | "everything"
+    | "artifacts"
+    | "app-databases"
+    | "credentials"
+    | "fleet-definitions";
   db: DataSource;
   probe?: () => Promise<void>;
   /** Only capture and import pass the recovery key. Other operations never open credentials. */

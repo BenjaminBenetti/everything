@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { settingsRequests } from "../fixture/settings-requests.mjs";
+import { fleetDefinitions } from "../fixture/fleet-definitions.mjs";
 import { absentStores } from "../fixture/absent-stores.mjs";
 import { appVolumes } from "../fixture/release-apps.mjs";
 import { secretSite } from "../../../../../services/artifact/src/backup/test/secret-api-fixture.ts";
@@ -147,6 +148,7 @@ test(
         const children = [],
           dbs = [];
         let pgOnline = false,
+          fleet,
           empty,
           settings,
           sec,
@@ -316,6 +318,7 @@ test(
           );
           const sockets = join(dir, "owners"),
             jobs = join(dir, "jobs");
+          fleet = await fleetDefinitions(dir, site);
           empty = await absentStores(dir);
           for (const store of [
             "everything",
@@ -323,6 +326,7 @@ test(
             "app-databases",
             "workspaces",
             "credentials",
+            "fleet-definitions",
           ])
             await mkdir(join(sockets, store), { recursive: true });
           for (const name of ["everything", "artifact"])
@@ -354,7 +358,10 @@ test(
                         "credential-journal",
                       ),
                     }
-                  : {}),
+                  : {
+                      BACKUP_FLEET_CONTROL: fleet.controlPath,
+                      BACKUP_FLEET_JOURNAL: join(dir, "fleet-journal"),
+                    }),
               },
             );
           start(join(root, "workspace"), [], {
@@ -369,6 +376,7 @@ test(
             "app-databases",
             "workspaces",
             "credentials",
+            "fleet-definitions",
           ])
             await waitFor(join(sockets, store, "private", "owner.sock"));
           start(
@@ -384,6 +392,8 @@ test(
           );
           if (original) {
             file = await settings.export(key);
+            fleet.config.theme.name = "After export";
+            fleet.state.fleets.team.settings.triggers[0].prompt = "changed";
             assert.ok(!file.includes(webhook) && !file.includes(payload));
             await writeFile(join(volumes.active(), "user.txt"), "after export");
             await writeFile(
@@ -418,6 +428,22 @@ test(
           const [record] = await artifacts.query(
             "SELECT key_hash FROM app_api_keys WHERE artifact_id=$1 AND owner_id=$2",
             [app, person],
+          );
+          assert.equal(fleet.config.theme.name, "Gruvbox Dark");
+          assert.equal(
+            fleet.config.remoteMcp.gatewayUrl,
+            "http://" + site + ".invalid",
+          );
+          assert.deepEqual(fleet.state.fleets.team.instances, [
+            { name: "private-worker-" + site },
+          ]);
+          assert.equal(
+            fleet.state.fleets.team.settings.agents[0].kubeCluster,
+            fleet.cluster.id,
+          );
+          assert.equal(
+            fleet.state.fleets.team.settings.triggers[0].prompt,
+            "source",
           );
           const restored = await sec.native.read(hook);
           assert.equal(restored.value, webhook);
@@ -465,6 +491,7 @@ test(
             }
           }
           if (empty) await empty();
+          await fleet?.close();
           await volumes?.close();
           await sec?.close();
           for (const db of dbs.reverse()) await db.destroy();

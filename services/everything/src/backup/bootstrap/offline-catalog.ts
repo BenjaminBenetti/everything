@@ -1,3 +1,5 @@
+import { FleetControl } from "../adapter/fleet-control.js";
+import { FleetOwner } from "../adapter/fleet-owner.js";
 import { isAbsolute } from "node:path";
 import { releaseCatalog } from "../adapter/release-catalog.js";
 import { serveCatalogOwner } from "@everything/persistence/backup-owner";
@@ -55,6 +57,25 @@ async function main() {
       process.env.BACKUP_OWNERS ?? "/run/backup-owners",
       process.env.BACKUP_STAGING ?? "/backup/jobs",
     );
+    if (process.env.BACKUP_FLEET_CONTROL) {
+      const control = new FleetControl(process.env.BACKUP_FLEET_CONTROL);
+      const owner = new FleetOwner(
+        control,
+        process.env.BACKUP_FLEET_JOURNAL ?? "/backup/fleet-decisions",
+      );
+      await serveCatalogOwner(
+        {
+          store: "fleet-definitions",
+          db,
+          probe: async () => {
+            await control.snapshot();
+          },
+          catalog: () => owner,
+        },
+        process.env.BACKUP_OWNERS ?? "/run/backup-owners",
+        process.env.BACKUP_STAGING ?? "/backup/jobs",
+      );
+    }
     return;
   }
   if (!directory || (operation !== "capture" && operation !== "stage"))
