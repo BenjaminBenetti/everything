@@ -57,6 +57,10 @@ import type { WorkspaceActivityReader } from "../../workspace/interface/workspac
 import { workspaceActivityController } from "../../workspace/controller/workspace-activity-controller.js";
 import type { UpdateOperations } from "../../update/interface/update-operations.js";
 import type { UpgradeOperations } from "../../upgrade/interface/upgrade-operations.js";
+import {
+  appDeploymentController,
+  type AppDeploymentControl,
+} from "../../settings/controller/app-deployment-controller.js";
 import { upgradeController } from "../../upgrade/controller/upgrade-controller.js";
 import { updateController } from "../../update/controller/update-controller.js";
 import type { SubagentOperations } from "../../subagent/interface/subagent-operations.js";
@@ -110,6 +114,7 @@ export interface HttpDependencies {
   readonly updates: UpdateOperations;
   readonly upgrades: UpgradeOperations;
   readonly artifacts: ArtifactLibrary;
+  readonly appDeployment?: AppDeploymentControl;
   readonly workers: WorkerSettingsOperations;
   readonly generalSettings: GeneralSettingsOperations;
   readonly teammateOrder: TeammateOrderOperations;
@@ -225,6 +230,12 @@ function protectedApi(
     await artifactController(scope, dependencies.artifacts, (request) =>
       cookie.requireSignedInUser(request),
     );
+    if (dependencies.appDeployment)
+      await appDeploymentController(
+        scope,
+        dependencies.appDeployment,
+        (request) => cookie.requireSignedInUser(request),
+      );
     await settingsController(scope, dependencies.workers);
     await generalSettingsController(scope, dependencies.generalSettings);
     await teammateOrderController(scope, dependencies.teammateOrder);

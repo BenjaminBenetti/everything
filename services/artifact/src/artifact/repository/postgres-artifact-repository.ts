@@ -1,3 +1,4 @@
+import { IsNull, Not } from "typeorm";
 import { randomUUID } from "node:crypto";
 import {
   QueryFailedError,
@@ -68,6 +69,7 @@ export class PostgresArtifactRepository
     { ownerId }: OwnerScope,
     input: CreateArtifactInput,
     author: ArtifactAuthor,
+    targetId = "local",
   ): Promise<Artifact> {
     if (!ownerId) throw new Error("Creation requires an owner");
     const now = new Date().toISOString();
@@ -77,6 +79,7 @@ export class PostgresArtifactRepository
           id: randomUUID(),
           ownerId,
           updatedAt: now,
+          targetId,
           slug: input.slug,
           kind: input.kind,
           title: input.title,
@@ -152,7 +155,11 @@ export class PostgresArtifactRepository
   /** Scope to the owner, to one kind of artifact for system work, or to public artifacts. */
   protected scopeWhere(scope: ArtifactScope): FindOptionsWhere<ArtifactRecord> {
     if ("ownerId" in scope) return { ownerId: scope.ownerId };
-    if ("kind" in scope) return { kind: scope.kind };
+    if ("kind" in scope)
+      return {
+        kind: scope.kind,
+        ...(scope.retiring ? { retiringTargetId: Not(IsNull()) } : {}),
+      };
     // Fail closed if an unchecked caller ever passes another visibility as a scope.
     if (scope.visibility !== "public")
       throw new Error("Only public artifacts form a visibility scope");

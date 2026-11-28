@@ -457,6 +457,8 @@ services:
       WORKSPACE_NAMESPACE: "{{ .Release.Namespace }}"
       WORKSPACE_TEMPLATE_NAME: teammate
       WORKSPACE_CLAIM_NAME: '{{ include "stack.claimName" (dict "name" "everything" "volumeName" "agents") }}'
+      # Enroll the human operator by verified OIDC subject to enable app placement changes.
+      APP_DEPLOYMENT_OWNER_SUBJECT: ""
       ARTIFACT_SERVICE_URL: http://artifact:8081
       # The artifact host as teammate pods reach it, over plain HTTP, when view_app gives them a pass.
       # The artifact service serves the artifact host on this hostname, in ARTIFACT_INTERNAL_HOSTNAMES.
@@ -843,6 +845,10 @@ services:
       REGISTRY_PULL_SECRET: registry-pull
       REGISTRY_PUSH_SECRET: registry-push
       # Build jobs, in their own namespace, download their source from the internal port.
+      # The verified subject of Everything’s Artifact service account, enrolled for Settings writes.
+      APP_TARGET_SETTINGS_CALLER: ""
+      # Optional install-time Secret mount, described in deployment/documentation/app-deployment.md.
+      APP_TARGET_PROFILE_FILE: ""
       BUILD_SOURCE_URL: "http://artifact.{{ .Release.Namespace }}.svc.cluster.local:8081"
       BUILDKIT_IMAGE: moby/buildkit:v0.33.1-rootless
     ports:

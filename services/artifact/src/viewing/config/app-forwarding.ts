@@ -21,19 +21,26 @@ export const appKeepAliveTimeout = 4_000;
  * call returns a fresh object, because reply-from fills in the options it is given, and each host's
  * registration owns its connections and closes them when the host closes.
  */
-export function appForwarding(): FastifyReplyFromOptions {
+export interface AppServingTls {
+  readonly ca: string;
+  readonly cert: string;
+  readonly key: string;
+}
+
+export function appForwarding(tls?: AppServingTls): FastifyReplyFromOptions {
   return {
     disableRequestLogging: true,
     destroyAgent: true,
     http: {
       agentOptions: {
+        ...(tls ? { ...tls, rejectUnauthorized: true } : {}),
         keepAlive: true,
         maxSockets: appConnections,
         maxFreeSockets: appConnections,
         // Applies to idle pooled connections only: each request sets its own timeout below.
         timeout: appKeepAliveTimeout,
       },
-      requestOptions: { timeout: appIdleTimeout },
+      requestOptions: { timeout: appIdleTimeout, rejectUnauthorized: true },
     },
   };
 }

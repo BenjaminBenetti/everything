@@ -1,3 +1,7 @@
+import { PlacementConflictError } from "../../placement/error/placement-errors.js";
+import type { DeploymentTargets } from "../../placement/service/deployment-targets.js";
+import type { AppTarget } from "../../placement/interface/app-target.js";
+import { imageRepository } from "../../cluster/model/cluster-names.js";
 import {
   defaultDeploymentSettings,
   reservedEnvironmentNames,
@@ -59,6 +63,7 @@ export class DeploymentService {
       AppCredentials,
       "current" | "store" | "discardUngranted" | "redact"
     >,
+    private readonly targets?: DeploymentTargets<AppTarget>,
   ) {}
 
   // ===========================================
@@ -102,14 +107,22 @@ export class DeploymentService {
         settings.env,
         input.credentials ?? (await this.credentials.current(scope)),
       );
+      const placement = await this.releasePlacement(
+        artifact,
+        live,
+        settings,
+        input,
+        build.targetId ?? "local",
+        build.imageDigest,
+      );
       const release = artifact.release + 1;
       // Values are stored first, so a committed grant never names a missing copy. The grants, an
       // API key revocation, the deployment, and the live release then commit together or not at
       // all, so a failed deployment can't leave its grants or revocation in effect.
-      if (input.credentials)
-        await this.credentials.store(scope, input.credentials);
       let updated: Artifact;
       try {
+        if (input.credentials)
+          await this.credentials.store(scope, input.credentials);
         updated = await this.releases.commit(scope, {
           grants: input.credentials
             ? {
@@ -129,12 +142,14 @@ export class DeploymentService {
             !settings.capabilities.includes("api-key"),
           deployment: {
             ...settings,
+            targetId: placement.targetId,
             release,
             author: actor,
             build: build.number,
             imageDigest: build.imageDigest,
           },
           changes: {
+            ...placement,
             release,
             liveDeployment: release,
             running: true,
@@ -176,6 +191,79 @@ export class DeploymentService {
   // ===========================================
   // Settings
   // ===========================================
+
+  /** Validate registry ownership, connectivity and any move before writing credentials or release state. */
+  private async releasePlacement(
+    artifact: Artifact,
+    live: Deployment | undefined,
+    settings: ArtifactDeploymentSettings,
+    input: DeployInput,
+    buildTargetId: string,
+    digest: string,
+  ) {
+    const target = await this.targets?.selected();
+    const targetId = target?.id ?? "local";
+    const previous = artifact.targetId ?? "local";
+    const id = artifact.id;
+    if (buildTargetId !== targetId)
+      throw new PlacementConflictError(
+        "Build this app on the selected cluster before deploying it there.",
+      );
+    if (artifact.retiringTargetId)
+      throw new PlacementConflictError(
+        "Wait for the previous app cluster to finish cleanup before deploying again.",
+      );
+    if (target) {
+      await target.validateSettings(settings);
+      if (
+        target.id !== "local" &&
+        (await target.registry.digest(imageRepository(id), digest)) !== digest
+      )
+        throw new PlacementConflictError(
+          "The selected registry could not confirm this build’s digest.",
+        );
+    }
+    if (previous !== targetId && this.targets) {
+      const old = this.targets.recorded(previous);
+      await old.verifyIdentity?.();
+
+      if (
+        artifact.diskGi !== null ||
+        live?.database ||
+        (await old.workloads.databasePassword(id)) ||
+        (await old.databases.exists?.(id))
+      )
+        throw new PlacementConflictError(
+          "This app has persistent data. Migrate its disk or database before changing clusters.",
+        );
+      if (!input.credentials) {
+        const grants = await this.credentials.current({
+          ownerId: artifact.ownerId,
+          artifactId: id,
+        });
+        const stored = await old.credentials.stored(id);
+        if (
+          grants.some(
+            (grant) =>
+              !grant.valueId ||
+              !stored.some(
+                (copy) =>
+                  copy.credentialId === grant.credentialId &&
+                  copy.version === grant.version &&
+                  copy.valueId === grant.valueId,
+              ),
+          )
+        )
+          throw new PlacementConflictError(
+            "Refresh the app’s credential values before moving it to another cluster.",
+          );
+      }
+    }
+    return {
+      targetId,
+      retiringTargetId: previous === targetId ? null : previous,
+    };
+  }
 
   /** The live deployment, whose settings fill those a request omits. */
   private async live(artifact: Artifact): Promise<Deployment | undefined> {

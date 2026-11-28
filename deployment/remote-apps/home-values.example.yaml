@@ -1,0 +1,13 @@
+# Private installation overlay. Supply secrets.app-target.profile.json at install time.
+services:
+  everything:
+    env:
+      APP_DEPLOYMENT_OWNER_SUBJECT: "<deployment-owner-oidc-sub>"
+  artifact:
+    env:
+      APP_TARGET_SETTINGS_CALLER: "<everything-artifact-client-service-account-oidc-sub>"
+      APP_TARGET_PROFILE_FILE: /var/run/remote-apps/profile.json
+    volumes:
+      remote-apps:
+        mountPath: /var/run/remote-apps
+        secret: app-target

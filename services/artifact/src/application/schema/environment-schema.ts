@@ -48,6 +48,8 @@ export const environmentSchema = Type.Object({
    * host, such as its own Service's. The public apps host refuses requests for any other hostname.
    */
   PUBLIC_APPS_INTERNAL_HOSTNAMES: hostnames,
+  APP_TARGET_PROFILE_FILE: Type.String({ default: "" }),
+  APP_TARGET_SETTINGS_CALLER: Type.String({ default: "" }),
   OIDC_ISSUER: required,
   OIDC_JWKS_URL: required,
   OIDC_AUDIENCE: required,

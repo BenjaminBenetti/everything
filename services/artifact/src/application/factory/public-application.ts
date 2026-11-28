@@ -2,7 +2,10 @@ import fastifyCookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import replyFrom from "@fastify/reply-from";
 import Fastify, { type FastifyInstance } from "fastify";
-import { appForwarding } from "../../viewing/config/app-forwarding.js";
+import {
+  appForwarding,
+  type AppServingTls,
+} from "../../viewing/config/app-forwarding.js";
 import {
   artifactHostController,
   type ArtifactHostDependencies,
@@ -21,6 +24,7 @@ import { hostMessages, hostPage } from "../../viewing/presenter/host-pages.js";
 async function hostApplication(
   hostnames: readonly string[],
   register: (app: FastifyInstance) => Promise<void>,
+  tls?: AppServingTls,
 ): Promise<FastifyInstance> {
   const app = Fastify({
     // The scheme and client address come from the ingress's forwarded headers. The hostname does not:
@@ -49,7 +53,7 @@ async function hostApplication(
   await app.register(fastifyCookie);
   // Only routes that opt in are limited: signed-in viewers browse artifacts without limits.
   await app.register(rateLimit, { global: false });
-  await app.register(replyFrom, appForwarding());
+  await app.register(replyFrom, appForwarding(tls));
   // Request bodies pass through unparsed to dynamic artifacts.
   app.removeAllContentTypeParsers();
   app.addContentTypeParser("*", (_request, payload, done) =>
@@ -89,9 +93,12 @@ async function hostApplication(
 export function createPublicApplication(
   dependencies: ArtifactHostDependencies,
   hostnames: readonly string[],
+  tls?: AppServingTls,
 ): Promise<FastifyInstance> {
-  return hostApplication(hostnames, (app) =>
-    artifactHostController(app, dependencies),
+  return hostApplication(
+    hostnames,
+    (app) => artifactHostController(app, dependencies),
+    tls,
   );
 }
 
@@ -103,8 +110,11 @@ export function createPublicApplication(
 export function createPublicAppsApplication(
   dependencies: PublicAppsHostDependencies,
   hostnames: readonly string[],
+  tls?: AppServingTls,
 ): Promise<FastifyInstance> {
-  return hostApplication(hostnames, (app) =>
-    publicAppsHostController(app, dependencies),
+  return hostApplication(
+    hostnames,
+    (app) => publicAppsHostController(app, dependencies),
+    tls,
   );
 }

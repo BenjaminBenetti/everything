@@ -358,6 +358,10 @@ async function main(): Promise<void> {
       : new UnavailableUpgrades(),
     generalSettings,
     teammateOrder: new TeammateOrderService(generalSettingsRepository),
+    appDeployment: {
+      owner: config.deploymentOwner,
+      settings: (change) => artifactGateway.deploymentSettings(change),
+    },
     artifacts: new ArtifactLibraryService(artifactGateway, credentialGrants),
     workers,
     workspaces: workspaceInstances,

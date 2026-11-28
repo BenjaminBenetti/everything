@@ -32,7 +32,8 @@
     "pg": "8.23.1",
     "tar-stream": "3.2.1",
     "typebox": "1.1.33",
-    "typeorm": "1.1.2"
+    "typeorm": "1.1.2",
+    "undici": "8.10.2"
   },
   "devDependencies": {
     "@types/async-lock": "1.4.2",

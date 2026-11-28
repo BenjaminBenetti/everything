@@ -3,11 +3,13 @@ import {
   Container,
   Globe,
   SlidersHorizontal,
+  Server,
 } from "lucide-react";
 import { Button } from "@everything/ui/button";
 import { Dialog } from "@everything/ui/dialog";
 import { Switch } from "@everything/ui/switch";
 import { GeneralSettingsControls } from "./general-settings-controls.js";
+import { AppDeploymentControls } from "./app-deployment-controls.js";
 import { VersionSettings } from "../../upgrade/component/version-settings.js";
 import {
   useUpdateWorkerSettings,
@@ -61,6 +63,18 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <WorkerSettingsControls />
+      </section>
+      <section
+        className="settings-section"
+        aria-labelledby="app-deployment-heading"
+      >
+        <div className="settings-section-heading">
+          <span className="settings-section-icon">
+            <Server aria-hidden="true" />
+          </span>
+          <h3 id="app-deployment-heading">App deployment configuration</h3>
+        </div>
+        <AppDeploymentControls />
       </section>
       <section
         className="settings-section"

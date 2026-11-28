@@ -49,20 +49,43 @@ export class BuildkitJobRunner implements BuildRunner {
 
   /** Read the Job's status; a missing Job is reported rather than thrown. */
   async progress(buildId: string): Promise<BuildProgress> {
-    let status;
+    let job;
     try {
-      status = (
-        await this.clients.batch.readNamespacedJob({
-          name: buildJobName(buildId),
-          namespace: this.settings.namespace,
-        })
-      ).status;
+      job = await this.clients.batch.readNamespacedJob({
+        name: buildJobName(buildId),
+        namespace: this.settings.namespace,
+      });
     } catch (error) {
       if (isNotFound(error)) return { phase: "missing", reason: null };
       throw error;
     }
-    if ((status?.succeeded ?? 0) > 0)
-      return { phase: "succeeded", reason: null };
+    const status = job.status;
+    if ((status?.succeeded ?? 0) > 0) {
+      if (!this.settings.reportDigest)
+        return { phase: "succeeded", reason: null };
+      const pod = await this.latestPod(buildId);
+      const result = pod?.status?.containerStatuses?.find(
+        (step) => step.name === "buildkit",
+      )?.state?.terminated;
+      const digest = result?.message?.trim();
+      if (
+        !job.metadata?.uid ||
+        !pod?.metadata?.ownerReferences?.some(
+          (ref) =>
+            ref.kind === "Job" &&
+            ref.controller &&
+            ref.uid === job.metadata?.uid,
+        ) ||
+        result?.exitCode !== 0 ||
+        !digest ||
+        !/^sha256:[0-9a-f]{64}$/.test(digest)
+      )
+        return {
+          phase: "failed",
+          reason: "The remote build job did not confirm its image digest.",
+        };
+      return { phase: "succeeded", reason: null, digest };
+    }
     const failed = status?.conditions?.find(
       (condition) => condition.type === "Failed" && condition.status === "True",
     );

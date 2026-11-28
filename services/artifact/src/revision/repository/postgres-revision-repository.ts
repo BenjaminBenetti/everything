@@ -21,7 +21,7 @@ export class PostgresRevisionRepository
   // ===========================================
 
   /** Bind the ORM repository with newest-first listings. */
-  constructor(database: DataSource) {
+  constructor(database: Pick<DataSource, "getRepository">) {
     super(database.getRepository(RevisionEntity), {
       order: { number: "DESC" },
     });
@@ -84,6 +84,7 @@ export class PostgresRevisionRepository
       this.orm.create({
         ...this.scopeWhere(scope),
         id: randomUUID(),
+        targetId: revision.targetId ?? "local",
         number: revision.number,
         authorId: revision.author.id,
         authorName: revision.author.name,

@@ -75,14 +75,19 @@ export class PostgresArtifactDatabases implements ArtifactDatabases {
     };
   }
 
+  /** Check for retained data even when an earlier release disabled its database. */
+  async exists(artifactId: string): Promise<boolean> {
+    const rows: unknown[] = await this.database.query(
+      "SELECT 1 FROM pg_roles WHERE rolname = $1",
+      [this.role(artifactId)],
+    );
+    return rows.length > 0;
+  }
+
   /** Disconnect the role's sessions, then drop its schema, privileges, and the role itself. */
   async remove(artifactId: string): Promise<void> {
     const role = this.role(artifactId);
-    const exists = await this.database.query(
-      "SELECT 1 FROM pg_roles WHERE rolname = $1",
-      [role],
-    );
-    if (!(exists as unknown[]).length) return;
+    if (!(await this.exists(artifactId))) return;
     await this.database.query(
       "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1",
       [role],

@@ -12,6 +12,13 @@ export const ArtifactEntity = new EntitySchema<ArtifactRecord>({
   tableName: "artifacts",
   columns: {
     ...baseColumns,
+    siteIndex: { name: "site_index", type: "text", nullable: true },
+    retiringTargetId: {
+      name: "retiring_target_id",
+      type: "text",
+      nullable: true,
+    },
+    targetId: { name: "target_id", type: "text", default: "local" },
     ownerId: { name: "owner_id", type: "text" },
     updatedAt: {
       name: "updated_at",

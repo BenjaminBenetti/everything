@@ -65,6 +65,7 @@ export class ArtifactService {
     private readonly lock: ArtifactLock,
     private readonly origins: HostOrigins,
     private readonly credentials: Pick<AppCredentials, "states">,
+    private readonly selectedId?: () => Promise<string>,
   ) {}
 
   // ===========================================
@@ -75,7 +76,7 @@ export class ArtifactService {
   async list(ownerId: string): Promise<ArtifactSummary[]> {
     const [artifacts, runtimes] = await Promise.all([
       this.artifacts.list({ ownerId }),
-      this.orchestrator.runtimes(),
+      this.orchestrator.runtimes(undefined, ownerId),
     ]);
     const credentials = await this.credentials.states(artifacts);
     return Promise.all(
@@ -102,7 +103,14 @@ export class ArtifactService {
     actor: ArtifactAuthor,
     input: CreateArtifactInput,
   ): Promise<ArtifactDetails> {
-    return this.present(await this.artifacts.create({ ownerId }, input, actor));
+    return this.present(
+      await this.artifacts.create(
+        { ownerId },
+        input,
+        actor,
+        await this.selectedId?.(),
+      ),
+    );
   }
 
   /** Describe one artifact with its recent history and runtime. */
@@ -213,7 +221,9 @@ export class ArtifactService {
         artifact.liveDeployment === null
           ? undefined
           : this.deployments.findByRelease(scope, artifact.liveDeployment),
-        artifact.kind === "dynamic" ? this.orchestrator.runtimes() : new Map(),
+        artifact.kind === "dynamic"
+          ? this.orchestrator.runtimes(artifact.id)
+          : new Map(),
         this.credentials.states([artifact]),
       ]);
     return representDetails(

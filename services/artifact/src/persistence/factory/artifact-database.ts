@@ -1,3 +1,6 @@
+import { AppPlacement1792900000000 } from "../migration/1792900000000-app-placement.js";
+import { StaticReleaseEntity } from "../../revision/schema/static-release-entity.js";
+import { SelectionEntity } from "../../placement/schema/selection-entity.js";
 import { DataSource } from "typeorm";
 import { ArtifactEntity } from "../../artifact/schema/artifact-entity.js";
 import { AppApiKeyEntity } from "../../capability/schema/app-api-key-entity.js";
@@ -54,6 +57,8 @@ export function createArtifactDatabase(
     ...connectionOptions(settings),
     poolSize: 5,
     entities: [
+      SelectionEntity,
+      StaticReleaseEntity,
       ArtifactEntity,
       RevisionEntity,
       BuildEntity,
@@ -75,6 +80,7 @@ export function createArtifactDatabase(
       AppVisibility1792454400000,
       AppCredentials1792627200000,
       CredentialValues1792713600000,
+      AppPlacement1792900000000,
     ],
     migrationsTableName: "artifact_migrations",
     migrationsTransactionMode: "all",

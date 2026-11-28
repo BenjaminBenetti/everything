@@ -67,4 +67,6 @@ Pushing a semantic version tag such as `v1.2.3` publishes multi-architecture ima
 
 Telemetry records model and provider errors, requests, and teammate work with OpenTelemetry in a single OpenObserve node for a week, and the desktop Telemetry page searches them, each owner seeing only their own (see [Telemetry](deployment/documentation/telemetry.md)).
 
+The deployment owner can choose a remote cluster for all apps in Settings. See the [app deployment configuration guide](deployment/documentation/app-deployment.md) for installation, private networking and release behavior.
+
 See the [setup and review guide](deployment/documentation/foundation.md) for deploying to a cluster, security configuration, API endpoints, persistence, and Bruno instructions.

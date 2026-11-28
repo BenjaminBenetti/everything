@@ -1,3 +1,7 @@
+import {
+  targetController,
+  type TargetControllerSettings,
+} from "../../placement/controller/target-controller.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { errorHandler } from "@everything/errors/fastify";
 import { requireAuthentication } from "@everything/security/fastify";
@@ -36,6 +40,7 @@ import type { ArtifactVisibilityService } from "../../artifact/service/artifact-
 
 /** Use cases served by the internal API. */
 export interface InternalDependencies {
+  readonly placement?: TargetControllerSettings;
   readonly verifier: TokenVerifier;
   readonly artifacts: ArtifactService;
   readonly lifecycle: ArtifactLifecycleService;
@@ -93,6 +98,8 @@ export async function createInternalApplication(
   await app.register(
     async (scope) => {
       requireAuthentication(scope, dependencies.verifier);
+      if (dependencies.placement)
+        await targetController(scope, dependencies.placement);
       await artifactController(scope, dependencies.artifacts);
       await artifactLifecycleController(
         scope,

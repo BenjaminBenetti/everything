@@ -10,6 +10,8 @@ export const revisionRetention = 20;
 
 /** An immutable snapshot of a static artifact's files. */
 export interface Revision extends OwnedEntity {
+  /** Immutable placement identity; records predating placement belong to local. */
+  readonly targetId?: string;
   readonly artifactId: string;
   readonly number: number;
   readonly author: ArtifactAuthor;
@@ -26,6 +28,7 @@ export interface RevisionRecord extends Omit<Revision, "author"> {
 
 /** A new revision's contents. */
 export interface NewRevision {
+  readonly targetId?: string;
   readonly number: number;
   readonly author: ArtifactAuthor;
   readonly files: readonly ArtifactFile[];

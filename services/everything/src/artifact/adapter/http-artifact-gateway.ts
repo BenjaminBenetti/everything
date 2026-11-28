@@ -1,3 +1,4 @@
+import type { AppDeploymentSettings } from "@everything/settings-contracts";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type {
@@ -84,6 +85,17 @@ export class HttpArtifactGateway
   // ===========================================
   // Artifacts
   // ===========================================
+
+  /** Use the internal Settings route with this service’s own credential. */
+  async deploymentSettings(change?: {
+    id: string;
+    activate: boolean;
+  }): Promise<Omit<AppDeploymentSettings, "canConfigure">> {
+    return this.json(
+      "/internal/v1/app-deployment",
+      change ? { method: "POST", json: change, timeoutMs: 60_000 } : {},
+    );
+  }
 
   /** List the owner's artifacts. */
   async list(ownerId: string): Promise<ArtifactSummary[]> {
@@ -199,6 +211,7 @@ export class HttpArtifactGateway
     return this.json(`${this.artifact(actor.ownerId, reference)}/revisions`, {
       method: "POST",
       actor,
+      timeoutMs: transferTimeoutMs,
       json: input,
     });
   }
@@ -212,7 +225,7 @@ export class HttpArtifactGateway
   ): Promise<ArtifactDetails> {
     return this.json(
       `${this.artifact(actor.ownerId, reference)}/revisions/${revision}/activate`,
-      { method: "POST", actor, json: input },
+      { method: "POST", actor, json: input, timeoutMs: transferTimeoutMs },
     );
   }
 
@@ -225,6 +238,7 @@ export class HttpArtifactGateway
     return this.json(`${this.artifact(actor.ownerId, reference)}/builds`, {
       method: "POST",
       actor,
+      timeoutMs: transferTimeoutMs,
       json: input,
     });
   }
@@ -247,6 +261,7 @@ export class HttpArtifactGateway
     return this.json(`${this.artifact(actor.ownerId, reference)}/deployments`, {
       method: "POST",
       actor,
+      timeoutMs: transferTimeoutMs,
       json: input,
     });
   }

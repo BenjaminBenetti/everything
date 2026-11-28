@@ -9,6 +9,8 @@ export const deploymentRetention = 20;
 
 /** A release of a dynamic artifact: one build with its runtime settings. */
 export interface Deployment extends OwnedEntity, ArtifactDeploymentSettings {
+  /** Immutable placement identity; records predating placement belong to local. */
+  readonly targetId?: string;
   readonly artifactId: string;
   readonly release: number;
   readonly author: ArtifactAuthor;

@@ -9,6 +9,9 @@ import type { StaticSite } from "../service/static-site.js";
 
 /** What serving an artifact's content needs, shared by the artifact host and the public apps host. */
 export interface ArtifactServingDependencies {
+  readonly staticOrigin?: (
+    artifact: Artifact,
+  ) => string | undefined | Promise<string | undefined>;
   readonly site: Pick<StaticSite, "resolve">;
   readonly content: Pick<ContentStore, "open">;
   readonly proxy: Pick<ArtifactProxy, "forward">;
@@ -34,7 +37,7 @@ export function explain(
 }
 
 /** Send a stored file with validators, so unchanged files are not downloaded again. */
-async function sendFile(
+export async function sendFile(
   request: FastifyRequest,
   reply: FastifyReply,
   content: Pick<ContentStore, "open">,
@@ -82,6 +85,41 @@ export async function serveArtifact(
     return reply.code(405).header("Allow", "GET, HEAD").send();
   if (artifact.liveRevision !== null && !artifact.running)
     return explain(reply, 503, messages.stopped);
+  let origin: string | undefined;
+  try {
+    origin = await dependencies.staticOrigin?.(artifact);
+  } catch {
+    return explain(reply, 503, hostMessages.unreachable);
+  }
+  if (origin && artifact.liveRevision !== null) {
+    if (!artifact.siteIndex)
+      return explain(reply, 503, hostMessages.unreachable);
+    return reply.from(origin + rawPath + query, {
+      // Only this host supplies placement and the conditional validator; the remote site receives no viewer credentials.
+      rewriteRequestHeaders: () => ({
+        host: new URL(origin).host,
+        "x-site-id": artifact.id,
+        "x-site-slug": artifact.slug,
+        "x-site-index": artifact.siteIndex!,
+        ...(request.headers["if-none-match"]
+          ? { "if-none-match": request.headers["if-none-match"] }
+          : {}),
+      }),
+      rewriteHeaders: (headers) =>
+        Object.fromEntries(
+          Object.entries(headers).filter(([key]) =>
+            [
+              "etag",
+              "cache-control",
+              "x-content-type-options",
+              "content-type",
+              "content-length",
+              "location",
+            ].includes(key),
+          ),
+        ),
+    });
+  }
   let path: string;
   try {
     path = decodeURIComponent(rawPath);

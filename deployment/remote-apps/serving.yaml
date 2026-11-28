@@ -1,0 +1,120 @@
+# Mount a dedicated wildcard server certificate, and a client CA that signs only Artifact.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: app-serving, namespace: example-apps }
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr crit;
+    events { worker_connections 1024; }
+    http {
+      access_log off;
+      client_body_temp_path /tmp/body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      client_max_body_size 0;
+      proxy_request_buffering off;
+      proxy_buffering off;
+      proxy_http_version 1.1;
+      proxy_read_timeout 300s;
+      proxy_set_header Connection "";
+      ssl_certificate /tls/tls.crt;
+      ssl_certificate_key /tls/tls.key;
+      ssl_client_certificate /tls/client-ca.crt;
+      ssl_verify_client on;
+      ssl_protocols TLSv1.2 TLSv1.3;
+      server {
+        listen 8443 ssl default_server;
+        server_name _;
+        return 404;
+      }
+      server {
+        listen 8443 ssl;
+        server_name gateway.upstream.apps.example.invalid;
+        location = /ready { return 204; }
+        # Add exact private readiness routes for optional API and database capabilities.
+        location / { return 404; }
+      }
+      server {
+        listen 8443 ssl;
+        server_name static.upstream.apps.example.invalid;
+        location / { proxy_pass http://127.0.0.1:8080; }
+      }
+      server {
+        listen 8443 ssl;
+        server_name "~^(?<workload>artifact-[0-9a-f]{32})\.upstream\.apps\.example\.invalid$";
+        resolver kube-dns.kube-system.svc.cluster.local valid=15s;
+        location / {
+          proxy_pass http://$workload.example-apps-artifacts.svc.cluster.local:80$request_uri;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: app-serving, namespace: example-apps }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: app-serving } }
+  template:
+    metadata: { labels: { app: app-serving } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: gateway
+          image: nginx:stable-alpine
+          command: [nginx, -c, /conf/nginx.conf, -g, "daemon off;"]
+          ports: [{ name: https, containerPort: 8443 }]
+          securityContext:
+            {
+              allowPrivilegeEscalation: false,
+              readOnlyRootFilesystem: true,
+              capabilities: { drop: [ALL] },
+            }
+          volumeMounts:
+            - { name: conf, mountPath: /conf, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+        - name: static-sites
+          image: images.example.invalid/everything-artifact:FEATURE_VERSION
+          command: [node, build/placement/bootstrap/remote-static.js]
+          env:
+            [
+              {
+                name: APP_REGISTRY_ORIGIN,
+                value: "https://registry.apps.example.invalid",
+              },
+            ]
+          securityContext:
+            {
+              allowPrivilegeEscalation: false,
+              readOnlyRootFilesystem: true,
+              capabilities: { drop: [ALL] },
+            }
+          volumeMounts:
+            [{ name: reader, mountPath: /var/run/app-registry, readOnly: true }]
+      volumes:
+        - { name: conf, configMap: { name: app-serving } }
+        - { name: tmp, emptyDir: {} }
+        - { name: tls, secret: { secretName: serving-tls, defaultMode: 288 } }
+        - {
+            name: reader,
+            secret: { secretName: site-reader, defaultMode: 288 },
+          }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: app-serving, namespace: example-apps }
+spec:
+  type: ClusterIP
+  selector: { app: app-serving }
+  ports: [{ name: tls, port: 443, targetPort: https }]

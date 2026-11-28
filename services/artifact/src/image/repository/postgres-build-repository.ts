@@ -108,6 +108,7 @@ export class PostgresBuildRepository
         ownerId: scope.ownerId,
         artifactId: scope.artifactId,
         id: randomUUID(),
+        targetId: build.targetId ?? "local",
         number: build.number,
         authorId: build.author.id,
         authorName: build.author.name,
@@ -155,7 +156,11 @@ export class PostgresBuildRepository
       .map((record) => record.number)
       .filter((number) => number !== protect);
     if (expired.length)
-      await this.orm.delete({ ...where, number: In(expired) });
+      await this.orm.delete({
+        ...where,
+        number: In(expired),
+        status: In(["succeeded", "failed"]),
+      });
   }
 
   // ===========================================

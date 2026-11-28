@@ -7,6 +7,12 @@ import type {
 
 /** A shared, linkable piece of work and the release that is live. */
 export interface Artifact extends OwnedEntity {
+  /** Digest of the remote static file index served for the live release. */
+  readonly siteIndex?: string | null;
+  /** Records predating placement belong to the local installation. */
+  readonly targetId?: string;
+  /** Retained until the previous workload and its credential copies have been retired. */
+  readonly retiringTargetId?: string | null;
   readonly slug: string;
   readonly kind: ArtifactKind;
   readonly title: string;
@@ -49,6 +55,9 @@ export type ArtifactChanges = Partial<
     | "title"
     | "description"
     | "release"
+    | "siteIndex"
+    | "targetId"
+    | "retiringTargetId"
     | "liveRevision"
     | "liveDeployment"
     | "running"

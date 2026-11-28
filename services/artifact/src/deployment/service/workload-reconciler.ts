@@ -1,3 +1,4 @@
+import type { ArtifactDeploymentSettings } from "@everything/artifact-contracts";
 import { createHash, randomBytes } from "node:crypto";
 import type { ArtifactRepository } from "../../artifact/interface/artifact-repository.js";
 import type { Artifact } from "../../artifact/model/artifact.js";
@@ -47,6 +48,9 @@ export class WorkloadReconciler {
       CredentialSecrets,
       "prune" | "stored"
     >,
+    private readonly validate?: (
+      settings: ArtifactDeploymentSettings,
+    ) => Promise<void>,
   ) {}
 
   // ===========================================
@@ -83,6 +87,7 @@ export class WorkloadReconciler {
       await this.orchestrator.stop(artifact.id);
       return;
     }
+    await this.validate?.(deployment);
     let databaseFingerprint: string | null = null;
     if (deployment.database) {
       const password =
@@ -172,7 +177,7 @@ export class WorkloadReconciler {
   // ===========================================
 
   /** Delete credential Secrets of apps that no longer exist, confirming each under its lock. */
-  private async removeOrphanedCredentials(): Promise<void> {
+  async removeOrphanedCredentials(): Promise<void> {
     const dynamicIds = async () =>
       new Set(
         (await this.artifacts.list({ kind: "dynamic" })).map(({ id }) => id),

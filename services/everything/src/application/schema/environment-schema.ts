@@ -6,6 +6,7 @@ const required = Type.String({ minLength: 1 });
 
 /** Runtime-validated deployment configuration, shared with TypeScript through TypeBox. */
 export const environmentSchema = Type.Object({
+  APP_DEPLOYMENT_OWNER_SUBJECT: Type.String({ default: "" }),
   PORT: Type.Integer({ minimum: 1, maximum: 65535, default: 8080 }),
   OIDC_ISSUER: required,
   OIDC_JWKS_URL: required,
