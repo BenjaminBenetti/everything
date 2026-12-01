@@ -143,7 +143,7 @@ test("saved jobs fill the form, and edits send only what changed", () => {
     schedule: { type: "once", at: "2026-12-01T09:30:00.000Z" },
   });
   const onceDraft = draftFromJob(once, now, "UTC");
-  const resubmitted = scheduleFromDraft(onceDraft);
+  const resubmitted = scheduleFromDraft(onceDraft, now);
   assert.ok("schedule" in resubmitted);
   // The same instant isn't a change, so saving a renamed one-time job doesn't reschedule it.
   assert.deepEqual(
