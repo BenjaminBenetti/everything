@@ -1,3 +1,8 @@
+import type { RuntimeAdmission } from "../../backup/adapter/runtime-admission.js";
+import {
+  backupController,
+  type BackupConfig,
+} from "../../backup/controller/backup-controller.js";
 import type { KeyOperations } from "../../key/interface/key-operations.js";
 import { keyController } from "../../key/controller/key-controller.js";
 import { credentialController } from "../../credential/controller/credential-controller.js";
@@ -84,6 +89,8 @@ import {
 
 /** Use cases and transport settings supplied by the composition root. */
 export interface HttpDependencies {
+  readonly runtimeAdmission?: RuntimeAdmission;
+  readonly backup?: BackupConfig;
   readonly apiDocumentation: ApiDocumentationReader & ApiDocumentationPublisher;
   readonly verifier: TokenVerifier;
   readonly sessions: SessionOperations;
@@ -143,6 +150,8 @@ export async function createHttpApplication(
       },
       redact: [
         "req.body.password",
+        "req.body.recoveryKey",
+        "req.body.confirmation",
         "req.body.apiKey",
         "req.body.material",
         "req.body.callback",
@@ -153,6 +162,7 @@ export async function createHttpApplication(
     },
     ajv: strictRequestValidation,
   });
+  dependencies.runtimeAdmission?.install(app);
   await app.register(helmet);
   // Before every route, so refused upgrades are cleaned up whichever hook refuses them.
   await registerVoiceWebSocket(app);
@@ -172,6 +182,14 @@ export async function createHttpApplication(
     async (scope) => sessionController(scope, dependencies.sessions, cookie),
     { prefix: "/v1" },
   );
+  const backup = dependencies.backup;
+  if (backup) {
+    await app.register(
+      async (scope) =>
+        backupController(scope, backup, dependencies.sessions, cookie),
+      { prefix: "/v1/settings/backup" },
+    );
+  }
   await app.register(protectedApi(dependencies, cookie), { prefix: "/v1" });
   return app;
 }

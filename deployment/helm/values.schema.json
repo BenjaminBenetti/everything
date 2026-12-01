@@ -15,6 +15,15 @@
     "telemetry"
   ],
   "properties": {
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operatorSubject", "stagingSize"],
+      "properties": {
+        "operatorSubject": { "type": "string", "maxLength": 255 },
+        "stagingSize": { "type": "string", "minLength": 1 }
+      }
+    },
     "global": {
       "type": "object",
       "additionalProperties": false,
@@ -393,6 +402,7 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "publishNotReadyAddresses": { "type": "boolean" },
               "serviceName": {
                 "$ref": "#/definitions/dnsLabel"
               }

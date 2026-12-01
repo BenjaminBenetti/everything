@@ -119,13 +119,16 @@ function readinessProbe(workload: ArtifactWorkload): V1Probe {
 function podTemplate(
   workload: ArtifactWorkload,
   settings: WorkloadSettings,
+  claim?: string,
 ): V1PodTemplateSpec {
   const volumes: V1Volume[] = [{ name: "tmp", emptyDir: {} }];
   const mounts: V1VolumeMount[] = [{ name: "tmp", mountPath: "/tmp" }];
   if (workload.settings.diskGi !== null) {
     volumes.push({
       name: "data",
-      persistentVolumeClaim: { claimName: diskClaimName(workload.artifactId) },
+      persistentVolumeClaim: {
+        claimName: claim ?? diskClaimName(workload.artifactId),
+      },
     });
     mounts.push({ name: "data", mountPath: "/data" });
   }
@@ -221,6 +224,7 @@ export function deploymentManifest(
 export function statefulSetManifest(
   workload: ArtifactWorkload,
   settings: WorkloadSettings,
+  claim = diskClaimName(workload.artifactId),
 ): V1StatefulSet {
   const name = artifactResourceName(workload.artifactId);
   return {
@@ -235,7 +239,7 @@ export function statefulSetManifest(
       replicas: 1,
       serviceName: name,
       selector: { matchLabels: artifactSelector(workload.artifactId) },
-      template: podTemplate(workload, settings),
+      template: podTemplate(workload, settings, claim),
     },
   };
 }

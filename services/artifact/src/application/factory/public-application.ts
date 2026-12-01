@@ -1,3 +1,4 @@
+import type { AppWriterGate } from "../../backup/adapter/app-writer-gate.js";
 import fastifyCookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import replyFrom from "@fastify/reply-from";
@@ -21,6 +22,7 @@ import { hostMessages, hostPage } from "../../viewing/presenter/host-pages.js";
 async function hostApplication(
   hostnames: readonly string[],
   register: (app: FastifyInstance) => Promise<void>,
+  writers?: AppWriterGate,
 ): Promise<FastifyInstance> {
   const app = Fastify({
     // The scheme and client address come from the ingress's forwarded headers. The hostname does not:
@@ -45,6 +47,7 @@ async function hostApplication(
     },
   });
   // First of all: a request for another hostname is refused before cookies are even parsed.
+  writers?.register(app, false);
   new HostAdmission(hostnames).register(app);
   await app.register(fastifyCookie);
   // Only routes that opt in are limited: signed-in viewers browse artifacts without limits.
@@ -89,9 +92,12 @@ async function hostApplication(
 export function createPublicApplication(
   dependencies: ArtifactHostDependencies,
   hostnames: readonly string[],
+  writers?: AppWriterGate,
 ): Promise<FastifyInstance> {
-  return hostApplication(hostnames, (app) =>
-    artifactHostController(app, dependencies),
+  return hostApplication(
+    hostnames,
+    (app) => artifactHostController(app, dependencies),
+    writers,
   );
 }
 
@@ -103,8 +109,11 @@ export function createPublicApplication(
 export function createPublicAppsApplication(
   dependencies: PublicAppsHostDependencies,
   hostnames: readonly string[],
+  writers?: AppWriterGate,
 ): Promise<FastifyInstance> {
-  return hostApplication(hostnames, (app) =>
-    publicAppsHostController(app, dependencies),
+  return hostApplication(
+    hostnames,
+    (app) => publicAppsHostController(app, dependencies),
+    writers,
   );
 }

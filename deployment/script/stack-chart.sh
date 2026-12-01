@@ -41,7 +41,9 @@ stack_images() {
 # A workspace names both in its build:image script: `build-image.sh <workspace> <image>:<tag>`.
 stack_image_workspaces() {
   local image workspace
-  for image in $(stack_images --values "$dev_values" | sed 's/:[^:]*$//'); do
+  # Include the optional backup image in the release inventory, even for an installation
+  # that leaves the operator unset. This renders a chart locally.
+  for image in $(stack_images --values "$dev_values" --set-string backup.operatorSubject=image-inventory | sed 's/:[^:]*$//'); do
     workspace=$(sed -n "s/.*build-image\.sh \([^ ]*\) $image:.*/\1/p" services/*/package.json)
     if [ "$(printf '%s' "$workspace" | grep -c .)" -ne 1 ]; then
       echo "Expected exactly one workspace whose build:image script builds $image." >&2

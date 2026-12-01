@@ -18,6 +18,27 @@ of false, 0, or "" still replaces the target value.
 {{- define "stack.service" -}}
 {{- $service := deepCopy .root.Values.serviceDefaults -}}
 {{- include "stack.mergeInto" (dict "target" $service "overrides" (get .root.Values.services .name | default dict)) -}}
+{{- if and .root.Values.backup.operatorSubject (eq .name "everything") -}}
+{{- include "stack.mergeInto" (dict "target" $service "overrides" (.root.Files.Get "files/backup/storage.yaml" | fromYaml)) -}}
+{{- if $service.ingress -}}
+{{- $routes := $service.ingress -}}
+{{- if not (kindIs "slice" $routes) }}{{- $routes = list $routes }}{{- end -}}
+{{- $_ := set $service "ingress" (append $routes (dict "port" "backup-settings" "paths" (list "/v1/settings/backup"))) -}}
+{{- end -}}
+{{- $_ := set (index $service.volumes "backup-jobs").persistentVolume "size" .root.Values.backup.stagingSize -}}
+{{- $observe := include "stack.service" (dict "root" .root "name" "openobserve") | fromYaml -}}
+{{- $_ := set (index $service.sidecars "backup-helper").env "BACKUP_OBSERVE_PROFILE" (ternary "enabled" "disabled" $observe.enabled) -}}
+{{- if $observe.enabled -}}
+{{- $_ := set $service.volumes "backup-peer-telemetry" (dict "secret" "backup-peer-telemetry") -}}
+{{- $_ := set (index $service.sidecars "backup-helper").volumeMounts "backup-peer-telemetry" "/run/backup-peers/telemetry" -}}
+{{- end -}}
+{{- end -}}
+{{- if and .root.Values.backup.operatorSubject (has .name (list "artifact" "registry" "keycloak" "openobserve")) -}}
+{{- include "stack.mergeInto" (dict "target" $service "overrides" (.root.Files.Get (printf "files/backup/%s.yaml" .name) | fromYaml)) -}}
+{{- end -}}
+{{- if and .root.Values.backup.operatorSubject (eq .name "postgres") -}}
+{{- $_ := set $service "args" (concat $service.args (list "-c" "max_prepared_transactions=8")) -}}
+{{- end -}}
 {{- toYaml $service -}}
 {{- end }}
 

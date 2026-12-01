@@ -1,0 +1,3 @@
+# Render-only coverage of the stock Settings maintenance containers and storage.
+backup:
+  operatorSubject: synthetic-chart-operator

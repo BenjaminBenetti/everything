@@ -34,6 +34,7 @@ export class FleetHost implements FleetMcpServer, FleetAvailability {
     private readonly connection: FleetConnectionSetup,
     private readonly mcp: FleetMcpDiscovery,
     private readonly reportFailure: (error: unknown) => void,
+    private readonly manageDaemon = true,
   ) {}
 
   // ===========================================
@@ -76,16 +77,18 @@ export class FleetHost implements FleetMcpServer, FleetAvailability {
   /** Stop retrying and stop fleetd, which ends a startup waiting on it. */
   async close(): Promise<void> {
     this.stopping.abort();
-    await this.daemon.close();
+    if (this.manageDaemon) await this.daemon.close();
     await this.starting;
   }
 
   /** Each step is idempotent, so a retry repeats only what has not succeeded. */
   private async bringUp(): Promise<void> {
-    await this.installer.install();
-    await this.remote.apply();
-    await this.daemon.start();
-    await this.connection.apply();
+    if (this.manageDaemon) {
+      await this.installer.install();
+      await this.remote.apply();
+      await this.daemon.start();
+      await this.connection.apply();
+    }
     this.mcpEndpoint = await this.mcp.find(this.stopping.signal);
     this.announceRunning(this.mcpEndpoint);
   }

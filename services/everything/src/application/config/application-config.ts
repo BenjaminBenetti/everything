@@ -15,6 +15,7 @@ import {
 /** Validated deployment settings consumed by the composition root. */
 export interface ApplicationConfig {
   readonly port: number;
+  readonly backup?: { readonly operator: string; readonly socket: string };
   readonly issuer: string;
   readonly audience: string;
   readonly publicOrigin: string;
@@ -81,6 +82,14 @@ export function loadApplicationConfig(
     );
   return {
     port: settings.PORT,
+    ...(settings.BACKUP_OPERATOR_SUBJECT && settings.BACKUP_SOCKET
+      ? {
+          backup: {
+            operator: settings.BACKUP_OPERATOR_SUBJECT,
+            socket: settings.BACKUP_SOCKET,
+          },
+        }
+      : {}),
     issuer: settings.OIDC_ISSUER,
     jwksUrl: settings.OIDC_JWKS_URL,
     audience: settings.OIDC_AUDIENCE,

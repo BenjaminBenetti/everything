@@ -1,3 +1,5 @@
+import { superviseWorkspaceWrites } from "../../backup/adapter/workspace-retirement.js";
+import { ordinaryDatabaseClient } from "../../backup/adapter/saved-state-writers.js";
 import { FileSystemWorkspaceImageContent } from "../../workspace/adapter/file-system-workspace-image-content.js";
 import { WorkspaceImageContentService } from "../../workspace/service/workspace-image-content-service.js";
 import { KeycloakPasswordAuthentication } from "@everything/security/password-grant";
@@ -114,7 +116,14 @@ async function main(): Promise<void> {
     audience: config.audience,
     resolveIdentity: appIdentity,
   });
-  const database = createApplicationDatabase(config);
+  const supervised = process.env.BACKUP_SUPERVISED === "1";
+  const superviseWorkspaces = supervised
+    ? superviseWorkspaceWrites()
+    : undefined;
+  const database = createApplicationDatabase(
+    config,
+    supervised ? ordinaryDatabaseClient : undefined,
+  );
   await database.initialize();
   await database.runMigrations();
   const sshKeys = new PostgresSshKeyRepository(database);
@@ -163,9 +172,10 @@ async function main(): Promise<void> {
   const agents = new AgentService(agentRepository, models);
   const workspaceFiles = new FileSystemWorkspaces(config.agentsDirectory);
   await workspaceFiles.createShared();
+  const workspaceClients = createWorkspacePodClients();
   const workspaces = new WorkspaceReconciler(
     new PostgresWorkspaceTargetRepository(database),
-    new KubernetesWorkspacePods(createWorkspacePodClients(), {
+    new KubernetesWorkspacePods(workspaceClients, {
       ...config.workspacePods,
       key: config.sessionEncryptionKey,
     }),
@@ -178,6 +188,7 @@ async function main(): Promise<void> {
         },
       ),
   );
+  await superviseWorkspaces?.(workspaces);
   const artifactGateway = new HttpArtifactGateway(
     {
       url: config.artifactService.url,
@@ -220,6 +231,7 @@ async function main(): Promise<void> {
         reason: error instanceof Error ? error.message : "unknown",
       }),
     { ...process.env, SSH_AUTH_SOCK: sshAgentHostSocket },
+    !supervised,
   );
   await fleetClientAddress?.prepare();
   const inference = new PiInferenceRuntimeFactory(
@@ -305,12 +317,18 @@ async function main(): Promise<void> {
     reportWarning("Scheduled jobs couldn't be checked; checking will retry."),
   );
   jobs = new JobService(agents, jobRepository, jobRuns);
-  // Before requests are accepted, so no new run can be mistaken for an interrupted one.
   await jobScheduler.recover();
   const voice = await createVoiceRuntime(config.voice, agents, (message) =>
     reportWarning(message),
   );
+  const passwordAuthentication = new KeycloakPasswordAuthentication(
+    config,
+    verifier,
+  );
   const app = await createHttpApplication({
+    ...(config.backup
+      ? { backup: { ...config.backup, authentication: passwordAuthentication } }
+      : {}),
     apiDocumentation,
     keys: new SshEnabledKeys(
       new KeyService(
@@ -367,8 +385,8 @@ async function main(): Promise<void> {
     telemetry: createTelemetryReader(config.telemetry),
     verifier,
     sessions: new SessionService(
-      new PostgresSessionRepository(database),
-      new KeycloakPasswordAuthentication(config, verifier),
+      new PostgresSessionRepository(database, supervised),
+      passwordAuthentication,
       new SessionCipher(config.sessionEncryptionKey),
     ),
     publicOrigin: config.publicOrigin,

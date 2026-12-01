@@ -1,3 +1,9 @@
+import { AppWriterGate } from "../../backup/adapter/app-writer-gate.js";
+import { DiskControl } from "../../backup/adapter/disk-control.js";
+import { KubernetesAppWriters } from "../../backup/adapter/kubernetes-app-writers.js";
+import type { DiskEndpoint } from "../../backup/controller/disk-controller.js";
+import { SessionCipher } from "@everything/security/session-cipher";
+import { NamedKubernetesSecrets } from "../../backup/adapter/named-kubernetes-secrets.js";
 import type { FastifyInstance } from "fastify";
 import { createKeycloakTokenVerifier } from "@everything/security/keycloak";
 import { KeycloakClientCredentials } from "@everything/security/client-credentials";
@@ -185,7 +191,70 @@ async function main(): Promise<void> {
     credentials,
   );
 
+  const credentialKey = process.env.BACKUP_CREDENTIAL_KEY,
+    credentialToken = process.env.BACKUP_CREDENTIAL_TOKEN;
+  if (
+    Boolean(credentialKey) !== Boolean(credentialToken) ||
+    (credentialKey && !/^[0-9a-f]{64}$/.test(credentialKey))
+  )
+    throw new Error("Invalid backup credential configuration.");
+  let disk: DiskEndpoint | undefined;
+  const diskToken = process.env.BACKUP_DISK_CONTROL_TOKEN,
+    image = process.env.BACKUP_DISK_IMAGE;
+  if (diskToken && image) {
+    const rows = () =>
+      database.query(
+        "SELECT id,owner_id,running,disk_gi,live_deployment FROM public.artifacts WHERE kind='dynamic' ORDER BY id LIMIT 4097",
+      );
+    const writers = new KubernetesAppWriters(
+      clients,
+      config.cluster.artifactNamespace,
+      config.cluster.buildNamespace,
+      async () => new Set((await rows()).map((a: { id: string }) => a.id)),
+      async (prior) => {
+        const current = await artifactRepository.list({ kind: "dynamic" });
+        const ids = new Set(current.map((a) => a.id));
+        for (const p of prior)
+          if (!ids.has(p.app)) await orchestrator.stop(p.app);
+        for (const a of current) await reconciler.reconcile(a);
+      },
+      async (id) => disk!.disks.cleanReaders(id),
+    );
+    const fence = new AppWriterGate("/backup-app-maintenance/private", writers);
+    await fence.initialize();
+    disk = {
+      token: diskToken,
+      writers: fence,
+      disks: new DiskControl(
+        clients,
+        {
+          namespace: config.cluster.artifactNamespace,
+          storageClassName: config.cluster.storageClassName,
+          image,
+          token: diskToken,
+        },
+        rows,
+        (id) => fence.held(id),
+      ),
+    };
+  } else if (diskToken || image)
+    throw new Error("Incomplete app disk backup configuration.");
   const internal = await createInternalApplication({
+    ...(disk ? { backupDisks: disk } : {}),
+    ...(credentialKey && credentialToken
+      ? {
+          backupCredentials: {
+            store: new NamedKubernetesSecrets(
+              clients.core,
+              config.cluster.artifactNamespace,
+            ),
+            token: credentialToken,
+            cipher: new SessionCipher(
+              Buffer.from(credentialKey, "hex").toString("base64"),
+            ),
+          },
+        }
+      : {}),
     verifier: createKeycloakTokenVerifier({
       jwksUrl: config.jwksUrl,
       issuer: config.issuer,
@@ -232,7 +301,8 @@ async function main(): Promise<void> {
     apiKeys,
     /** Check the durable backing store before advertising readiness. */
     readiness: async () => {
-      await database.getRepository(ArtifactEntity).exists();
+      if (!disk?.writers.inMaintenance)
+        await database.getRepository(ArtifactEntity).exists();
     },
   });
   const cookie = new ViewCookie(config.artifactOrigin);
@@ -262,6 +332,7 @@ async function main(): Promise<void> {
       publicAppsOrigin: config.publicAppsOrigin,
     },
     config.viewerHostnames.artifact,
+    disk?.writers,
   );
   // Public apps are served on their own origin, with no sign-in, pass, or API key, so a public app's
   // pages run under a browser trust boundary separate from the artifact host's private apps.
@@ -274,17 +345,30 @@ async function main(): Promise<void> {
       publicOrigin: config.publicOrigin,
     },
     config.viewerHostnames.publicApps,
+    disk?.writers,
   );
 
+  const gated = (work: () => Promise<void>) => () =>
+    disk ? disk.writers.periodic(work) : work();
   const tasks = [
-    new PeriodicTask("Build monitoring", 3000, () => builds.monitor()),
-    new PeriodicTask("Workload reconciliation", 5 * 60 * 1000, () =>
-      reconciler.reconcileAll(),
+    new PeriodicTask(
+      "Build monitoring",
+      3000,
+      gated(() => builds.monitor()),
     ),
-    new PeriodicTask("View credential cleanup", 60 * 60 * 1000, async () => {
-      await access.purge();
-      await passes.purge();
-    }),
+    new PeriodicTask(
+      "Workload reconciliation",
+      5 * 60 * 1000,
+      gated(() => reconciler.reconcileAll()),
+    ),
+    new PeriodicTask(
+      "View credential cleanup",
+      60 * 60 * 1000,
+      gated(async () => {
+        await access.purge();
+        await passes.purge();
+      }),
+    ),
   ];
   internal.addHook("onClose", async () => {
     await Promise.all(tasks.map((task) => task.stop()));

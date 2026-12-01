@@ -272,6 +272,8 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  services/backup: {}
+
   services/everything:
     dependencies:
       '@anthropic-ai/sdk':
@@ -340,6 +342,9 @@ importers:
       '@fastify/websocket':
         specifier: 11.3.1
         version: 11.3.1
+      '@grpc/grpc-js':
+        specifier: 1.14.6
+        version: 1.14.6
       '@kubernetes/client-node':
         specifier: 2.0.0
         version: 2.0.0
@@ -418,6 +423,9 @@ importers:
       ws:
         specifier: 8.22.0
         version: 8.22.0
+      protobufjs:
+        specifier: 7.6.6
+        version: 7.6.6
     devDependencies:
       '@apidevtools/swagger-parser':
         specifier: 13.1.0

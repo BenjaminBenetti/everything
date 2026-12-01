@@ -8,6 +8,8 @@ const required = Type.String({ minLength: 1 });
 export const environmentSchema = Type.Object({
   PORT: Type.Integer({ minimum: 1, maximum: 65535, default: 8080 }),
   OIDC_ISSUER: required,
+  BACKUP_OPERATOR_SUBJECT: Type.String({ maxLength: 255, default: "" }),
+  BACKUP_SOCKET: Type.String({ pattern: "^(/[^\\x00]+)?$", default: "" }),
   OIDC_JWKS_URL: required,
   OIDC_AUDIENCE: required,
   PUBLIC_ORIGIN: Type.String({ pattern: "^https?://[^/]+$" }),

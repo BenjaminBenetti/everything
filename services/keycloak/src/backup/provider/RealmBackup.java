@@ -1,0 +1,528 @@
+package everything.backup;
+
+import com.fasterxml.jackson.databind.*;
+import jakarta.ws.rs.*;
+import jakarta.ws.rs.core.*;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.stream.Stream;
+import org.keycloak.credential.CredentialModel;
+import org.keycloak.models.*;
+import org.keycloak.representations.idm.*;
+import org.keycloak.services.managers.ClientManager;
+import org.keycloak.util.JsonSerialization;
+
+/**
+ * Keycloak 26.8.2's native storage boundary for local human subjects and Everything app clients.
+ * This resource accepts no realm, provider, role, mapper, redirect URI or client secret from a
+ * file.
+ */
+@jakarta.ws.rs.ext.Provider
+@Produces(MediaType.APPLICATION_JSON)
+public final class RealmBackup {
+  private static final int MAX_BYTES = 4 << 20, MAX_USERS = 512, MAX_CLIENTS = 1024;
+  private static final ObjectMapper JSON =
+      JsonSerialization.mapper.copy().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+  private static final Set<String> STOCK_CLIENTS =
+      Set.of(
+          "account",
+          "account-console",
+          "admin-cli",
+          "broker",
+          "realm-management",
+          "security-admin-console",
+          "everything-web",
+          "everything-artifact-client",
+          "everything-app-provisioner");
+  private static final Set<String> ACTIONS =
+      Set.of(
+          "UPDATE_PASSWORD",
+          "UPDATE_PROFILE",
+          "VERIFY_EMAIL",
+          "CONFIGURE_TOTP",
+          "VERIFY_PROFILE",
+          "TERMS_AND_CONDITIONS");
+  private static final Set<String> ATTRIBUTES =
+      Set.of("username", "firstName", "lastName", "email", "locale");
+  private static final String APP = "everything_app_id", OWNER = "everything_app_owner";
+  private final KeycloakSession session;
+  private final RealmModel realm;
+
+  public RealmBackup(KeycloakSession session) {
+    this.session = session;
+    this.realm = session.getContext().getRealm();
+  }
+
+  public record Verifier(
+      String id, String type, Long created, String label, String data, String secret) {}
+
+  public record Person(
+      String id,
+      String username,
+      String email,
+      String first,
+      String last,
+      boolean verified,
+      boolean enabled,
+      Long created,
+      String locale,
+      boolean defaultRole,
+      List<String> actions,
+      List<Verifier> credentials) {}
+
+  public record App(String id, String owner) {}
+
+  public record Snapshot(int format, List<Person> users, List<App> apps) {}
+
+  private static void require(boolean ok) {
+    if (!ok) throw new IllegalArgumentException();
+  }
+
+  private static boolean uuid(String id) {
+    return id != null && id.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+  }
+
+  private static void text(String s, int max) {
+    require(s == null || (s.length() <= max && s.chars().noneMatch(c -> c < 32)));
+  }
+
+  private void authorize(String presented) {
+    String token = System.getenv("BACKUP_REALM_TOKEN"), name = System.getenv("EVERYTHING_REALM");
+    if ("master".equals(realm.getName())
+        || !realm.getName().equals(name)
+        || token == null
+        || token.length() != 64
+        || presented == null
+        || !MessageDigest.isEqual(
+            ("Bearer " + token).getBytes(StandardCharsets.US_ASCII),
+            presented.getBytes(StandardCharsets.US_ASCII))) throw new NotFoundException();
+  }
+
+  private Response refuse(Exception failure) {
+    for (var frame : failure.getStackTrace())
+      if (frame.getClassName().equals(RealmBackup.class.getName())
+          && !frame.getMethodName().equals("require")) {
+        System.getLogger(RealmBackup.class.getName())
+            .log(
+                System.Logger.Level.WARNING,
+                "Realm transfer refused at " + frame.getMethodName() + ":" + frame.getLineNumber());
+        break;
+      }
+    session.getTransactionManager().setRollbackOnly();
+    return Response.status(409)
+        .type(MediaType.APPLICATION_JSON_TYPE)
+        .entity("{}")
+        .header("Cache-Control", "no-store")
+        .build();
+  }
+
+  private static Response response(Object value) throws Exception {
+    byte[] bytes = JSON.writeValueAsBytes(value);
+    require(bytes.length <= MAX_BYTES);
+    return Response.ok(bytes, MediaType.APPLICATION_JSON_TYPE)
+        .header("Cache-Control", "no-store")
+        .build();
+  }
+
+  @POST
+  @Path("snapshot")
+  public Response snapshot(@HeaderParam("Authorization") String token) {
+    authorize(token);
+    try {
+      return response(current());
+    } catch (Exception e) {
+      return refuse(e);
+    }
+  }
+
+  @POST
+  @Path("check")
+  public Response check(@HeaderParam("Authorization") String token, InputStream stream) {
+    return handle(token, stream, false);
+  }
+
+  @POST
+  @Path("replace")
+  public Response replace(@HeaderParam("Authorization") String token, InputStream stream) {
+    return handle(token, stream, true);
+  }
+
+  private Response handle(String token, InputStream stream, boolean apply) {
+    authorize(token);
+    try {
+      byte[] bytes = stream.readNBytes(MAX_BYTES + 1);
+      require(bytes.length <= MAX_BYTES);
+      Snapshot next = JSON.readValue(bytes, Snapshot.class);
+      Snapshot old = current();
+      validate(next);
+      checkCollisions(old, next);
+      if (apply) replace(old, next);
+      return response(Map.of());
+    } catch (Exception e) {
+      return refuse(e);
+    }
+  }
+
+  /**
+   * Never select the master realm, service accounts, sessions, upstream IdP tokens or role grants.
+   */
+  private Snapshot current() throws Exception {
+    require(
+        realm
+            .getComponentsStream(realm.getId(), "org.keycloak.storage.UserStorageProvider")
+            .findAny()
+            .isEmpty());
+    List<Person> people = new ArrayList<>();
+    for (int offset = 0; offset <= MAX_USERS + MAX_CLIENTS + 32; offset += 64) {
+      List<UserModel> page =
+          session.users().searchForUserStream(realm, Map.of(), offset, 64).toList();
+      for (UserModel u : page) {
+        if (u.getServiceAccountClientLink() != null) continue;
+        require(u.getFederationLink() == null);
+        require(session.users().getFederatedIdentitiesStream(realm, u).findAny().isEmpty());
+        require(session.users().getConsentsStream(realm, u.getId()).findAny().isEmpty());
+        require(u.getGroupsStream().findAny().isEmpty());
+        require(
+            u.getRoleMappingsStream()
+                .allMatch(r -> r.getId().equals(realm.getDefaultRole().getId())));
+        require(ATTRIBUTES.containsAll(u.getAttributes().keySet()));
+        List<Verifier> credentials =
+            u.credentialManager()
+                .getStoredCredentialsStream()
+                .limit(9)
+                .map(
+                    c ->
+                        new Verifier(
+                            c.getId(),
+                            c.getType(),
+                            c.getCreatedDate(),
+                            c.getUserLabel(),
+                            c.getCredentialData(),
+                            c.getSecretData()))
+                .toList();
+        people.add(
+            new Person(
+                u.getId(),
+                u.getUsername(),
+                u.getEmail(),
+                u.getFirstName(),
+                u.getLastName(),
+                u.isEmailVerified(),
+                u.isEnabled(),
+                u.getCreatedTimestamp(),
+                u.getFirstAttribute("locale"),
+                u.hasRole(realm.getDefaultRole()),
+                u.getRequiredActionsStream().sorted().toList(),
+                credentials));
+        require(people.size() <= MAX_USERS);
+      }
+      if (page.size() < 64) break;
+      require(offset + 64 <= MAX_USERS + MAX_CLIENTS + 32);
+    }
+    List<App> apps = new ArrayList<>();
+    List<ClientModel> clients =
+        realm.getClientsStream().limit(MAX_CLIENTS + STOCK_CLIENTS.size() + 1L).toList();
+    require(clients.size() <= MAX_CLIENTS + STOCK_CLIENTS.size());
+    for (ClientModel c : clients) {
+      if (STOCK_CLIENTS.contains(c.getClientId())) continue;
+      App a = new App(c.getAttribute(APP), c.getAttribute(OWNER));
+      require(
+          uuid(a.id)
+              && c.getClientId().equals("everything-app-" + a.id)
+              && c.isServiceAccountsEnabled()
+              && !c.isPublicClient()
+              && !c.isFullScopeAllowed()
+              && !c.isStandardFlowEnabled()
+              && !c.isDirectAccessGrantsEnabled()
+              && !c.isImplicitFlowEnabled()
+              && c.getRedirectUris().isEmpty()
+              && c.getWebOrigins().isEmpty());
+      require(c.getProtocolMappersStream().count() == 3);
+      for (ProtocolMapperModel mapper : c.getProtocolMappersStream().toList()) {
+        require("openid-connect".equals(mapper.getProtocol()));
+        Map<String, String> expected = mapperConfig(mapper.getName(), a);
+        Map<String, String> config = new HashMap<>(mapper.getConfig());
+        if (!expected.containsKey("introspection.token.claim")
+            && "true".equals(config.get("introspection.token.claim")))
+          config.remove("introspection.token.claim");
+        if (!expected.containsKey("userinfo.token.claim")
+            && "false".equals(config.get("userinfo.token.claim")))
+          config.remove("userinfo.token.claim");
+        require(
+            expected.equals(config)
+                && mapperType(mapper.getName()).equals(mapper.getProtocolMapper()));
+      }
+      UserModel sa = session.users().getServiceAccount(c);
+      if (sa != null) {
+        require(sa.getGroupsStream().findAny().isEmpty());
+        require(
+            sa.getRoleMappingsStream()
+                .allMatch(r -> r.getId().equals(realm.getDefaultRole().getId())));
+      }
+      apps.add(a);
+    }
+    people.sort(Comparator.comparing(Person::id));
+    apps.sort(Comparator.comparing(App::id));
+    Snapshot snap = new Snapshot(1, people, apps);
+    validate(snap);
+    return snap;
+  }
+
+  /**
+   * Validate fixed local password-verifier formats and work factors before accepting any account.
+   */
+  private static void verifier(Verifier c) throws Exception {
+    require(
+        uuid(c.id)
+            && Set.of("password", "password-history").contains(c.type)
+            && c.data != null
+            && c.secret != null
+            && c.data.length() < 4096
+            && c.secret.length() < 4096);
+    text(c.label, 128);
+    JsonNode data = JSON.readTree(c.data), secret = JSON.readTree(c.secret);
+    require(data.isObject() && secret.isObject());
+    data.fieldNames()
+        .forEachRemaining(
+            k ->
+                require(Set.of("hashIterations", "algorithm", "additionalParameters").contains(k)));
+    secret
+        .fieldNames()
+        .forEachRemaining(
+            k -> require(Set.of("value", "salt", "additionalParameters").contains(k)));
+    require(secret.path("additionalParameters").size() == 0);
+    int rounds = data.path("hashIterations").asInt(-1);
+    String algorithm = data.path("algorithm").asText();
+    JsonNode parameters = data.path("additionalParameters");
+    if ("argon2".equals(algorithm)) {
+      require(rounds >= 1 && rounds <= 16 && parameters.isObject());
+      parameters
+          .fieldNames()
+          .forEachRemaining(
+              k -> {
+                require(
+                    Set.of("hashLength", "memory", "type", "version", "parallelism").contains(k));
+                JsonNode values = parameters.get(k);
+                require(values.isArray() && values.size() == 1);
+                String v = values.get(0).asText();
+                switch (k) {
+                  case "hashLength" -> require(v.matches("16|32|64"));
+                  case "memory" ->
+                      require(
+                          v.matches("[0-9]{1,5}")
+                              && Integer.parseInt(v) >= 8
+                              && Integer.parseInt(v) <= 65536);
+                  case "type" -> require("id".equals(v));
+                  case "version" -> require("1.3".equals(v));
+                  case "parallelism" -> require(v.matches("[1-4]"));
+                  default -> throw new IllegalArgumentException();
+                }
+              });
+    } else
+      require(
+          Set.of("pbkdf2", "pbkdf2-sha256", "pbkdf2-sha512").contains(algorithm)
+              && rounds >= 1
+              && rounds <= 1500000
+              && parameters.size() == 0);
+    var decoder = Base64.getDecoder();
+    int hash = decoder.decode(secret.path("value").asText()).length,
+        salt = decoder.decode(secret.path("salt").asText()).length;
+    require(hash >= 16 && hash <= 128 && salt >= 8 && salt <= 128);
+  }
+
+  private static void validate(Snapshot doc) throws Exception {
+    require(
+        doc != null
+            && doc.format == 1
+            && doc.users != null
+            && doc.users.size() <= MAX_USERS
+            && doc.apps != null
+            && doc.apps.size() <= MAX_CLIENTS);
+    Set<String> ids = new HashSet<>(),
+        names = new HashSet<>(),
+        apps = new HashSet<>(),
+        credentials = new HashSet<>();
+    for (Person p : doc.users) {
+      require(
+          uuid(p.id)
+              && ids.add(p.id)
+              && p.username != null
+              && !p.username.isBlank()
+              && names.add(p.username.toLowerCase(Locale.ROOT)));
+      text(p.username, 255);
+      text(p.first, 255);
+      text(p.last, 255);
+      text(p.email, 320);
+      text(p.locale, 40);
+      require(
+          p.actions != null
+              && ACTIONS.containsAll(p.actions)
+              && p.credentials != null
+              && p.credentials.size() <= 8);
+      require(p.credentials.stream().filter(c -> "password".equals(c.type)).count() <= 1);
+      for (Verifier c : p.credentials) {
+        require(credentials.add(c.id));
+        verifier(c);
+      }
+    }
+    for (App a : doc.apps) require(uuid(a.id) && apps.add(a.id) && ids.contains(a.owner));
+  }
+
+  private void checkCollisions(Snapshot old, Snapshot next) {
+    String operator = System.getenv("BACKUP_OPERATOR_SUBJECT");
+    Map<String, Person> owners = new HashMap<>();
+    Map<String, String> credentialOwners = new HashMap<>();
+    for (Person u : old.users) {
+      owners.put(u.id, u);
+      for (Verifier c : u.credentials) credentialOwners.put(c.id, u.id);
+    }
+    for (Person p : next.users) {
+      for (Verifier c : p.credentials)
+        require(p.id.equals(credentialOwners.getOrDefault(c.id, p.id)));
+      var byName = session.users().getUserByUsername(realm, p.username);
+      require(byName == null || byName.getId().equals(p.id));
+      if (p.email != null && !realm.isDuplicateEmailsAllowed()) {
+        var byEmail = session.users().getUserByEmail(realm, p.email);
+        require(byEmail == null || byEmail.getId().equals(p.id));
+      }
+      var byId = session.users().getUserById(realm, p.id);
+      require(byId == null || owners.containsKey(p.id));
+      if (p.id.equals(operator) && byId != null) require(byId.getUsername().equals(p.username));
+    }
+    for (App a : next.apps)
+      for (App existing : old.apps)
+        if (a.id.equals(existing.id)) require(a.owner.equals(existing.owner));
+  }
+
+  /**
+   * The only per-installation exceptions are its designated operator and installation clients.
+   * Incoming owners retain their actual subject IDs; locally minted app clients use fixed claims.
+   */
+  private void replace(Snapshot old, Snapshot next) {
+    String operator = System.getenv("BACKUP_OPERATOR_SUBJECT");
+    Set<String> ids = new HashSet<>(), apps = new HashSet<>();
+    next.users.forEach(u -> ids.add(u.id));
+    next.apps.forEach(a -> apps.add(a.id));
+    var manager = new ClientManager(new org.keycloak.services.managers.RealmManager(session));
+    for (App a : old.apps)
+      if (!apps.contains(a.id))
+        require(manager.removeClient(realm, realm.getClientByClientId("everything-app-" + a.id)));
+    for (Person p : old.users)
+      if (!ids.contains(p.id) && !p.id.equals(operator))
+        require(session.users().removeUser(realm, session.users().getUserById(realm, p.id)));
+    for (Person p : next.users) {
+      UserModel u = session.users().getUserById(realm, p.id);
+      if (u != null && p.id.equals(operator)) continue;
+      if (u == null) u = session.users().addUser(realm, p.id, p.username, true, false);
+      if (p.defaultRole) u.grantRole(realm.getDefaultRole());
+      else u.deleteRoleMapping(realm.getDefaultRole());
+      u.setUsername(p.username);
+      u.setEmail(p.email);
+      u.setEmailVerified(p.verified);
+      u.setFirstName(p.first);
+      u.setLastName(p.last);
+      u.setEnabled(p.enabled);
+      u.setCreatedTimestamp(p.created);
+      if (p.locale == null) u.removeAttribute("locale");
+      else u.setSingleAttribute("locale", p.locale);
+      for (String action : u.getRequiredActionsStream().toList()) u.removeRequiredAction(action);
+      for (String action : p.actions) u.addRequiredAction(action);
+      var store = u.credentialManager();
+      var wanted = new HashSet<String>();
+      for (Verifier c : p.credentials) wanted.add(c.id);
+      for (var c : store.getStoredCredentialsStream().toList())
+        if (!wanted.contains(c.getId())) require(store.removeStoredCredentialById(c.getId()));
+      for (Verifier c : p.credentials) {
+        var model = new CredentialModel();
+        model.setId(c.id);
+        model.setCreatedDate(c.created);
+        model.setUserLabel(c.label);
+        model.setType(c.type);
+        model.setCredentialData(c.data);
+        model.setSecretData(c.secret);
+        if (store.getStoredCredentialById(c.id) == null) store.createStoredCredential(model);
+        else store.updateStoredCredential(model);
+      }
+    }
+    for (App a : next.apps)
+      if (realm.getClientByClientId("everything-app-" + a.id) == null) createClient(a);
+  }
+
+  private static String mapperType(String name) {
+    return "Everything API audience".equals(name)
+        ? "oidc-audience-mapper"
+        : "oidc-hardcoded-claim-mapper";
+  }
+
+  private static Map<String, String> mapperConfig(String name, App a) {
+    if ("Everything API audience".equals(name))
+      return Map.of(
+          "included.custom.audience",
+          "everything-api",
+          "access.token.claim",
+          "true",
+          "id.token.claim",
+          "false");
+    require(Set.of(APP, OWNER).contains(name));
+    return Map.of(
+        "claim.name",
+        name,
+        "claim.value",
+        name.equals(APP) ? a.id : a.owner,
+        "jsonType.label",
+        "String",
+        "access.token.claim",
+        "true",
+        "id.token.claim",
+        "false",
+        "userinfo.token.claim",
+        "false");
+  }
+
+  private void createClient(App a) {
+    var rep = new ClientRepresentation();
+    rep.setClientId("everything-app-" + a.id);
+    rep.setName("Everything app " + a.id);
+    rep.setEnabled(true);
+    rep.setProtocol("openid-connect");
+    rep.setPublicClient(false);
+    rep.setClientAuthenticatorType("client-secret");
+    rep.setServiceAccountsEnabled(true);
+    rep.setStandardFlowEnabled(false);
+    rep.setImplicitFlowEnabled(false);
+    rep.setDirectAccessGrantsEnabled(false);
+    rep.setFullScopeAllowed(false);
+    rep.setRedirectUris(List.of());
+    rep.setWebOrigins(List.of());
+    rep.setDefaultClientScopes(List.of("basic"));
+    rep.setOptionalClientScopes(List.of());
+    rep.setAttributes(
+        Map.of(
+            APP,
+            a.id,
+            OWNER,
+            a.owner,
+            "access.token.lifespan",
+            "300",
+            "client_credentials.use_refresh_token",
+            "false"));
+    rep.setProtocolMappers(
+        Stream.of("Everything API audience", APP, OWNER)
+            .map(
+                name -> {
+                  var m = new ProtocolMapperRepresentation();
+                  m.setProtocol("openid-connect");
+                  m.setName(name);
+                  m.setProtocolMapper(mapperType(name));
+                  m.setConfig(mapperConfig(name, a));
+                  return m;
+                })
+            .toList());
+    ClientModel client = ClientManager.createClient(session, realm, rep);
+    if (session.users().getServiceAccount(client) == null)
+      new ClientManager(new org.keycloak.services.managers.RealmManager(session))
+          .enableServiceAccount(client);
+  }
+}

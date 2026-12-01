@@ -10,6 +10,10 @@
     ".": {
       "types": "./build/settings/model/settings.d.ts",
       "default": "./build/settings/model/settings.js"
+    },
+    "./backup": {
+      "types": "./build/settings/model/backup.d.ts",
+      "default": "./build/settings/model/backup.js"
     }
   },
   "scripts": {

@@ -40,6 +40,7 @@ export function createFleetRuntime(
   agentsDirectory: string,
   reportFailure: (error: unknown) => void,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
+  manageDaemon = true,
 ): FleetRuntime {
   const home = fleetHome(settings.home);
   const environment = fleetEnvironment(home, sourceEnvironment);
@@ -55,6 +56,7 @@ export function createFleetRuntime(
     new FleetConnectionSetup(commands, home, settings),
     new FleetMcpDiscovery(home),
     reportFailure,
+    manageDaemon,
   );
   const kube = new KubeConfig();
   kube.loadFromDefault();

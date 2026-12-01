@@ -84,9 +84,9 @@ export class SessionService implements SessionOperations {
   ): Promise<{ accessToken: string; profile: SessionProfile } | undefined> {
     const capability = this.capability(handle);
     if (!capability) return undefined;
-    return this.lock.acquire(capability.id, async () => {
+    return this.withSession(capability, async (store) => {
       const { id, scope } = capability;
-      const record = await this.store.getById(scope, id);
+      const record = await store.getById(scope, id);
       if (!record) return undefined;
       let grant = await this.readGrant(record);
       if (
@@ -94,7 +94,7 @@ export class SessionService implements SessionOperations {
         record.expiresAt.getTime() <= this.now() ||
         grant.refreshExpiresAt <= this.now()
       ) {
-        await this.store.delete(scope, id);
+        await store.delete(scope, id);
         return undefined;
       }
       if (grant.accessExpiresAt <= this.now() + 30_000) {
@@ -106,16 +106,16 @@ export class SessionService implements SessionOperations {
             error.reason !== "rejected"
           )
             throw new SignInUnavailable();
-          await this.store.delete(scope, id);
+          await store.delete(scope, id);
           return undefined;
         }
         if (grant.profile.subject !== record.ownerId) {
-          await this.store.delete(scope, id);
+          await store.delete(scope, id);
           await this.provider.revoke(grant.refreshToken).catch(() => undefined);
           return undefined;
         }
         try {
-          await this.store.rotate(
+          await store.rotate(
             scope,
             id,
             await this.cipher.seal(JSON.stringify(grant)),
@@ -139,20 +139,31 @@ export class SessionService implements SessionOperations {
   async signOut(handle?: string): Promise<void> {
     const capability = this.capability(handle);
     if (!capability) return;
-    await this.lock.acquire(capability.id, async () => {
+    const grant = await this.withSession(capability, async (store) => {
       const { id, scope } = capability;
-      const record = await this.store.getById(scope, id);
+      const record = await store.getById(scope, id);
       if (!record) return;
-      await this.store.delete(scope, id);
-      const grant = await this.readGrant(record);
-      if (grant)
-        await this.provider.revoke(grant.refreshToken).catch(() => undefined);
+      await store.delete(scope, id);
+      return this.readGrant(record);
     });
+    if (grant)
+      await this.provider.revoke(grant.refreshToken).catch(() => undefined);
   }
 
   // ===========================================
   // Credential boundary
   // ===========================================
+
+  private withSession<T>(
+    capability: { id: string; scope: SessionScope },
+    operation: (store: SessionStore) => Promise<T>,
+  ) {
+    return this.lock.acquire(capability.id, () =>
+      this.store.withSession
+        ? this.store.withSession(capability.scope, capability.id, operation)
+        : operation(this.store),
+    );
+  }
 
   /** Validate the fixed-format cookie before querying and hash its high-entropy secret. */
   private capability(

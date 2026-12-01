@@ -1,3 +1,9 @@
+# Stable identity-provider subject of the local human who may restore this release.
+backup:
+  operatorSubject: ""
+  # Space for the compressed file, extracted records and validation copies.
+  stagingSize: 16Gi
+
 # Development defaults for the local Minikube stack; values.prod.yaml overrides them for remote clusters.
 # Env values, env secret names, and secret volume names are rendered as templates, so they can
 # reference these settings, for example "{{ tpl .Values.global.publicOrigin . }}".
@@ -219,7 +225,7 @@ serviceDefaults:
   args: []
   # Variable name to a literal value, or to `{ secretName, key }` for a Secret value.
   env: {}
-  # Port name to `{ containerPort, servicePort?, serviceName? }`; ports with a servicePort are exposed
+  # Port name to `{ containerPort, servicePort?, serviceName?, publishNotReadyAddresses? }`; ports with a servicePort are exposed
   # by a Service named after the service, or by a Service of the pods' own named `serviceName`, which
   # gives other pods a hostname for that port alone.
   ports: {}
@@ -432,6 +438,10 @@ services:
       OIDC_ISSUER: "{{ tpl .Values.global.publicOrigin . }}/auth/realms/{{ .Values.global.realm }}"
       OIDC_JWKS_URL: "http://keycloak:8080/auth/realms/{{ .Values.global.realm }}/protocol/openid-connect/certs"
       OIDC_AUDIENCE: everything-api
+      # Enable Settings backup routes only with a deployment-owned storage driver and the stable
+      # subject of its human operator. A private Unix socket connects the API to the helper.
+      BACKUP_OPERATOR_SUBJECT: ""
+      BACKUP_SOCKET: ""
       PUBLIC_ORIGIN: "{{ tpl .Values.global.publicOrigin . }}"
       CHATGPT_REDIRECT_URI: http://127.0.0.1:8080/v1/providers/chatgpt/callback
       OIDC_PROTOCOL_URL: "http://keycloak:8080/auth/realms/{{ .Values.global.realm }}/protocol/openid-connect"

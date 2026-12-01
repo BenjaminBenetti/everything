@@ -1,0 +1,127 @@
+# Overlay for the Everything StatefulSet when this release designates a backup operator.
+podSecurityContext: { fsGroupChangePolicy: OnRootMismatch }
+args: [node, build/backup/bootstrap/saved-state-host.js]
+ports:
+  backup-settings:
+    {
+      containerPort: 8084,
+      servicePort: 8084,
+      serviceName: backup-settings,
+      publishNotReadyAddresses: true,
+    }
+probes:
+  startup: { httpGet: { port: backup-settings } }
+  readiness: { httpGet: { port: backup-settings } }
+  liveness: { httpGet: { port: backup-settings } }
+env:
+  BACKUP_WORKSPACE_CONTROL: /run/backup/private/workspace-writers.sock
+  BACKUP_FLEET_CONTROL: /run/fleet-definitions/private/control.sock
+  BACKUP_SOCKET: /run/backup/private/helper.sock
+  BACKUP_OPERATOR_SUBJECT: "{{ .Values.backup.operatorSubject }}"
+volumes:
+  workspace-maintenance:
+    { mountPath: /workspace-maintenance, persistentVolume: { size: 16Mi } }
+  fleet-definitions-rpc: { mountPath: /run/fleet-definitions, emptyDir: {} }
+  backup-fleets: { emptyDir: {} }
+  backup-realm: { emptyDir: {} }
+  backup-admission-images: { secret: backup-peer-admission-images }
+  backup-admission-realm: { secret: backup-peer-admission-realm }
+  backup-peer-disks: { secret: backup-peer-disks }
+  backup-peer-content: { secret: backup-peer-content }
+  backup-peer-images: { secret: backup-peer-images }
+  backup-api: { mountPath: /run/backup, emptyDir: {} }
+  backup-jobs: { persistentVolume: {} }
+  backup-journal: { persistentVolume: { size: 16Mi } }
+  backup-workspaces: { emptyDir: {} }
+  backup-everything: { emptyDir: {} }
+  backup-credentials: { emptyDir: {} }
+  backup-artifacts: { emptyDir: {} }
+  backup-app-data: { emptyDir: {} }
+  backup-no-token: { emptyDir: {} }
+sidecars:
+  backup-helper:
+    image: everything-backup
+    env:
+      BACKUP_APP_NAMESPACE: "{{ tpl .Values.global.artifactNamespace . }}"
+      BACKUP_HOSTED_OWNERS: stock
+      BACKUP_STAGING: /backup/jobs
+      BACKUP_JOURNAL: /decisions/private
+      BACKUP_OWNERS: /run/backup-owners
+      BACKUP_SOCKET: /run/backup/private/helper.sock
+    volumeMounts:
+      backup-admission-images: /run/backup-peers/admission-images
+      backup-admission-realm: /run/backup-peers/admission-realm
+      backup-peer-disks: /run/backup-peers/disks
+      backup-peer-content: /run/backup-peers/content
+      backup-peer-images: /run/backup-peers/images
+      backup-api: /run/backup
+      backup-jobs: /backup
+      backup-journal: /decisions
+      backup-workspaces: /run/backup-owners/workspaces
+      backup-fleets: /run/backup-owners/fleet-definitions
+      backup-realm: /run/backup-owners/realm
+      backup-everything: /run/backup-owners/everything
+      backup-credentials: /run/backup-owners/credentials
+      backup-artifacts: /run/backup-owners/artifacts
+      backup-app-data: /run/backup-owners/app-databases
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: "1", memory: 512Mi }
+  backup-workspace-catalog:
+    image: everything
+    command: [node, build/backup/bootstrap/offline-catalog.js, serve]
+    env:
+      BACKUP_FLEET_CONTROL: /run/fleet-definitions/private/control.sock
+      BACKUP_REALM_URL: "http://keycloak:8080/auth/realms/{{ .Values.global.realm }}/everything-backup"
+      BACKUP_REALM_TOKEN: { secretName: backup-peer-realm, key: token }
+      BACKUP_DATABASE_URL: postgresql://everything@postgres:5432/everything
+      BACKUP_DATABASE_PASSWORD:
+        {
+          secretName: "{{ .Values.global.databaseCredentialsSecret }}",
+          key: everything,
+        }
+      SESSION_ENCRYPTION_KEY:
+        { secretName: browser-auth, key: session-encryption-key }
+    volumeMounts:
+      fleet-definitions-rpc: /run/fleet-definitions
+      backup-jobs: /backup
+      backup-fleets: /run/backup-owners/fleet-definitions
+      backup-realm: /run/backup-owners/realm
+      backup-everything: /run/backup-owners/everything
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+  backup-app-catalog:
+    image: everything-artifact
+    command: [node, build/backup/bootstrap/offline-catalog.js, serve]
+    env:
+      BACKUP_SECRET_PEER: http://artifact:8081
+      BACKUP_CREDENTIAL_TOKEN:
+        { secretName: backup-peer-credentials, key: token }
+      BACKUP_CREDENTIAL_KEY:
+        { secretName: backup-peer-credentials, key: encryption-key }
+      BACKUP_DATABASE_URL: postgresql://artifact@postgres:5432/artifact
+      BACKUP_DATABASE_PASSWORD:
+        {
+          secretName: "{{ .Values.global.databaseCredentialsSecret }}",
+          key: artifact,
+        }
+    volumeMounts:
+      backup-jobs: /backup
+      backup-credentials: /run/backup-owners/credentials
+      backup-artifacts: /run/backup-owners/artifacts
+      backup-app-data: /run/backup-owners/app-databases
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+
+  backup-workspace-files:
+    image: everything-backup
+    command: [/usr/local/bin/backup-workspaces]
+    env:
+      BACKUP_WORKSPACE: /workspace
+      BACKUP_STAGING: /backup/jobs
+      BACKUP_WORKSPACE_JOURNAL: /backup/workspace-journal
+      BACKUP_OWNERS: /run/backup-owners
+    volumeMounts:
+      agents: /workspace
+      backup-jobs: /backup
+      backup-workspaces: /run/backup-owners/workspaces
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount

@@ -1,4 +1,6 @@
+import { BackupSettings } from "../../backup/component/backup-settings.js";
 import {
+  Archive,
   CircleArrowUp,
   Container,
   Globe,
@@ -61,6 +63,21 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <WorkerSettingsControls />
+      </section>
+      <section
+        className="settings-section"
+        aria-labelledby="backup-settings-heading"
+      >
+        <div className="settings-section-heading">
+          <span className="settings-section-icon">
+            <Archive aria-hidden="true" />
+          </span>
+          <div>
+            <h3 id="backup-settings-heading">Backup and restore</h3>
+            <p>Save your installation to a file or restore a saved snapshot.</p>
+          </div>
+        </div>
+        <BackupSettings />
       </section>
       <section
         className="settings-section"

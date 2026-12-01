@@ -1,0 +1,39 @@
+# The published image still owns its binary, local database, credentials and startup environment.
+command: [/run/observe-bin/observe-supervisor]
+ports:
+  backup-owner:
+    { containerPort: 8096, servicePort: 8096, serviceName: backup-telemetry }
+  maintenance: { containerPort: 8097 }
+probes:
+  startup: { httpGet: { path: /healthz, port: maintenance } }
+  readiness: { httpGet: { path: /healthz, port: maintenance } }
+  liveness: { httpGet: { path: /healthz, port: maintenance } }
+volumes:
+  observe-bin: { mountPath: /run/observe-bin, emptyDir: {} }
+  observe-control: { mountPath: /run/observe-control, emptyDir: {} }
+  backup-no-token: { emptyDir: {} }
+initContainers:
+  observe-supervisor-install:
+    image: everything-backup
+    command:
+      [
+        cp,
+        /usr/local/bin/observe-supervisor,
+        /run/observe-bin/observe-supervisor,
+      ]
+    volumeMounts:
+      observe-bin: /run/observe-bin
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+sidecars:
+  retained-data:
+    image: everything
+    command: [node, build/telemetry/bootstrap/backup-owner.js]
+    env:
+      BACKUP_OBSERVE_TOKEN: { secretName: backup-peer-telemetry, key: token }
+    volumeMounts:
+      data: /data
+      observe-control: /run/observe-control
+      backup-no-token: /var/run/secrets/kubernetes.io/serviceaccount
+    resources:
+      requests: { cpu: 25m, memory: 48Mi }
+      limits: { cpu: "1", memory: 256Mi }
