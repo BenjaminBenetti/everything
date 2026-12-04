@@ -1,0 +1,47 @@
+# Build the production teammate image on each native runner and render the local screenshot fixture.
+name: Teammate Chromium
+
+on:
+  pull_request:
+    paths:
+      - services/teammate/container/Dockerfile
+      - services/teammate/container/check-chromium.sh
+      - testing/teammate/src/chromium/smoke/**
+      - .github/workflows/teammate-chromium.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teammate-chromium-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshot:
+    name: Teammate Chromium on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+      IMAGE: everything-teammate:chromium-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build the final teammate image
+        run: |
+          git log -1 --format='Tested commit %H tree %T'
+          docker build --pull --platform "linux/$ARCH" -f services/teammate/container/Dockerfile -t "$IMAGE" .
+      - name: Install the screenshot decoder on the runner
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-pil
+      - name: Check the packages and render the offline fixture
+        run: bash testing/teammate/src/chromium/smoke/check-image.sh "$IMAGE" "$ARCH"
