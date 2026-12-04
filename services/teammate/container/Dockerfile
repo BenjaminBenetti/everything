@@ -42,8 +42,7 @@ RUN --mount=type=secret,id=proxy_ca \
 
 # The teammate's development environment, which also runs the workspace API.
 FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0
-# Updating the Chromium check invalidates the layer that fetches the Debian packages.
-COPY --chmod=755 services/teammate/container/check-chromium.sh /usr/local/libexec/teammate/check-chromium
+# DSA-6681-1: both Chromium packages must include the Debian trixie security fix.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       # Init that reaps commands' orphaned processes.
       tini \
@@ -55,7 +54,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       chromium fonts-liberation \
       # Libraries the copied Python and Ruby builds link against that the base image lacks.
       libffi8 libgdbm6t64 libncursesw6 libreadline8t64 libtk8.6 libyaml-0-2 \
-    && /usr/local/libexec/teammate/check-chromium \
+    && for package in chromium chromium-common; do \
+         status="$(dpkg-query -W -f='${Status}' "$package")" \
+           && version="$(dpkg-query -W -f='${Version}' "$package")" \
+           && printf '%s: %s %s\n' "$package" "$status" "$version" \
+           && [ "$status" = 'install ok installed' ] \
+           && dpkg --validate-version "$version" \
+           && dpkg --compare-versions "$version" ge '156.0.8078.129-1~deb13u1' || exit 1; \
+       done \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=python /usr/local/ /usr/local/
 COPY --from=ruby /usr/local/ /usr/local/
