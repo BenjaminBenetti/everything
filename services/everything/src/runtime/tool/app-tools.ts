@@ -280,7 +280,7 @@ export function appTools(
     defineTool({
       name: appToolNames.build,
       label: "Build app",
-      description: `Build a container image for a dynamic app from a directory in your workspace that holds a Dockerfile; .dockerignore is respected. ${sourceLimits(" after .dockerignore")} The build runs in the background and this returns its number right away: follow it with get_app_build, then run it with deploy_app. The image must run as a non-root user and listen on the PORT variable. Serve routes from /: requests arrive without the app's /slug prefix. Use the BASE_PATH variable, which holds that prefix, only to build absolute links and asset URLs, or use relative links; root-relative redirects are prefixed automatically.`,
+      description: `Build a container image for a dynamic app from a directory in your workspace that holds a Dockerfile; .dockerignore is respected. ${sourceLimits(" after .dockerignore")} The build runs in the background and this returns its number right away: follow it with get_app_build, then run it with deploy_app. The image must run as a non-root user and listen on the PORT variable. Serve routes from /: requests arrive without the app's /slug prefix. Use the BASE_PATH variable, which holds that prefix, only to build absolute links and asset URLs, or use relative links; root-relative redirects are prefixed automatically. WebSockets work too: a page connects on its own origin at BASE_PATH plus the socket's path, with wss: when the page is https:, and the app accepts the socket at that path without the prefix.`,
       parameters: Type.Object(
         {
           app: appReference,
