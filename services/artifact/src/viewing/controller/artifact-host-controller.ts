@@ -4,6 +4,7 @@ import {
   publicArtifacts,
   type ArtifactRepository,
 } from "../../artifact/interface/artifact-repository.js";
+import type { Artifact } from "../../artifact/model/artifact.js";
 import type { AppApiKeys } from "../../capability/service/app-api-keys.js";
 import { presentedApiKey } from "../handler/api-key-credentials.js";
 import type { ViewCookie } from "../handler/view-cookie.js";
@@ -59,9 +60,21 @@ const signInLimit = { rateLimit: { max: 120, timeWindow: "1 minute" } };
 /** Methods that cannot change state, so older browsers' requests with them need no Origin check. */
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/** Why the artifact host won't serve a private app to a request; each has its own answer. */
+type Refusal =
+  | "public"
+  | "crossOrigin"
+  | "invalidKey"
+  | "passExpired"
+  | "signIn"
+  | "notFound";
+
+/** The private app a request may see, or why it may not. */
+type Decision = { readonly app: Artifact } | { readonly refusal: Refusal };
+
 /** Whether the request is a browser navigation that can follow a redirect to another origin. */
 function isNavigation(request: FastifyRequest): boolean {
-  if (request.method !== "GET") return false;
+  if (request.method !== "GET" || request.socketUpgrade) return false;
   const mode = request.headers["sec-fetch-mode"];
   return mode
     ? mode === "navigate"
@@ -76,20 +89,24 @@ function isNavigation(request: FastifyRequest): boolean {
  * only this origin's own requests, the user's own visits, and top-level navigations, which open the
  * app as a page the other origin cannot read. It refuses another origin's state changes, subresource
  * loads such as scripts, styles, images, and fetches, frames, and embeds. Browsers without Fetch
- * Metadata fall back to an Origin check for state changes.
+ * Metadata fall back to an Origin check for state changes. A WebSocket handshake is a GET, but the
+ * socket it opens can read and change the app like any state change and is never a navigation, so
+ * only this origin's own pages may open one; browsers always send its Origin.
  */
 function allowedWithCookie(
   request: FastifyRequest,
   artifactOrigin: string,
 ): boolean {
   const site = request.headers["sec-fetch-site"];
+  const socket = Boolean(request.socketUpgrade);
   if (typeof site !== "string") {
-    if (safeMethods.has(request.method)) return true;
+    if (safeMethods.has(request.method) && !socket) return true;
     const origin = request.headers.origin;
     return origin === undefined || origin === artifactOrigin;
   }
   if (site === "same-origin" || site === "none") return true;
   return (
+    !socket &&
     (request.method === "GET" || request.method === "HEAD") &&
     request.headers["sec-fetch-mode"] === "navigate" &&
     (request.headers["sec-fetch-dest"] ?? "document") === "document"
@@ -100,7 +117,8 @@ function allowedWithCookie(
  * Register the artifact host: sign-in links for owners and teammates, API keys for external callers,
  * static files, and forwarding to dynamic apps. Only private apps are served here, to their owner,
  * a teammate pass, or an API key; every request for a public app, with any credential or none, is
- * redirected to the public apps host.
+ * redirected to the public apps host. A WebSocket to a private app is admitted by the same decision,
+ * which it repeats while open; one for a public app is refused rather than redirected.
  */
 export async function artifactHostController(
   app: FastifyInstance,
@@ -224,21 +242,20 @@ export async function artifactHostController(
     },
   });
 
-  app.all<{ Params: { slug: string } }>("/:slug/*", async (request, reply) => {
-    const slug = request.params.slug;
-    if (!slugPattern.test(slug))
-      return explain(reply, 404, hostMessages.notFound);
-    const queryStart = request.url.indexOf("?");
-    const rawPath = (
-      queryStart === -1 ? request.url : request.url.slice(0, queryStart)
-    ).slice(slug.length + 1);
-    const query = queryStart === -1 ? "" : request.url.slice(queryStart);
+  /**
+   * The private app this request may see, or why not. Every request for an app is decided here, and
+   * an open WebSocket repeats the decision with its handshake's credentials.
+   */
+  async function privateApp(
+    request: FastifyRequest,
+    slug: string,
+  ): Promise<Decision> {
     // A public app never runs on this credentialed origin, whatever the request carries. Browsers
     // isolate pages by origin, not by a cookie's path or a pass's scope, so a public app's page here
     // could read every private app the same browser has open, or opens later, on this origin. Slugs
     // are unique, so this is decided before any session, pass, or API key is read.
     if (await artifacts.findBySlug(publicArtifacts, slug))
-      return toPublicOrigin(reply, slug, rawPath, query);
+      return { refusal: "public" };
     // A request with an API key is judged by that key alone, never by cookies or passes.
     const apiKey = presentedApiKey(request);
     const passToken = passCredentials.read(request);
@@ -248,19 +265,14 @@ export async function artifactHostController(
       (cookie.read(request) !== undefined || passToken !== undefined) &&
       !allowedWithCookie(request, artifactOrigin)
     )
-      return explain(reply, 403, hostMessages.crossOrigin);
+      return { refusal: "crossOrigin" };
     const signedIn =
       apiKey === undefined
         ? await viewer(request, passToken)
         : await keyViewer(slug, apiKey);
     if (!signedIn) {
-      if (apiKey !== undefined)
-        return reply
-          .code(401)
-          .header("Cache-Control", "no-store")
-          .send(apiKeyRejection);
-      if (passToken) return explain(reply, 401, hostMessages.passExpired);
-      return signIn(request, reply, slug, rawPath + query);
+      if (apiKey !== undefined) return { refusal: "invalidKey" };
+      return { refusal: passToken ? "passExpired" : "signIn" };
     }
     const own = await artifacts.findBySlug({ ownerId: signedIn.ownerId }, slug);
     // A pass for another app, and a missing app, look the same: not found.
@@ -268,20 +280,73 @@ export async function artifactHostController(
       !own ||
       (signedIn.artifactId !== null && signedIn.artifactId !== own.id)
     )
-      return explain(reply, 404, hostMessages.notFound);
+      return { refusal: "notFound" };
     // The owner may have made the app public since the check above; the record served decides.
-    if (own.visibility === "public")
-      return toPublicOrigin(reply, slug, rawPath, query);
-    return serveArtifact(
-      request,
-      reply,
-      own,
-      rawPath,
-      query,
-      dependencies,
-      ownerMessages,
-    );
-  });
+    if (own.visibility === "public") return { refusal: "public" };
+    return { app: own };
+  }
+
+  app.all<{ Params: { slug: string } }>(
+    "/:slug/*",
+    { config: { appSocket: true } },
+    async (request, reply) => {
+      const slug = request.params.slug;
+      if (!slugPattern.test(slug))
+        return explain(reply, 404, hostMessages.notFound);
+      const queryStart = request.url.indexOf("?");
+      const rawPath = (
+        queryStart === -1 ? request.url : request.url.slice(0, queryStart)
+      ).slice(slug.length + 1);
+      const query = queryStart === -1 ? "" : request.url.slice(queryStart);
+      const decision = await privateApp(request, slug);
+      if ("refusal" in decision)
+        return refuse(request, reply, decision.refusal, slug, rawPath, query);
+      return serveArtifact(
+        request,
+        reply,
+        decision.app,
+        rawPath,
+        query,
+        dependencies,
+        ownerMessages,
+        async () => {
+          const now = await privateApp(request, slug);
+          return "app" in now ? now.app : undefined;
+        },
+      );
+    },
+  );
+
+  /** Answer a request the artifact host won't serve. */
+  function refuse(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    refusal: Refusal,
+    slug: string,
+    rawPath: string,
+    query: string,
+  ): FastifyReply {
+    switch (refusal) {
+      case "public":
+        // A WebSocket client follows no redirect, and one that did would take its credentials along.
+        return request.socketUpgrade
+          ? explain(reply, 421, hostMessages.wrongHost)
+          : toPublicOrigin(reply, slug, rawPath, query);
+      case "crossOrigin":
+        return explain(reply, 403, hostMessages.crossOrigin);
+      case "invalidKey":
+        return reply
+          .code(401)
+          .header("Cache-Control", "no-store")
+          .send(apiKeyRejection);
+      case "passExpired":
+        return explain(reply, 401, hostMessages.passExpired);
+      case "signIn":
+        return signIn(request, reply, slug, rawPath + query);
+      case "notFound":
+        return explain(reply, 404, hostMessages.notFound);
+    }
+  }
 
   /**
    * Send any request for a public app to the same path on the public origin, where public apps run

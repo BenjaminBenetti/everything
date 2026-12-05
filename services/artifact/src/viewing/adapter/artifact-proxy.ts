@@ -10,6 +10,7 @@ import { viewPassBearer } from "../handler/view-pass-credentials.js";
 import { hostMessages, hostPage } from "../presenter/host-pages.js";
 import type { ArtifactResponseSecrets } from "../interface/artifact-response-secrets.js";
 import type { AppResponseGuard } from "../service/app-response-guard.js";
+import type { AppSocketProxy, CurrentArtifact } from "./app-socket-proxy.js";
 
 /**
  * Fields that describe one connection rather than the message, which RFC 9110 section 7.6.1 has an
@@ -92,25 +93,42 @@ export class ArtifactProxy {
   // Construction
   // ===========================================
 
-  /** Reach artifact Services in their namespace, withholding the viewer's login cookies and passes. */
+  /**
+   * Reach artifact Services in their namespace, withholding the viewer's login cookies and passes;
+   * `sockets` opens the WebSockets viewers ask for.
+   */
   constructor(
     private readonly namespace: string,
     private readonly privateCookies: readonly string[],
     private readonly secrets: ArtifactResponseSecrets,
     private readonly guard: Pick<AppResponseGuard, "inspect">,
+    private readonly sockets: Pick<AppSocketProxy, "connect">,
   ) {}
 
   // ===========================================
   // Operations
   // ===========================================
 
-  /** Forward the request with the slug removed from its path, which the app receives as its base path. */
+  /**
+   * Forward the request with the slug removed from its path, which the app receives as its base path.
+   * A WebSocket handshake opens a socket to the app instead, which `current` keeps admitted.
+   */
   async forward(
     request: FastifyRequest,
     reply: FastifyReply,
     artifact: Artifact,
     pathAndQuery: string,
+    current: CurrentArtifact,
   ): Promise<FastifyReply> {
+    if (request.socketUpgrade)
+      return this.sockets.connect(
+        request,
+        reply,
+        request.socketUpgrade,
+        artifact,
+        pathAndQuery,
+        current,
+      );
     let credentials: readonly string[];
     try {
       credentials = await this.secrets.read(artifact);

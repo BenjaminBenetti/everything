@@ -4,6 +4,7 @@ import type { ArtifactFile } from "@everything/artifact-contracts";
 import type { Artifact } from "../../artifact/model/artifact.js";
 import type { ContentStore } from "../../content/interface/content-store.js";
 import type { ArtifactProxy } from "../adapter/artifact-proxy.js";
+import type { CurrentArtifact } from "../adapter/app-socket-proxy.js";
 import { hostMessages, hostPage } from "../presenter/host-pages.js";
 import type { StaticSite } from "../service/static-site.js";
 
@@ -61,6 +62,8 @@ async function sendFile(
  * Serve one artifact's content: forward to a running dynamic app, or send a static file. The caller
  * has already decided the request may see this artifact; this function does not read credentials, so
  * it is identical for an owner on the artifact host and an anonymous visitor on the public apps host.
+ * `current` repeats that decision, for a WebSocket that stays open after it. Only dynamic apps have
+ * WebSockets.
  */
 export async function serveArtifact(
   request: FastifyRequest,
@@ -70,14 +73,16 @@ export async function serveArtifact(
   query: string,
   dependencies: ArtifactServingDependencies,
   messages: UnavailableMessages,
+  current: CurrentArtifact,
 ): Promise<FastifyReply> {
   const { site, content, proxy } = dependencies;
   if (artifact.kind === "dynamic") {
     if (artifact.liveDeployment === null)
       return explain(reply, 503, messages.unpublished);
     if (!artifact.running) return explain(reply, 503, messages.stopped);
-    return proxy.forward(request, reply, artifact, rawPath + query);
+    return proxy.forward(request, reply, artifact, rawPath + query, current);
   }
+  if (request.socketUpgrade) return explain(reply, 404, hostMessages.notFound);
   if (request.method !== "GET" && request.method !== "HEAD")
     return reply.code(405).header("Allow", "GET, HEAD").send();
   if (artifact.liveRevision !== null && !artifact.running)

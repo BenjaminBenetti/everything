@@ -24,11 +24,13 @@ interface Saved {
 }
 
 /** Release-local admission and drain. Persist the fence before changing any workload. New HTTP
- * requests and timer callbacks share this gate; its control routes stay reachable on the private port. */
+ * requests and timer callbacks share this gate; its control routes stay reachable on the private port.
+ * An app WebSocket stays admitted while open, so drain listeners close them when maintenance begins. */
 export class AppWriterGate {
   private state: Saved | undefined;
   private active = 0;
   private readonly lock = new AsyncLock();
+  private readonly drains = new Set<() => void>();
   constructor(
     private readonly dir: string,
     private readonly writers: AppWriters,
@@ -84,6 +86,13 @@ export class AppWriterGate {
         done = true;
         this.active--;
       }
+    };
+  }
+  /** Call `listener` each time maintenance starts draining admitted work; returns its removal. */
+  onDrain(listener: () => void) {
+    this.drains.add(listener);
+    return () => {
+      this.drains.delete(listener);
     };
   }
   async periodic(work: () => Promise<void>) {
@@ -151,6 +160,8 @@ export class AppWriterGate {
       if (this.held(id)) return;
       if (!this.state)
         await this.record({ id, phase: "closing", workloads: [] });
+      // New requests are refused from here on; ask long-lived ones to finish.
+      for (const drain of this.drains) drain();
       const end = Date.now() + 30000;
       while (this.active) {
         if (Date.now() >= end)

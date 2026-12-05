@@ -35,7 +35,9 @@ const visitorMessages = {
  * Register the public apps host, served on its own origin. It serves only apps the owner has made
  * public, to anyone, with no sign-in, pass, or API key. A private, revoked, or missing app answers
  * identically: not found. Credentials a visitor sends are ignored for access and stripped before the
- * app receives the request, so this origin cannot be used to reach anything private.
+ * app receives the request, so this origin cannot be used to reach anything private. A WebSocket to
+ * a public app is open to pages on any origin, as the app's HTTP routes are; one that outlasts the
+ * app being public, running, or on the same release is closed.
  */
 export async function publicAppsHostController(
   app: FastifyInstance,
@@ -58,26 +60,32 @@ export async function publicAppsHostController(
     },
   });
 
-  app.all<{ Params: { slug: string } }>("/:slug/*", async (request, reply) => {
-    const slug = request.params.slug;
-    if (!slugPattern.test(slug))
-      return explain(reply, 404, hostMessages.notFound);
-    const queryStart = request.url.indexOf("?");
-    const rawPath = (
-      queryStart === -1 ? request.url : request.url.slice(0, queryStart)
-    ).slice(slug.length + 1);
-    const query = queryStart === -1 ? "" : request.url.slice(queryStart);
-    // Only public apps are reachable here; a private, revoked, or missing app is simply not found.
-    const artifact = await artifacts.findBySlug(publicArtifacts, slug);
-    if (!artifact) return explain(reply, 404, hostMessages.notFound);
-    return serveArtifact(
-      request,
-      reply,
-      artifact,
-      rawPath,
-      query,
-      dependencies,
-      visitorMessages,
-    );
-  });
+  app.all<{ Params: { slug: string } }>(
+    "/:slug/*",
+    { config: { appSocket: true } },
+    async (request, reply) => {
+      const slug = request.params.slug;
+      if (!slugPattern.test(slug))
+        return explain(reply, 404, hostMessages.notFound);
+      const queryStart = request.url.indexOf("?");
+      const rawPath = (
+        queryStart === -1 ? request.url : request.url.slice(0, queryStart)
+      ).slice(slug.length + 1);
+      const query = queryStart === -1 ? "" : request.url.slice(queryStart);
+      // Only public apps are reachable here; a private, revoked, or missing app is simply not found.
+      const current = () => artifacts.findBySlug(publicArtifacts, slug);
+      const artifact = await current();
+      if (!artifact) return explain(reply, 404, hostMessages.notFound);
+      return serveArtifact(
+        request,
+        reply,
+        artifact,
+        rawPath,
+        query,
+        dependencies,
+        visitorMessages,
+        current,
+      );
+    },
+  );
 }

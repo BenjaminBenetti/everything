@@ -36,6 +36,7 @@ import { WorkloadReconciler } from "../../deployment/service/workload-reconciler
 import { createArtifactDatabase } from "../../persistence/factory/artifact-database.js";
 import { PostgresRevisionRepository } from "../../revision/repository/postgres-revision-repository.js";
 import { RevisionService } from "../../revision/service/revision-service.js";
+import { AppSocketProxy } from "../../viewing/adapter/app-socket-proxy.js";
 import { ArtifactProxy } from "../../viewing/adapter/artifact-proxy.js";
 import { ProvisionedClientSecrets } from "../../viewing/adapter/provisioned-client-secrets.js";
 import { AppResponseGuard } from "../../viewing/service/app-response-guard.js";
@@ -309,11 +310,21 @@ async function main(): Promise<void> {
   const passCredentials = new ViewPassCredentials();
   const site = new StaticSite(revisionRepository);
   // One proxy forwards to app pods for both hosts; it withholds the artifact host's cookies and passes.
+  const privateCookies = [...cookie.privateCookies, passCredentials.cookieName];
+  const responseSecrets = new ProvisionedClientSecrets(
+    deploymentRepository,
+    capabilitySecrets,
+  );
   const proxy = new ArtifactProxy(
     config.cluster.artifactNamespace,
-    [...cookie.privateCookies, passCredentials.cookieName],
-    new ProvisionedClientSecrets(deploymentRepository, capabilitySecrets),
+    privateCookies,
+    responseSecrets,
     new AppResponseGuard(),
+    new AppSocketProxy(
+      config.cluster.artifactNamespace,
+      privateCookies,
+      responseSecrets,
+    ),
   );
   // Each host serves only its own hostnames, which share no cookie host with the other's.
   const host = await createPublicApplication(

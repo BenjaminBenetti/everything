@@ -46,6 +46,21 @@ export class SecretMatcher {
     }
   }
 
+  /**
+   * Reject a match in `bytes` or across their start, where they continue `carried`, the end of what
+   * was checked before them. Returns what to carry to the next check: the end of the bytes shorter
+   * than the longest pattern, which is all a match continuing into the next bytes could start in.
+   */
+  continued(carried: Buffer, bytes: Buffer): Buffer {
+    const joined = carried.length ? Buffer.concat([carried, bytes]) : bytes;
+    this.check(joined);
+    const longest = Math.max(0, ...this.patterns.map(({ length }) => length));
+    // Copy the small suffix so it cannot keep a whole message alive.
+    return Buffer.from(
+      joined.subarray(Math.max(0, joined.length - longest + 1)),
+    );
+  }
+
   /** Stream safe bytes, retaining only a suffix that could become a secret in the next chunk. */
   async *scan(source: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
     let pending: Buffer = Buffer.alloc(0);
