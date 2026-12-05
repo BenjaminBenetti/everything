@@ -170,13 +170,16 @@ export function openSocket(
 /**
  * Send one WebSocket handshake as raw HTTP with exactly these fields plus a valid key and version
  * unless given, and read the HTTP answer whole; a 101 is reported and its connection dropped.
+ * Aborting `signal` drops the connection, abandoning the handshake.
  */
 export function attempt(
   url: string,
   headers: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<Refused> {
   return new Promise((resolve, reject) => {
     const outgoing = httpRequest(url, {
+      signal,
       headers: {
         connection: "Upgrade",
         upgrade: "websocket",

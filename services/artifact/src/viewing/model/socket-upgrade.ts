@@ -12,6 +12,12 @@ export interface SocketUpgrade {
   /** Bytes the viewer sent after the handshake's headers. */
   readonly head: Buffer;
   /**
+   * Stop watching the connection, just before the handshake completes on it. Until then the host
+   * reads it, so a viewer that leaves is noticed at once; a client sends nothing before the answer
+   * (RFC 6455 section 4.1), so anything it sends ends the connection too.
+   */
+  handOver(): void;
+  /**
    * Keep the open socket, ending it with `end` and a close code when its host closes or app
    * maintenance begins. Returns the function that lets go of it once the socket has closed.
    */

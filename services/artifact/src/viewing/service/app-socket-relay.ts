@@ -1,8 +1,10 @@
 import type { FastifyBaseLogger } from "fastify";
 import { WebSocket, type RawData } from "ws";
 import {
+  appMessageOverhead,
   appSocketCloseTimeout,
   appSocketHighWater,
+  appSocketLowWater,
   appSocketPingInterval,
   appSocketRecheckInterval,
 } from "../config/app-sockets.js";
@@ -53,6 +55,11 @@ function sendable(code: number): boolean {
   );
 }
 
+/** What a message counts toward a side's marks: its bytes and a share for the message itself. */
+function charge(bytes: Buffer): number {
+  return bytes.length + appMessageOverhead;
+}
+
 /** A received message as one buffer; `ws` gives a whole message as one Buffer by default. */
 function bytesOf(data: RawData): Buffer {
   if (Array.isArray(data)) return Buffer.concat(data);
@@ -67,9 +74,11 @@ function bytesOf(data: RawData): Buffer {
  * a credential provisioned or rotated while the socket is open is protected before the next app
  * output is released, and earlier credentials stay protected. A match, or a failed lookup, closes
  * both sides. Lookups are shared, so one covers every message that arrived before it began.
- * Messages are never stored beyond that wait or logged. Each side's unsent bytes are bounded: past
- * the high-water mark the host stops reading from the other side. The host pings both sides and
- * drops one that misses a pong, and periodically repeats the socket's admission decision.
+ * Messages are never stored beyond that wait or logged. What waits for each side, held or not yet
+ * written, is bounded: each message counts its bytes and a fixed share, and past the high-water mark
+ * the host stops reading from the other side until it falls to the low-water mark. The host pings
+ * both sides and drops one that misses a pong, except a side it is holding back, which can't read
+ * one, and periodically repeats the socket's admission decision.
  */
 export class AppSocketRelay {
   // ===========================================
@@ -81,9 +90,11 @@ export class AppSocketRelay {
   private matcher: SecretMatcher;
   /** The end of the app's released output, for matches that span messages. */
   private carried: Buffer = Buffer.alloc(0);
-  /** App output waiting for protection, oldest first, and its size in bytes. */
+  /** App output waiting for protection, oldest first. */
   private outgoing: Outgoing[] = [];
-  private outgoingBytes = 0;
+  /** What waits for each side, held for protection or not yet written, as messages charge it. */
+  private toViewer = 0;
+  private toApp = 0;
   private releasing = false;
   /** Set when the host or either side has started to end the socket. */
   private ending = false;
@@ -143,7 +154,6 @@ export class AppSocketRelay {
     if (this.ending) return;
     this.closing();
     this.outgoing = [];
-    this.outgoingBytes = 0;
     // A side already closing finishes within its close timeout.
     if (this.viewer.readyState === WebSocket.OPEN) this.viewer.close(code);
     if (this.app.readyState === WebSocket.OPEN)
@@ -157,10 +167,14 @@ export class AppSocketRelay {
   /** Send the viewer's message on; it is the viewer's own data and needs no protection. */
   private fromViewer(data: RawData, binary: boolean): void {
     if (this.ending || this.app.readyState !== WebSocket.OPEN) return;
-    this.app.send(bytesOf(data), { binary }, () =>
-      this.drained(this.viewer, this.app),
-    );
-    if (this.app.bufferedAmount > appSocketHighWater) this.viewer.pause();
+    const bytes = bytesOf(data);
+    const cost = charge(bytes);
+    this.toApp += cost;
+    this.app.send(bytes, { binary }, () => {
+      this.toApp -= cost;
+      this.flowed(this.viewer, this.toApp);
+    });
+    if (this.toApp > appSocketHighWater) this.viewer.pause();
   }
 
   /** The viewer closed: close the app the same way, and drop the app's output it can no longer get. */
@@ -168,7 +182,6 @@ export class AppSocketRelay {
     if (this.ending) return;
     this.closing();
     this.outgoing = [];
-    this.outgoingBytes = 0;
     if (this.app.readyState !== WebSocket.OPEN) return;
     if (sendable(code)) this.app.close(code, reason);
     else if (code === 1005) this.app.close();
@@ -183,9 +196,8 @@ export class AppSocketRelay {
   private enqueue(item: Outgoing): void {
     if (this.ending) return;
     this.outgoing.push(item);
-    this.outgoingBytes += item.kind === "message" ? item.data.length : 0;
-    if (this.outgoingBytes + this.viewer.bufferedAmount > appSocketHighWater)
-      this.app.pause();
+    this.toViewer += charge(item.kind === "message" ? item.data : item.reason);
+    if (this.toViewer > appSocketHighWater) this.app.pause();
     void this.release();
   }
 
@@ -220,12 +232,12 @@ export class AppSocketRelay {
             this.appClosed(item.code, item.reason);
             return;
           }
-          this.outgoingBytes -= item.data.length;
-          this.viewer.send(item.data, { binary: item.binary }, () =>
-            this.drained(this.app, this.viewer),
-          );
+          const cost = charge(item.data);
+          this.viewer.send(item.data, { binary: item.binary }, () => {
+            this.toViewer -= cost;
+            this.flowed(this.app, this.toViewer);
+          });
         }
-        this.drained(this.app, this.viewer);
       }
     } finally {
       this.releasing = false;
@@ -259,17 +271,19 @@ export class AppSocketRelay {
   // Flow control
   // ===========================================
 
-  /** Read from `source` again once `target` and the output held for it are under the mark. */
-  private drained(source: WebSocket, target: WebSocket): void {
-    const held = target === this.viewer ? this.outgoingBytes : 0;
-    if (source.isPaused && held + target.bufferedAmount <= appSocketHighWater)
-      source.resume();
+  /** Read from `source` again once what waits for the other side is down to the low-water mark. */
+  private flowed(source: WebSocket, waiting: number): void {
+    if (!source.isPaused || waiting > appSocketLowWater) return;
+    source.resume();
+    // It couldn't read a pong while paused: judge it by the next ping instead.
+    this.answered.set(source, true);
   }
 
   /** Drop a side that missed the last ping, then ping both again. */
   private ping(): void {
     for (const side of [this.viewer, this.app]) {
-      if (side.readyState !== WebSocket.OPEN) continue;
+      // A side held back for the other isn't reading, so it can't answer.
+      if (side.readyState !== WebSocket.OPEN || side.isPaused) continue;
       if (!this.answered.get(side)) {
         side.terminate();
         continue;
@@ -296,6 +310,9 @@ export class AppSocketRelay {
   /** Stop relaying, and drop both connections if their closing handshakes take too long. */
   private closing(): void {
     this.ending = true;
+    // Read both sides again, so their closing handshakes can finish.
+    this.viewer.resume();
+    this.app.resume();
     this.deadline ??= setTimeout(() => {
       this.viewer.terminate();
       this.app.terminate();

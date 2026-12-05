@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { AppWriterGate } from "../../backup/adapter/app-writer-gate.js";
 import { AppResponseBlockedError } from "../error/app-response-blocked-error.js";
 import type {
   ArtifactResponseSecrets,
@@ -55,7 +59,11 @@ async function until(check: () => boolean): Promise<void> {
 }
 
 /** Both hosts with WebSocket apps whose output the test writes, behind credentials it controls. */
-async function guardedStack(context: TestContext, notesHeaders: string[] = []) {
+async function guardedStack(
+  context: TestContext,
+  notesHeaders: string[] = [],
+  writers?: AppWriterGate,
+) {
   const secrets = new Provisioned();
   const notes = socketApp({ headers: notesHeaders, echo: false });
   const board = socketApp({ echo: false });
@@ -63,6 +71,7 @@ async function guardedStack(context: TestContext, notesHeaders: string[] = []) {
     context,
     { sockets: { notes: notes.server, board: board.server } },
     secrets,
+    writers,
   );
   const boardUrl = `ws://127.0.0.1:${stack.ports.publicApps}/board/socket`;
   /** A visitor's socket to the public app, and the app's end of it. */
@@ -194,6 +203,67 @@ test("one app's sockets share their lookups: a broadcast to five viewers takes o
     secrets.lookups - lookups <= 2,
     `${secrets.lookups - lookups} lookups`,
   );
+});
+
+test("a handshake abandoned, or closed by maintenance, while its credentials are read never reaches the app, and one abandoned after the app accepted closes the app's side", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "app-socket-guard-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const writers = new AppWriterGate(directory, {
+    inventory: async () => [],
+    pause: async () => {},
+    resume: async () => {},
+    cleanReaders: async () => {},
+  });
+  await writers.initialize();
+  const { secrets, ports, board, boardApp } = await guardedStack(
+    context,
+    [],
+    writers,
+  );
+  const url = `http://127.0.0.1:${ports.publicApps}/board/socket`;
+  const host = { host: "127.0.0.1:8082" };
+  /** Start a handshake and wait until its credential lookup has begun and is held. */
+  async function heldHandshake() {
+    const lookups = secrets.lookups;
+    const abort = new AbortController();
+    const answer = attempt(url, host, abort.signal).catch(() => undefined);
+    await until(() => secrets.lookups > lookups);
+    return { abort, answer };
+  }
+  // The viewer leaves while the lookup before contacting the app runs.
+  secrets.hold();
+  const left = await heldHandshake();
+  left.abort.abort();
+  await left.answer;
+  await delay(50);
+  secrets.release();
+  await delay(100);
+  assert.equal(boardApp.upgrades.length, 0);
+  // Maintenance begins meanwhile: it closes the handshake's connection and can pause promptly.
+  secrets.hold();
+  const drained = await heldHandshake();
+  const id = "0123456789abcdef0123456789abcdef";
+  await writers.pause(id);
+  assert.equal(await drained.answer, undefined);
+  secrets.release();
+  await delay(100);
+  assert.equal(boardApp.upgrades.length, 0);
+  await writers.resume(id, false);
+  // The viewer leaves after the app accepted, while the app's answer is checked: the app's side closes.
+  secrets.hold();
+  const late = await heldHandshake();
+  const arrived = board.next();
+  const lookups = secrets.lookups;
+  secrets.release();
+  secrets.hold();
+  await until(() => secrets.lookups > lookups);
+  const app = await arrived;
+  late.abort.abort();
+  await late.answer;
+  await delay(50);
+  secrets.release();
+  assert.equal((await app.inbox.closed).code, 1006);
+  assert.equal(boardApp.upgrades.length, 1);
 });
 
 test("fresh reads begin after their callers ask, are shared while waiting, and fail for every caller sharing one", async () => {

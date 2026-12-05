@@ -1,14 +1,29 @@
+import { appSecretReadTimeout } from "../config/app-sockets.js";
+import { AppResponseBlockedError } from "../error/app-response-blocked-error.js";
 import type {
   ArtifactResponseSecrets,
   ResponseSecretOwner,
 } from "../interface/artifact-response-secrets.js";
+
+/** `lookup`'s result, or a failure once it has taken `timeout` milliseconds. */
+function within<T>(lookup: Promise<T>, timeout: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new AppResponseBlockedError()),
+      timeout,
+    ).unref();
+  });
+  return Promise.race([lookup, expired]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Credential lookups that start after their callers ask, shared by every caller waiting on the same
  * app release. Each read resolves with a lookup that began no earlier than the read, so it reflects
  * every credential provisioned or rotated before that moment. While one lookup for a release runs,
  * every caller that asks joins the single lookup that follows it, so a release has at most one lookup
- * running and one waiting, however many sockets ask. A failed lookup rejects every caller sharing it.
+ * running and one waiting, however many sockets ask. A failed lookup rejects every caller sharing it,
+ * and so does one that takes longer than its time limit, after which the next lookup can begin.
  */
 export class FreshSecretReads implements ArtifactResponseSecrets {
   // ===========================================
@@ -25,8 +40,11 @@ export class FreshSecretReads implements ArtifactResponseSecrets {
   // Construction
   // ===========================================
 
-  /** Share lookups made through `secrets`. */
-  constructor(private readonly secrets: ArtifactResponseSecrets) {}
+  /** Share lookups made through `secrets`, each failing after `timeout` milliseconds. */
+  constructor(
+    private readonly secrets: ArtifactResponseSecrets,
+    private readonly timeout = appSecretReadTimeout,
+  ) {}
 
   // ===========================================
   // Operations
@@ -54,7 +72,7 @@ export class FreshSecretReads implements ArtifactResponseSecrets {
     key: string,
     artifact: ResponseSecretOwner,
   ): Promise<readonly string[]> {
-    const running = this.secrets.read(artifact);
+    const running = within(this.secrets.read(artifact), this.timeout);
     const entry = { running };
     this.lookups.set(key, entry);
     const settle = (): void => {

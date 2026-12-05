@@ -11,6 +11,21 @@ export const appMessageBytes = 1024 * 1024;
  */
 export const appSocketHighWater = 1024 * 1024;
 
+/** What is still waiting for a side once the host reads from the other side again. */
+export const appSocketLowWater = appSocketHighWater / 2;
+
+/**
+ * What each message counts toward the marks besides its bytes: the memory a waiting message holds
+ * however small it is, so a flood of tiny or empty messages holds back its sender too.
+ */
+export const appMessageOverhead = 256;
+
+/**
+ * How long one credential lookup for a socket may take. A slower one fails, which refuses the
+ * handshake or closes the open socket, so a stalled lookup can't hold app output indefinitely.
+ */
+export const appSecretReadTimeout = 10_000;
+
 /** How long an app may take to accept a WebSocket handshake before the viewer is told it is unreachable. */
 export const appHandshakeTimeout = 10_000;
 

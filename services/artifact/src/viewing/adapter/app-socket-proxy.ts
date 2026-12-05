@@ -100,12 +100,16 @@ export class AppSocketProxy {
     pathAndQuery: string,
     current: CurrentArtifact,
   ): Promise<FastifyReply> {
-    let known: readonly string[];
+    // A viewer that left during admission, or whose connection maintenance closed, gets no app socket.
+    if (upgrade.socket.destroyed) return reply.hijack();
+    let known: readonly string[] | undefined;
     try {
       known = await this.secrets.read(artifact);
     } catch {
-      return this.block(reply);
+      known = undefined;
     }
+    if (upgrade.socket.destroyed) return reply.hijack();
+    if (!known) return this.block(reply);
     const origin = this.appOrigin(artifact);
     const target = new URL(`${origin}${pathAndQuery}`);
     // The path starts with `/`, so it cannot name another host; this keeps that true.
@@ -293,6 +297,7 @@ export class AppSocketProxy {
     upgrade.socket.once("close", () => {
       if (!relayed) app.close(hostCloseCodes.goingAway);
     });
+    upgrade.handOver();
     server.handleUpgrade(request, upgrade.socket, upgrade.head, (viewer) => {
       relayed = true;
       relay(viewer);

@@ -72,9 +72,19 @@ export class AppUpgrades {
         socket.on("error", () => socket.destroy());
         this.open.set(socket, () => socket.destroy());
         socket.once("close", () => this.open.delete(socket));
+        // Node hands the connection over paused; read it until the handshake completes.
+        const left = (): void => {
+          socket.destroy();
+        };
+        socket.once("data", left);
+        socket.once("end", left);
         handshakes.set(request, {
           socket,
           head,
+          handOver: () => {
+            socket.off("data", left);
+            socket.off("end", left);
+          },
           hold: (end) => {
             if (!this.open.has(socket)) {
               end(1001);
