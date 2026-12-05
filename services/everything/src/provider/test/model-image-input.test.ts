@@ -4,6 +4,7 @@ import {
   anthropicImageInput,
   chatGptImageInput,
   compatibleImageInput,
+  xaiImageInput,
 } from "../adapter/advertised-image-input.js";
 import { HttpModelDiscovery } from "../adapter/http-model-discovery.js";
 import { PiModelCapabilities } from "../../runtime/adapter/pi-model-capabilities.js";
@@ -25,6 +26,12 @@ test("documented modality parsers distinguish true, false and malformed/absent",
     assert.equal(
       chatGptImageInput({
         input_modalities: supported ? ["text", "image"] : ["text", "audio"],
+      }),
+      supported,
+    );
+    assert.equal(
+      xaiImageInput({
+        input_modalities: supported ? ["text", "image"] : ["text"],
       }),
       supported,
     );
@@ -83,6 +90,27 @@ test("documented modality parsers distinguish true, false and malformed/absent",
     undefined,
   );
   assert.equal(chatGptImageInput(null), undefined);
+  for (const bad of [
+    null,
+    undefined,
+    "text,image",
+    [],
+    ["text", null],
+    ["image", 1],
+    [""],
+    Array(17).fill("text"),
+  ])
+    assert.equal(
+      xaiImageInput({ input_modalities: bad }),
+      undefined,
+      JSON.stringify(bad),
+    );
+  // A modality xAI may add later doesn't hide the image input the list reports.
+  assert.equal(xaiImageInput({ input_modalities: ["text", "video"] }), false);
+  assert.equal(
+    xaiImageInput({ architecture: { input_modalities: ["text", "image"] } }),
+    undefined,
+  );
   assert.equal(compatibleImageInput(null), undefined);
   assert.equal(anthropicImageInput(null), undefined);
 });

@@ -89,7 +89,12 @@ function fixture() {
     return new ProviderConnectionService(
       store,
       cipher,
-      { chatgpt: verifier, anthropic: verifier, "openai-compatible": verifier },
+      {
+        chatgpt: verifier,
+        anthropic: verifier,
+        xai: verifier,
+        "openai-compatible": verifier,
+      },
       authorization,
     );
   }
@@ -189,7 +194,9 @@ test("automatic checks respect the persisted 24-hour boundary across concurrent 
   await service.verifyIfDue("owner", "openai-compatible");
   assert.equal(state.inputs.length, 1);
   assert.equal(
-    (await service.list("owner"))[2]?.lastCheckedAt,
+    (await service.list("owner")).find(
+      (connection) => connection.provider === "openai-compatible",
+    )?.lastCheckedAt,
     saved.lastCheckedAt,
   );
   context.mock.timers.setTime(start + providerLimits.verificationIntervalMs);
@@ -200,7 +207,9 @@ test("automatic checks respect the persisted 24-hour boundary across concurrent 
   );
   assert.equal(state.inputs.length, 2);
   assert.equal(
-    (await service.list("owner"))[2]?.lastCheckedAt,
+    (await service.list("owner")).find(
+      (connection) => connection.provider === "openai-compatible",
+    )?.lastCheckedAt,
     new Date().toISOString(),
   );
   await state.service().verifyIfDue("owner", "openai-compatible");
@@ -263,6 +272,45 @@ test("a pending daily refresh keeps the previous successful result visible and r
   finish("test-model");
   await refresh;
   assert.equal((await state.service().list("owner"))[1]?.status, "verified");
+});
+
+test("an xAI key always goes to the xAI API, whatever address is submitted, and is required", async () => {
+  const state = fixture();
+  await assert.rejects(state.service().save("owner", "xai", { apiKey: " " }), {
+    code: "PROVIDER_INPUT_INVALID",
+    message: "Enter your xAI API key.",
+  });
+  assert.equal(state.inputs.length, 0);
+  const saved = await state.service().save("owner", "xai", {
+    apiKey: "xai-test-key",
+    baseUrl: "https://elsewhere.test/v1",
+  });
+  assert.equal(saved.status, "verified");
+  assert.equal(saved.baseUrl, null);
+  assert.deepEqual(state.inputs.at(-1), {
+    credential: { apiKey: "xai-test-key" },
+    baseUrl: "https://api.x.ai/v1",
+    model: null,
+  });
+  // Leaving the key out keeps the saved one; a model choice is still checked against it.
+  await state.service().save("owner", "xai", { model: "grok-fixture" });
+  assert.deepEqual(state.inputs.at(-1), {
+    credential: { apiKey: "xai-test-key" },
+    baseUrl: "https://api.x.ai/v1",
+    model: "grok-fixture",
+  });
+  const listed = await state.service().list("owner");
+  assert.deepEqual(
+    listed.map((connection) => [connection.provider, connection.configured]),
+    [
+      ["chatgpt", false],
+      ["anthropic", false],
+      ["xai", true],
+      ["openai-compatible", false],
+    ],
+  );
+  await state.service().disconnect("owner", "xai");
+  assert.equal(state.records.size, 0);
 });
 
 test("a changed API destination never receives a previously saved key implicitly", async () => {

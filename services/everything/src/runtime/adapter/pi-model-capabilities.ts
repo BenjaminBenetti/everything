@@ -55,6 +55,10 @@ interface Transport {
  *   only when `supportsStrictMode` is set, so it is set for every model.
  * - Claude uses the Messages API. Effort is sent only with adaptive thinking, where the model list
  *   reports it; Pi's token-budget thinking and managed-effort mode are never chosen.
+ * - Grok uses xAI's Responses API, its primary chat API, under Pi's `xai` provider name so Pi asks
+ *   for the encrypted reasoning that carries a model's reasoning between turns without storing
+ *   responses. xAI documents no `strict` tool field, so none is sent, and it offers no long prompt
+ *   cache retention (https://docs.x.ai/developers/model-capabilities/text/reasoning).
  * - OpenAI-compatible servers get Chat Completions without OpenAI-only fields. No effort is sent,
  *   because compatible model lists have no effort contract.
  */
@@ -68,6 +72,13 @@ const transports: Readonly<Record<ProviderId, Transport>> = {
     provider: "anthropic",
     api: "anthropic-messages",
     compat: { forceAdaptiveThinking: true },
+  },
+  xai: {
+    provider: "xai",
+    api: "openai-responses",
+    compat: {
+      supportsLongCacheRetention: false,
+    } satisfies OpenAIResponsesCompat,
   },
   "openai-compatible": {
     provider: "everything-openai-compatible",

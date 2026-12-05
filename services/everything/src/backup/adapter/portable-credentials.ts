@@ -1,3 +1,4 @@
+import { apiKeyProviderIds } from "@everything/provider-contracts";
 import type { SecretCipher } from "@everything/security/session-cipher";
 
 /** Storage columns read from the frozen Everything database. Extra metadata travels unchanged. */
@@ -46,7 +47,7 @@ export async function transferProvider<T extends ProviderRow>(
   let value: { apiKey?: string } = {};
   const reconnect = row.provider === "chatgpt";
   if (!reconnect) {
-    if (row.provider !== "anthropic" && row.provider !== "openai-compatible")
+    if (!(apiKeyProviderIds as readonly string[]).includes(row.provider))
       throw new Error("Unsupported provider connection.");
     const envelope =
       !row.configured && row.encrypted_credential === ""

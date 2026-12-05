@@ -29,7 +29,7 @@ function events(items: Record<string, unknown>[], named = true): Response {
 
 /** A completed reply in each provider's streaming protocol. */
 function reply(provider: ProviderId, model: string): Response {
-  if (provider === "chatgpt")
+  if (provider === "chatgpt" || provider === "xai")
     return events([
       { type: "response.created", response: { id: "response" } },
       {
@@ -75,8 +75,18 @@ function reply(provider: ProviderId, model: string): Response {
   );
 }
 
-/** One provider's model list holding `entry` under `id`, in that provider's response shape. */
-function modelList(provider: ProviderId, id: string, entry: object): unknown {
+/**
+ * One provider's model list at `url` holding `entry` under `id`, in that provider's response
+ * shape. xAI's language-model and general model lists both describe the model.
+ */
+function modelList(
+  provider: ProviderId,
+  id: string,
+  entry: object,
+  url: string,
+): unknown {
+  if (provider === "xai" && url.endsWith("/language-models"))
+    return { models: [{ id, ...entry }] };
   if (provider === "chatgpt")
     return { models: [{ slug: id, visibility: "list", ...entry }] };
   if (provider === "anthropic")
@@ -135,8 +145,8 @@ async function send(
   const address = baseUrl ?? "http://models.test/v1";
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
-    if (url.endsWith("/models") || url.includes("/v1/models?"))
-      return Response.json(modelList(provider, id, entry));
+    if (/\/(language-)?models$/.test(url) || url.includes("/v1/models?"))
+      return Response.json(modelList(provider, id, entry, url));
     sent.push({
       url,
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
@@ -155,11 +165,17 @@ async function send(
           }
         : provider === "anthropic"
           ? { credential: { apiKey: "claude-key" }, baseUrl: null, model: null }
-          : {
-              credential: { apiKey: "local-key" },
-              baseUrl: address,
-              model: null,
-            };
+          : provider === "xai"
+            ? {
+                credential: { apiKey: "xai-key" },
+                baseUrl: "https://api.x.ai/v1",
+                model: null,
+              }
+            : {
+                credential: { apiKey: "local-key" },
+                baseUrl: address,
+                model: null,
+              };
     },
   };
   const capabilities = new PiModelCapabilities();
@@ -232,6 +248,15 @@ const reported: Readonly<Record<ProviderId, object>> = {
       },
     },
   },
+  xai: {
+    context_length: 256_000,
+    input_modalities: ["text", "image"],
+    output_modalities: ["text"],
+    capabilities: {
+      reasoning_effort: ["low", "medium", "high"],
+      default_reasoning_effort: "medium",
+    },
+  },
   "openai-compatible": {
     context_length: 65_536,
     top_provider: { max_completion_tokens: 8192 },
@@ -249,6 +274,7 @@ const reported: Readonly<Record<ProviderId, object>> = {
 const identities: Readonly<Record<ProviderId, readonly string[]>> = {
   chatgpt: ["gpt-6.1-sol", "gpt-next-fixture", "gpt-6.1-sol-2026-11-18"],
   anthropic: ["claude-opus-5-5", "claude-next-fixture", "claude-opus-5-5-mini"],
+  xai: ["grok-4.7", "grok-next-fixture", "grok-4.7-2026-11-18"],
   "openai-compatible": [
     "o3-mini",
     "fixture/next-model",
@@ -256,7 +282,7 @@ const identities: Readonly<Record<ProviderId, readonly string[]>> = {
   ],
 };
 
-const providers = ["chatgpt", "anthropic", "openai-compatible"] as const;
+const providers = ["chatgpt", "anthropic", "xai", "openai-compatible"] as const;
 
 // ===========================================
 // Identity never decides capability
@@ -360,6 +386,60 @@ test("an internal request's minimal effort is left out on ChatGPT where the mode
   }
 });
 
+test("Grok is sent over xAI's Responses API with its listed effort, encrypted reasoning, and tools without strict", async () => {
+  const rich = await send("xai", "grok-next-fixture", reported.xai, {
+    effort: "high",
+  });
+  assert.deepEqual(
+    [
+      rich.listed.efforts,
+      rich.listed.defaultEffort,
+      rich.listed.effortSource,
+      rich.listed.speeds,
+    ],
+    [["low", "medium", "high"], "medium", "provider", ["standard"]],
+  );
+  assert.deepEqual(rich.runtime.info, {
+    provider: "xai",
+    model: "grok-next-fixture",
+    contextWindow: 256_000,
+    contextSource: "provider",
+    imageInput: true,
+    imageSource: "provider",
+  });
+  assert.equal(rich.request.url, "https://api.x.ai/v1/responses");
+  assert.equal(rich.request.headers.authorization, "Bearer xai-key");
+  const { body } = rich.request;
+  assert.deepEqual(body.reasoning, { effort: "high", summary: "auto" });
+  // Responses aren't stored, so reasoning travels between turns encrypted in the history.
+  assert.equal(body.store, false);
+  assert.deepEqual(body.include, ["reasoning.encrypted_content"]);
+  assert.equal(body.service_tier, undefined);
+  assert.equal(body.prompt_cache_retention, undefined);
+  // xAI documents no strict field; tools keep their declared required fields.
+  assert.deepEqual(
+    (body.tools as Record<string, unknown>[]).map((tool) => [
+      "strict" in tool,
+      (tool.parameters as { required?: string[] }).required,
+    ]),
+    [[false, ["query"]]],
+  );
+  // A model listing `none` turns reasoning off with it; one listing no levels is sent none.
+  const off = await send(
+    "xai",
+    "grok-next-fixture",
+    { capabilities: { reasoning_effort: ["none", "low"] } },
+    { effort: "off" },
+  );
+  assert.deepEqual(off.request.body.reasoning, { effort: "none" });
+  const bare = await send("xai", "grok-next-fixture", {});
+  assert.deepEqual(
+    [bare.listed.efforts, bare.listed.effortSource],
+    [["off"], "unknown"],
+  );
+  assert.equal(bare.request.body.reasoning, undefined);
+});
+
 // ===========================================
 // Pi registration
 // ===========================================
@@ -384,6 +464,14 @@ test("a runtime's model is exactly the discovered descriptor, with nothing inher
     .model as unknown as Record<string, unknown>;
   assert.deepEqual(claude.compat, { forceAdaptiveThinking: true });
   assert.equal(claude.reasoning, false);
+  // Pi's bundled Grok row lists efforts, images, and a context; none is inherited.
+  const grok = (await send("xai", "grok-4.7", {})).runtime
+    .model as unknown as Record<string, unknown>;
+  assert.deepEqual(grok.compat, { supportsLongCacheRetention: false });
+  assert.equal(grok.reasoning, false);
+  assert.equal(grok.contextWindow, 200_000);
+  assert.deepEqual(grok.input, ["text"]);
+  assert.equal(grok.inputLimits, undefined);
 });
 
 test("compatible requests are the same on any server address for model IDs that look like another provider's", async () => {

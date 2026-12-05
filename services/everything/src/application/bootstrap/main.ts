@@ -77,6 +77,7 @@ import { OpenAiChatGptAuthorization } from "../../provider/adapter/chatgpt-autho
 import { ChatGptConnectionVerifier } from "../../provider/adapter/chatgpt-connection-verifier.js";
 import { AnthropicConnectionVerifier } from "../../provider/adapter/anthropic-connection-verifier.js";
 import { CompatibleConnectionVerifier } from "../../provider/adapter/compatible-connection-verifier.js";
+import { XaiConnectionVerifier } from "../../provider/adapter/xai-connection-verifier.js";
 import { HttpModelDiscovery } from "../../provider/adapter/http-model-discovery.js";
 import { ProviderModelService } from "../../provider/service/provider-models.js";
 import { PiModelCapabilities } from "../../runtime/adapter/pi-model-capabilities.js";
@@ -152,6 +153,7 @@ async function main(): Promise<void> {
     {
       chatgpt: new ChatGptConnectionVerifier(),
       anthropic: new AnthropicConnectionVerifier(),
+      xai: new XaiConnectionVerifier(),
       "openai-compatible": new CompatibleConnectionVerifier(),
     },
     new OpenAiChatGptAuthorization(

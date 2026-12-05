@@ -67,7 +67,12 @@ function reply(provider: ProviderId, model: string): Response {
   );
 }
 
-for (const provider of ["anthropic", "chatgpt", "openai-compatible"] as const) {
+for (const provider of [
+  "anthropic",
+  "chatgpt",
+  "xai",
+  "openai-compatible",
+] as const) {
   test(`${provider}: real discovery/resolver/image_view/native SDK preserve exact PNG bytes and block negative/unknown/disabled images`, async (context) => {
     let networkAttempts = 0;
     context.mock.method(globalThis, "fetch", async () => {
@@ -92,8 +97,29 @@ for (const provider of ["anthropic", "chatgpt", "openai-compatible"] as const) {
     const choices = new ProviderModelService(
       connections,
       new HttpModelDiscovery(async (url, init) => {
-        assert.equal(new URL(String(url)).pathname, "/v1/models");
         assert.equal(init?.redirect, "error");
+        if (provider === "xai") {
+          assert.equal(new URL(String(url)).origin, "https://api.x.ai");
+          // xAI's general model list adds contexts only; modalities are on its language models.
+          if (new URL(String(url)).pathname === "/v1/models")
+            return Response.json({ data: [] });
+          assert.equal(new URL(String(url)).pathname, "/v1/language-models");
+          return Response.json({
+            models: [
+              {
+                id,
+                ...(advertised === undefined
+                  ? {}
+                  : {
+                      input_modalities: advertised
+                        ? ["text", "image"]
+                        : ["text"],
+                    }),
+              },
+            ],
+          });
+        }
+        assert.equal(new URL(String(url)).pathname, "/v1/models");
         if (provider === "chatgpt") {
           assert.equal(String(url), "https://api.openai.com/v1/models");
           // ChatGPT sign-in guarantees no modality field; this is Codex's optional ModelInfo shape.
@@ -154,7 +180,9 @@ for (const provider of ["anthropic", "chatgpt", "openai-compatible"] as const) {
             ? "https://api.anthropic.com/v1/messages"
             : provider === "chatgpt"
               ? "https://api.openai.com/v1/responses"
-              : "http://offline.invalid/v1/chat/completions";
+              : provider === "xai"
+                ? "https://api.x.ai/v1/responses"
+                : "http://offline.invalid/v1/chat/completions";
         const address = new URL(String(url));
         assert.equal(address.origin, new URL(expected).origin);
         assert.equal(address.pathname, new URL(expected).pathname);
@@ -259,7 +287,7 @@ for (const provider of ["anthropic", "chatgpt", "openai-compatible"] as const) {
       assert.equal(image.source.type, "base64");
       assert.equal(image.source.media_type, "image/png");
       encoded = image.source.data;
-    } else if (provider === "chatgpt") {
+    } else if (provider === "chatgpt" || provider === "xai") {
       const output = body.input.find(
         (block: { type: string }) => block.type === "function_call_output",
       ).output;

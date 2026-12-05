@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { CompatibleConnectionVerifier } from "../adapter/compatible-connection-verifier.js";
 import { AnthropicConnectionVerifier } from "../adapter/anthropic-connection-verifier.js";
 import { ChatGptConnectionVerifier } from "../adapter/chatgpt-connection-verifier.js";
+import { XaiConnectionVerifier } from "../adapter/xai-connection-verifier.js";
 
 /** Emit provider-shaped JSON without a live account or billable request. */
 function json(value: unknown, status = 200): Response {
@@ -379,4 +380,227 @@ test("ChatGPT follows the plan-use request contract and requires a completed str
         code: "PROVIDER_VERIFICATION_FAILED",
       });
   }
+});
+
+// ===========================================
+// xAI
+// ===========================================
+
+/** A Responses result with `status`, holding `text` as its answer when given. */
+function grokResult(
+  status: string,
+  text?: string,
+  reason?: string,
+): Record<string, unknown> {
+  return {
+    id: "response",
+    status,
+    ...(reason ? { incomplete_details: { reason } } : {}),
+    output: [
+      { type: "reasoning", id: "reasoning", summary: [] },
+      ...(text === undefined
+        ? []
+        : [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text, annotations: [] }],
+            },
+          ]),
+    ],
+  };
+}
+
+/** An xAI API listing `models` and answering checks with `result`, recording each request. */
+function xaiApi(
+  models: unknown[],
+  result: unknown = grokResult("completed", "OK"),
+) {
+  const requests: { url: string; body?: Record<string, unknown> }[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    assert.equal(init?.redirect, "error");
+    assert.equal(
+      new Headers(init?.headers).get("authorization"),
+      "Bearer xai-key",
+    );
+    if (url === "https://api.x.ai/v1/language-models") {
+      requests.push({ url });
+      return json({ models });
+    }
+    assert.equal(url, "https://api.x.ai/v1/responses");
+    requests.push({ url, body: JSON.parse(String(init?.body)) });
+    return json(result);
+  };
+  return { requests, fetcher };
+}
+
+test("xAI verification checks the first listed text model on the Responses API teammates use", async () => {
+  const api = xaiApi([
+    { id: "grok-imagine", output_modalities: ["image"] },
+    // Names never steer the choice, toward a small or fast model.
+    { id: "grok-large", output_modalities: ["text"] },
+    { id: "grok-mini-fast", output_modalities: ["text"] },
+  ]);
+  assert.equal(
+    await new XaiConnectionVerifier(api.fetcher).verify({
+      credential: { apiKey: "xai-key" },
+      // An xAI key reaches only the xAI API, whatever a record holds.
+      baseUrl: "https://elsewhere.test/v1",
+      model: null,
+    }),
+    "grok-large",
+  );
+  assert.deepEqual(api.requests, [
+    { url: "https://api.x.ai/v1/language-models" },
+    {
+      url: "https://api.x.ai/v1/responses",
+      body: {
+        model: "grok-large",
+        input: [{ role: "user", content: "Reply with OK." }],
+        max_output_tokens: 2048,
+        store: false,
+      },
+    },
+  ]);
+});
+
+test("an xAI model chosen under Advanced settings is checked after the key is", async () => {
+  const api = xaiApi([{ id: "grok-listed" }]);
+  assert.equal(
+    await new XaiConnectionVerifier(api.fetcher).verify({
+      credential: { apiKey: "xai-key" },
+      baseUrl: null,
+      model: "grok-alias-latest",
+    }),
+    "grok-alias-latest",
+  );
+  assert.equal(api.requests[1]?.body?.model, "grok-alias-latest");
+});
+
+test("xAI reports a rejected key as one, including the HTTP 400 xAI answers an incorrect key with", async () => {
+  for (const status of [400, 401]) {
+    let checks = 0;
+    const adapter = new XaiConnectionVerifier(async (input) => {
+      if (!String(input).endsWith("/language-models")) checks++;
+      return json(
+        { error: "Incorrect API key provided: xai-***-secret" },
+        status,
+      );
+    });
+    await assert.rejects(
+      adapter.verify({
+        credential: { apiKey: "xai-key" },
+        baseUrl: null,
+        model: "grok-chosen",
+      }),
+      (error: Error) => {
+        assert.match(
+          error.message,
+          new RegExp(`rejected this API key \\(HTTP ${status}\\)`),
+        );
+        assert.ok(!error.message.includes("secret"));
+        return true;
+      },
+    );
+    assert.equal(checks, 0);
+  }
+  await assert.rejects(
+    new XaiConnectionVerifier(async () => json({}, 429)).verify({
+      credential: { apiKey: "xai-key" },
+      baseUrl: null,
+      model: null,
+    }),
+    /rate or usage limit.*HTTP 429/,
+  );
+});
+
+test("xAI answers are required, and each other outcome is explained without its contents", async () => {
+  const cases: { result: unknown; outcome: RegExp | "accepted" }[] = [
+    { result: grokResult("completed", "OK"), outcome: "accepted" },
+    {
+      result: grokResult("incomplete", "OK", "max_output_tokens"),
+      outcome: "accepted",
+    },
+    {
+      result: grokResult("incomplete", undefined, "max_output_tokens"),
+      outcome: /still reasoning.*limit of 2048 tokens/,
+    },
+    {
+      result: grokResult("incomplete", "private partial", "content_filter"),
+      outcome: /stopped before answering.*content settings/,
+    },
+    {
+      result: grokResult("completed", "  "),
+      outcome: /did not return a text answer/,
+    },
+    {
+      result: grokResult("failed", "private text"),
+      outcome: /did not return a text answer/,
+    },
+    {
+      result: { status: "completed" },
+      outcome: /did not return a text answer/,
+    },
+  ];
+  for (const { result, outcome } of cases) {
+    const verification = new XaiConnectionVerifier(
+      xaiApi([{ id: "grok-fixture" }], result).fetcher,
+    ).verify({ credential: { apiKey: "xai-key" }, baseUrl: null, model: null });
+    if (outcome === "accepted")
+      assert.equal(await verification, "grok-fixture");
+    else
+      await assert.rejects(verification, (error: Error) => {
+        assert.match(error.message, outcome);
+        assert.ok(!error.message.includes("private"));
+        return true;
+      });
+  }
+});
+
+test("xAI explains an empty or unexpected model list and an unreachable API", async () => {
+  const cases: { fetcher: typeof fetch; description: RegExp }[] = [
+    {
+      fetcher: xaiApi([{ id: "grok-imagine", output_modalities: ["image"] }])
+        .fetcher,
+      description: /No Grok text models.*xAI Console/,
+    },
+    {
+      fetcher: async () => json({ data: [{ id: "grok-fixture" }] }),
+      description: /unexpected model list/,
+    },
+    {
+      fetcher: async (input) => {
+        if (String(input).endsWith("/language-models"))
+          return json({ models: [{ id: "grok-fixture" }] });
+        throw new TypeError("private details");
+      },
+      description: /could not connect to the xAI API.*api\.x\.ai/,
+    },
+    {
+      fetcher: async () => {
+        throw new TypeError("private details");
+      },
+      description: /could not connect to the xAI API.*api\.x\.ai/,
+    },
+    {
+      fetcher: async () => {
+        throw new DOMException("private details", "AbortError");
+      },
+      description: /did not answer within 30 seconds/,
+    },
+  ];
+  for (const { fetcher, description } of cases)
+    await assert.rejects(
+      new XaiConnectionVerifier(fetcher).verify({
+        credential: { apiKey: "xai-key" },
+        baseUrl: null,
+        model: null,
+      }),
+      (error: Error) => {
+        assert.match(error.message, description);
+        assert.ok(!error.message.includes("private"));
+        return true;
+      },
+    );
 });

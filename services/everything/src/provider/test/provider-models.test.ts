@@ -7,7 +7,10 @@ import { ProviderModelService } from "../service/provider-models.js";
 import { HttpModelDiscovery } from "../adapter/http-model-discovery.js";
 import { providerModelController } from "../controller/provider-model-controller.js";
 import { ProviderInactiveError } from "../error/provider-errors.js";
-import { compatibleTextOutput } from "../adapter/advertised-text-output.js";
+import {
+  compatibleTextOutput,
+  xaiTextOutput,
+} from "../adapter/advertised-text-output.js";
 import { PiModelCapabilities } from "../../runtime/adapter/pi-model-capabilities.js";
 
 test("model discovery applies ownership, validates model-specific efforts, and exposes safe metadata", async (context) => {
@@ -273,11 +276,174 @@ test("Claude discovery follows authenticated model pagination", async () => {
   assert.equal(requests, 2);
 });
 
+test("xAI discovery lists the key's language models with their reported efforts, images, and contexts", async () => {
+  const requests: string[] = [];
+  const discovery = new HttpModelDiscovery(async (input, init) => {
+    const url = String(input);
+    requests.push(url);
+    assert.equal(init?.redirect, "error");
+    assert.equal(
+      new Headers(init?.headers).get("authorization"),
+      "Bearer xai-key",
+    );
+    if (url === "https://api.x.ai/v1/language-models")
+      return Response.json({
+        models: [
+          {
+            id: "grok-reasoner",
+            input_modalities: ["text", "image"],
+            output_modalities: ["text"],
+            capabilities: {
+              reasoning_effort: ["low", "medium", "high", "xhigh"],
+              default_reasoning_effort: "high",
+            },
+          },
+          {
+            id: "grok-switchable",
+            input_modalities: ["text"],
+            output_modalities: ["text"],
+            capabilities: {
+              reasoning_effort: ["none", "low", "ultra"],
+              default_reasoning_effort: "ultra",
+            },
+          },
+          // A model reporting nothing beyond its identity stays listed with everything unknown.
+          { id: "grok-plain" },
+          { id: "grok-imagine", output_modalities: ["image"] },
+          { id: 7 },
+        ],
+      });
+    assert.equal(url, "https://api.x.ai/v1/models");
+    return Response.json({
+      object: "list",
+      data: [
+        { id: "grok-reasoner", context_length: 500_000 },
+        { id: "grok-switchable", context_length: "large" },
+        { id: "grok-imagine", context_length: null, image_price: 2 },
+      ],
+    });
+  });
+  const connection = {
+    credential: { apiKey: "xai-key" },
+    // xAI keys reach only the xAI API, whatever a record holds.
+    baseUrl: "https://elsewhere.test/v1",
+    model: null,
+  };
+  assert.deepEqual(await discovery.discover("xai", connection), [
+    {
+      id: "grok-reasoner",
+      name: "grok-reasoner",
+      imageInput: true,
+      contextWindow: 500_000,
+      reasoning: {
+        levels: {
+          off: null,
+          minimal: null,
+          low: "low",
+          medium: "medium",
+          high: "high",
+          xhigh: "xhigh",
+          max: null,
+        },
+        defaultEffort: "high",
+      },
+    },
+    {
+      id: "grok-switchable",
+      name: "grok-switchable",
+      imageInput: false,
+      reasoning: {
+        levels: {
+          off: "none",
+          minimal: null,
+          low: "low",
+          medium: null,
+          high: null,
+          xhigh: null,
+          max: null,
+        },
+      },
+    },
+    { id: "grok-plain", name: "grok-plain" },
+  ]);
+  assert.deepEqual(requests.sort(), [
+    "https://api.x.ai/v1/language-models",
+    "https://api.x.ai/v1/models",
+  ]);
+  const capabilities = new PiModelCapabilities();
+  const [reasoner, switchable, plain] = (
+    await discovery.discover("xai", connection)
+  ).map((model) => capabilities.describe("xai", model));
+  assert.deepEqual(
+    [reasoner, switchable, plain].map((model) => [
+      model!.efforts,
+      model!.defaultEffort,
+      model!.effortSource,
+      model!.speeds,
+    ]),
+    [
+      [["low", "medium", "high", "xhigh"], "high", "provider", ["standard"]],
+      [["off", "low"], "off", "provider", ["standard"]],
+      [["off"], "off", "unknown", ["standard"]],
+    ],
+  );
+});
+
+test("xAI contexts are optional, but its language-model list is required", async () => {
+  const connection = {
+    credential: { apiKey: "xai-key" },
+    baseUrl: null,
+    model: null,
+  };
+  for (const contexts of [
+    new Response(null, { status: 500 }),
+    Response.json({ data: "unexpected" }),
+  ]) {
+    const discovery = new HttpModelDiscovery(async (input) =>
+      String(input).endsWith("/language-models")
+        ? Response.json({ models: [{ id: "grok-fixture" }] })
+        : contexts.clone(),
+    );
+    assert.deepEqual(await discovery.discover("xai", connection), [
+      { id: "grok-fixture", name: "grok-fixture" },
+    ]);
+  }
+  for (const failure of [
+    new Response(null, { status: 400 }),
+    new Response(null, { status: 401 }),
+    Response.json({ data: [{ id: "grok-fixture" }] }),
+  ]) {
+    const discovery = new HttpModelDiscovery(async (input) =>
+      String(input).endsWith("/language-models")
+        ? failure.clone()
+        : Response.json({ data: [] }),
+    );
+    await assert.rejects(discovery.discover("xai", connection));
+  }
+});
+
+test("xAI output modalities say whether a model writes text, and anything else is unknown", () => {
+  assert.equal(xaiTextOutput({ output_modalities: ["text"] }), true);
+  assert.equal(xaiTextOutput({ output_modalities: ["image"] }), false);
+  for (const malformed of [undefined, null, "text", [], [""], ["text", 1]])
+    assert.equal(
+      xaiTextOutput({ output_modalities: malformed }),
+      undefined,
+      JSON.stringify(malformed),
+    );
+  // OpenRouter's nested list is a compatible server's contract, not xAI's.
+  assert.equal(
+    xaiTextOutput({ architecture: { output_modalities: ["image"] } }),
+    undefined,
+  );
+});
+
 test("unknown models offer only the runtime default instead of guessed effort support", async () => {
   const capabilities = new PiModelCapabilities();
   for (const provider of [
     "anthropic",
     "chatgpt",
+    "xai",
     "openai-compatible",
   ] satisfies ProviderId[])
     assert.deepEqual(
@@ -418,12 +584,14 @@ test("Fast mode is offered and accepted only where the account's model list offe
       "claude-opus-4-6",
       "Claude-Opus-5-5",
     ],
+    xai: ["grok-4.7", "grok-4.3", "grok-4.7-fast"],
     "openai-compatible": ["claude-opus-5-5", "gpt-6.1-sol"],
   };
   /** A model whose metadata lists Fast, which only ChatGPT sign-in's model list can report. */
   const listed: Record<ProviderId, string> = {
     chatgpt: "gpt-next-opaque",
     anthropic: "claude-next-opaque",
+    xai: "grok-next-opaque",
     "openai-compatible": "local-next-opaque",
   };
   const service = new ProviderModelService(

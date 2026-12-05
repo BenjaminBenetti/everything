@@ -47,7 +47,8 @@ export const ProviderEntity = new EntitySchema<StoredProvider>({
   checks: [
     {
       name: "provider_connections_provider_check",
-      expression: "provider IN ('chatgpt', 'anthropic', 'openai-compatible')",
+      expression:
+        "provider IN ('chatgpt', 'anthropic', 'xai', 'openai-compatible')",
     },
   ],
 });

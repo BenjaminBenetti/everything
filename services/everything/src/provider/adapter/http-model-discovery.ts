@@ -16,6 +16,7 @@ import {
 import {
   anthropicReasoning,
   chatGptReasoning,
+  xaiReasoning,
 } from "./advertised-reasoning.js";
 import { chatGptSpeeds } from "./advertised-speeds.js";
 import { providerFetch } from "./provider-fetch.js";
@@ -23,9 +24,14 @@ import {
   anthropicImageInput,
   chatGptImageInput,
   compatibleImageInput,
+  xaiImageInput,
 } from "./advertised-image-input.js";
-import { compatibleTextOutput } from "./advertised-text-output.js";
+import {
+  compatibleTextOutput,
+  xaiTextOutput,
+} from "./advertised-text-output.js";
 import { modelTokenLimit } from "../model/model-token-limit.js";
+import { xaiApiAddress } from "../model/xai-api.js";
 
 /** Discover account-specific catalogs through each configured provider's own endpoint. */
 export class HttpModelDiscovery implements ProviderModelDiscovery {
@@ -48,7 +54,9 @@ export class HttpModelDiscovery implements ProviderModelDiscovery {
     const models =
       provider === "anthropic"
         ? await this.anthropic(connection)
-        : await this.openai(provider, connection);
+        : provider === "xai"
+          ? await this.xai(connection)
+          : await this.openai(provider, connection);
     return [
       ...new Map(
         models
@@ -94,11 +102,61 @@ export class HttpModelDiscovery implements ProviderModelDiscovery {
   }
 
   /**
+   * xAI's language-model list holds the API key's chat models, with their modalities and effort
+   * levels; its general model list adds each model's context. Contexts are optional, so a failed
+   * general list leaves them unknown rather than failing discovery.
+   */
+  private async xai({
+    credential,
+  }: VerificationInput): Promise<DiscoveredModel[]> {
+    const read = async (path: string): Promise<unknown> => {
+      const response = await providerFetch(this.fetcher)(
+        `${xaiApiAddress}${path}`,
+        {
+          headers: { authorization: `Bearer ${credential.apiKey}` },
+          signal: AbortSignal.timeout(30_000),
+        },
+      );
+      if (!response.ok) throw new Error("Model discovery failed");
+      return response.json();
+    };
+    const [language, general] = await Promise.all([
+      read("/language-models"),
+      read("/models").catch(() => undefined),
+    ]);
+    const listed = (language as { models?: unknown } | null)?.models;
+    if (!Array.isArray(listed)) throw new Error("Model discovery failed");
+    const contexts = new Map<unknown, number>();
+    const described = (general as { data?: unknown } | undefined)?.data;
+    for (const entry of Array.isArray(described) ? described : []) {
+      const contextWindow = modelTokenLimit(entry?.context_length);
+      if (contextWindow !== undefined) contexts.set(entry.id, contextWindow);
+    }
+    return listed
+      .filter(
+        (item) => typeof item?.id === "string" && xaiTextOutput(item) !== false,
+      )
+      .map((item: { id: string; context_length?: unknown }) => {
+        const reasoning = xaiReasoning(item);
+        const imageInput = xaiImageInput(item);
+        const contextWindow =
+          modelTokenLimit(item.context_length) ?? contexts.get(item.id);
+        return {
+          id: item.id,
+          name: item.id,
+          ...(imageInput !== undefined ? { imageInput } : {}),
+          ...(contextWindow !== undefined ? { contextWindow } : {}),
+          ...(reasoning ? { reasoning } : {}),
+        };
+      });
+  }
+
+  /**
    * ChatGPT uses its account catalog, with any effort levels it lists; compatible servers may expose
    * only their verified model.
    */
   private async openai(
-    provider: Exclude<ProviderId, "anthropic">,
+    provider: Exclude<ProviderId, "anthropic" | "xai">,
     { credential, baseUrl, model }: VerificationInput,
   ): Promise<DiscoveredModel[]> {
     const token =
