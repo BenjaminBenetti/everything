@@ -29,6 +29,7 @@ import { AttachmentInputSize1793577600000 } from "../migration/1793577600000-att
 import { AgentJobEntity } from "../../job/schema/job-entity.js";
 import { JobRunEntity } from "../../job/schema/job-run-entity.js";
 import { AgentJobs1793664000000 } from "../migration/1793664000000-agent-jobs.js";
+import { XaiProvider1793750400000 } from "../migration/1793750400000-xai-provider.js";
 
 /** Connection settings for the service's own PostgreSQL database. */
 export interface DatabaseConnectionSettings {
@@ -86,6 +87,7 @@ export function createApplicationDatabase(
       MessageAttachments1793059200000,
       AttachmentInputSize1793577600000,
       AgentJobs1793664000000,
+      XaiProvider1793750400000,
     ],
     migrationsTableName: "everything_migrations",
     migrationsTransactionMode: "all",

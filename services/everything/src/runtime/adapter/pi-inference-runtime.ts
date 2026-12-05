@@ -14,6 +14,7 @@ import type { InferenceSelection } from "@everything/provider-contracts/inferenc
 import type { ProviderAccess } from "../../provider/interface/provider-access.js";
 import type { ProviderModels } from "../../provider/interface/provider-models.js";
 import { providerFetch } from "../../provider/adapter/provider-fetch.js";
+import { xaiApiAddress } from "../../provider/model/xai-api.js";
 import type {
   InferenceRuntime,
   InferenceRuntimeFactory,
@@ -151,14 +152,15 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
             apiKey: key || "local",
             fetch: speed ? speed.fetch(transport) : transport,
           };
+          // The provider's transport, chosen once in the model catalog, decides the protocol.
           const stream =
-            selection.provider === "anthropic"
+            target.api === "anthropic-messages"
               ? anthropicStream(
                   target as Model<"anthropic-messages">,
                   context,
                   requestOptions,
                 )
-              : selection.provider === "chatgpt"
+              : target.api === "openai-responses"
                 ? responsesStream(
                     { ...target, api: "openai-responses" },
                     context,
@@ -188,6 +190,7 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
   private address(provider: ProviderId, configured: string | null): string {
     if (provider === "chatgpt") return "https://api.openai.com/v1";
     if (provider === "anthropic") return "https://api.anthropic.com";
+    if (provider === "xai") return xaiApiAddress;
     return configured!;
   }
 }

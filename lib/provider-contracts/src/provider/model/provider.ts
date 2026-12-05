@@ -1,11 +1,17 @@
-/** Connection choices supported by the application. */
+/** Connection choices supported by the application, in the order they are offered. */
 export const providerIds = [
   "chatgpt",
   "anthropic",
+  "xai",
   "openai-compatible",
 ] as const;
 export type ProviderId = (typeof providerIds)[number];
 export type ApiKeyProviderId = Exclude<ProviderId, "chatgpt">;
+
+/** Connections configured with an API key rather than a browser sign-in. */
+export const apiKeyProviderIds = providerIds.filter(
+  (provider): provider is ApiKeyProviderId => provider !== "chatgpt",
+);
 
 /** Shared input bounds and intervals for connection checks and authorization. */
 export const providerLimits = {

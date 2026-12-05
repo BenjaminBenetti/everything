@@ -5,15 +5,15 @@ import type { AdvertisedReasoning } from "../interface/provider-models.js";
 const maximumLevels = 32;
 
 // ===========================================
-// ChatGPT
+// Responses reasoning values
 // ===========================================
 
 /**
- * ChatGPT reasoning values the runtime can send as Responses `reasoning.effort`, by effort level.
- * `none` turns reasoning off. Values the runtime has no effort level for, such as `ultra`, are
- * left out, so they are never offered.
+ * Reasoning values the runtime can send as Responses `reasoning.effort`, by effort level. `none`
+ * turns reasoning off. Values the runtime has no effort level for, such as `ultra`, are left out,
+ * so they are never offered.
  */
-const chatGptValues: Readonly<Record<string, InferenceEffort>> = {
+const responsesValues: Readonly<Record<string, InferenceEffort>> = {
   none: "off",
   minimal: "minimal",
   low: "low",
@@ -22,6 +22,44 @@ const chatGptValues: Readonly<Record<string, InferenceEffort>> = {
   xhigh: "xhigh",
   max: "max",
 };
+
+/**
+ * Effort levels from a model's complete list of Responses reasoning values and its default, or
+ * undefined when any listed value is malformed. Every level the list leaves out is unsupported.
+ */
+function responsesReasoning(
+  listed: readonly unknown[],
+  defaultValue: unknown,
+): AdvertisedReasoning | undefined {
+  const efforts = new Set<InferenceEffort>();
+  for (const value of listed) {
+    // One malformed entry makes the whole list untrustworthy as the model's complete set.
+    if (typeof value !== "string") return undefined;
+    const effort = Object.hasOwn(responsesValues, value)
+      ? responsesValues[value]
+      : undefined;
+    if (effort) efforts.add(effort);
+  }
+  const levels = Object.fromEntries(
+    Object.entries(responsesValues).map(([value, effort]) => [
+      effort,
+      efforts.has(effort) ? value : null,
+    ]),
+  );
+  const defaultEffort =
+    typeof defaultValue === "string" &&
+    Object.hasOwn(responsesValues, defaultValue)
+      ? responsesValues[defaultValue]
+      : undefined;
+  return {
+    levels,
+    ...(defaultEffort && efforts.has(defaultEffort) ? { defaultEffort } : {}),
+  };
+}
+
+// ===========================================
+// ChatGPT
+// ===========================================
 
 /**
  * Effort levels from one ChatGPT model-list entry, or undefined when the entry has none or they are
@@ -39,31 +77,32 @@ export function chatGptReasoning(
   const { supported_reasoning_levels: listed, default_reasoning_level } =
     entry as Record<string, unknown>;
   if (!Array.isArray(listed) || listed.length > maximumLevels) return undefined;
-  const efforts = new Set<InferenceEffort>();
-  for (const item of listed) {
-    const value = (item as { effort?: unknown } | null)?.effort;
-    // One malformed entry makes the whole list untrustworthy as the model's complete set.
-    if (typeof value !== "string") return undefined;
-    const effort = Object.hasOwn(chatGptValues, value)
-      ? chatGptValues[value]
-      : undefined;
-    if (effort) efforts.add(effort);
-  }
-  const levels = Object.fromEntries(
-    Object.entries(chatGptValues).map(([value, effort]) => [
-      effort,
-      efforts.has(effort) ? value : null,
-    ]),
+  return responsesReasoning(
+    listed.map((item) => (item as { effort?: unknown } | null)?.effort),
+    default_reasoning_level,
   );
-  const defaultEffort =
-    typeof default_reasoning_level === "string" &&
-    Object.hasOwn(chatGptValues, default_reasoning_level)
-      ? chatGptValues[default_reasoning_level]
-      : undefined;
-  return {
-    levels,
-    ...(defaultEffort && efforts.has(defaultEffort) ? { defaultEffort } : {}),
-  };
+}
+
+// ===========================================
+// xAI
+// ===========================================
+
+/**
+ * Effort levels from one xAI model-list entry's `capabilities`, or undefined when it reports none
+ * or they are malformed. `capabilities.reasoning_effort` lists the Responses `reasoning.effort`
+ * values the model accepts, such as `none`, `low`, and `xhigh`, and `default_reasoning_effort`
+ * the one it uses unasked (https://docs.x.ai/developers/rest-api-reference/inference/models). The
+ * list is the model's complete set: a model listing none accepts no effort setting.
+ */
+export function xaiReasoning(entry: unknown): AdvertisedReasoning | undefined {
+  const capabilities = (entry as { capabilities?: unknown } | null)
+    ?.capabilities;
+  if (typeof capabilities !== "object" || capabilities === null)
+    return undefined;
+  const { reasoning_effort: listed, default_reasoning_effort } =
+    capabilities as Record<string, unknown>;
+  if (!Array.isArray(listed) || listed.length > maximumLevels) return undefined;
+  return responsesReasoning(listed, default_reasoning_effort);
 }
 
 // ===========================================

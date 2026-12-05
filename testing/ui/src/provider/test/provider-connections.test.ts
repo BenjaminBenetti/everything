@@ -33,17 +33,27 @@ async function prepareWorkspace(context: BrowserContext): Promise<void> {
 
 /** Keep this browser test independent from the owner's actual saved providers. */
 function disconnectedProviders() {
-  return ["chatgpt", "anthropic", "openai-compatible"].map((provider) => ({
-    provider,
-    configured: false,
-    status: "disconnected",
-    baseUrl: null as string | null,
-    model: null as string | null,
-    account: null as string | null,
-    verifiedAt: null as string | null,
-    lastCheckedAt: null as string | null,
-    message: null as string | null,
-  }));
+  return ["chatgpt", "anthropic", "xai", "openai-compatible"].map(
+    (provider) => ({
+      provider,
+      configured: false,
+      status: "disconnected",
+      baseUrl: null as string | null,
+      model: null as string | null,
+      account: null as string | null,
+      verifiedAt: null as string | null,
+      lastCheckedAt: null as string | null,
+      message: null as string | null,
+    }),
+  );
+}
+
+/** The connection for `provider` in a provider list. */
+function connectionFor(
+  providers: ReturnType<typeof disconnectedProviders>,
+  provider: string,
+) {
+  return providers.find((connection) => connection.provider === provider)!;
 }
 
 test("saved connection status stays connected and automatically displays new check results", async ({
@@ -53,7 +63,7 @@ test("saved connection status stays connected and automatically displays new che
   await prepareWorkspace(context);
   await page.clock.install({ time: new Date("2026-10-12T12:00:00Z") });
   const providers = disconnectedProviders();
-  const connection = providers[2]!;
+  const connection = connectionFor(providers, "openai-compatible");
   Object.assign(connection, {
     configured: true,
     status: "verified",
@@ -119,7 +129,8 @@ test("provider choices open one compact setup page and Back restores the list an
       model: "",
     });
     saves += 1;
-    Object.assign(providers[2]!, {
+    const saved = connectionFor(providers, "openai-compatible");
+    Object.assign(saved, {
       configured: true,
       status: "verified",
       baseUrl: "http://localhost:11434/v1",
@@ -127,11 +138,11 @@ test("provider choices open one compact setup page and Back restores the list an
       verifiedAt: new Date().toISOString(),
       lastCheckedAt: new Date().toISOString(),
     });
-    await route.fulfill({ json: providers[2] });
+    await route.fulfill({ json: saved });
   });
   await page.goto("/");
   await openWorkspaceAction(page, /Model providers/);
-  await expect(page.locator(".provider-picker button")).toHaveCount(3);
+  await expect(page.locator(".provider-picker button")).toHaveCount(4);
   await expect(page.getByRole("dialog").locator("input")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /^OpenAI-compatible API/ }),
@@ -145,13 +156,13 @@ test("provider choices open one compact setup page and Back restores the list an
   });
   await page.screenshot({ path: info.outputPath("provider-list.png") });
 
-  for (const title of ["Claude", "ChatGPT"]) {
+  for (const title of ["Claude", "Grok", "ChatGPT"]) {
     await page.getByRole("button", { name: new RegExp("^" + title) }).click();
     await expect(
       page.getByRole("dialog", { name: title, exact: true }),
     ).toBeVisible();
     await expect(page.locator(".provider-picker")).toHaveCount(0);
-    if (title === "Claude")
+    if (title !== "ChatGPT")
       await expect(page.getByLabel("API key", { exact: true })).toBeFocused();
     else
       await expect(
@@ -215,6 +226,47 @@ test("provider choices open one compact setup page and Back restores the list an
   );
   await expect(page.getByLabel(/API key/)).toHaveValue("");
   expect(saves).toBe(1);
+});
+
+test("Grok asks only for an xAI API key and an optional model, never an address", async ({
+  page,
+  context,
+}) => {
+  await prepareWorkspace(context);
+  const providers = disconnectedProviders();
+  const requests: unknown[] = [];
+  await context.route("**/v1/providers", (route) =>
+    route.fulfill({ json: { providers } }),
+  );
+  await context.route("**/v1/providers/xai", async (route) => {
+    expect(route.request().method()).toBe("PUT");
+    requests.push(route.request().postDataJSON());
+    const saved = connectionFor(providers, "xai");
+    Object.assign(saved, {
+      configured: true,
+      status: "verified",
+      model: "grok-fixture",
+      verifiedAt: new Date().toISOString(),
+      lastCheckedAt: new Date().toISOString(),
+    });
+    await route.fulfill({ json: saved });
+  });
+  await page.goto("/");
+  await openWorkspaceAction(page, /Model providers/);
+  const option = page.getByRole("button", { name: /^Grok/ });
+  await expect(option).toContainText("Connect with an xAI API key.");
+  await option.click();
+  const dialog = page.getByRole("dialog", { name: "Grok", exact: true });
+  await expect(dialog.getByLabel("API base address")).toHaveCount(0);
+  const key = dialog.getByLabel("API key", { exact: true });
+  await expect(key).toBeFocused();
+  await expect(key).toHaveAttribute("required", "");
+  await key.fill("xai-browser-fixture-key");
+  await dialog.getByRole("button", { name: "Save and check" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Connected");
+  await expect(key).toHaveValue("");
+  await expect(key).toHaveAttribute("placeholder", /Saved securely/);
+  expect(requests).toEqual([{ apiKey: "xai-browser-fixture-key", model: "" }]);
 });
 
 test("ChatGPT returns through loopback after opener isolation and consumes browser state once", async ({

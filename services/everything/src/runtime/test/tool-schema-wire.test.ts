@@ -175,11 +175,17 @@ async function teammate(
                 baseUrl: "https://api.anthropic.com/v1",
                 model: null,
               }
-            : {
-                credential: { apiKey: "local-key" },
-                baseUrl: "http://models.test/v1",
-                model: "o3-mini",
-              };
+            : provider === "xai"
+              ? {
+                  credential: { apiKey: "xai-key" },
+                  baseUrl: "https://api.x.ai/v1",
+                  model: null,
+                }
+              : {
+                  credential: { apiKey: "local-key" },
+                  baseUrl: "http://models.test/v1",
+                  model: "o3-mini",
+                };
       },
     },
     {
@@ -356,13 +362,14 @@ test("a checkout_app call naming a revision and a build reaches the apps service
 // Other providers
 // ===========================================
 
-test("Claude and OpenAI-compatible requests send the same declared tools, with no strict field", async (context) => {
+test("Claude, Grok, and OpenAI-compatible requests send the same declared tools, with no strict field", async (context) => {
   const declared = declaredCheckout();
   for (const [selection, respond] of [
     [
       { provider: "anthropic", model: "claude-opus-5-5", effort: "high" },
       () => messages("claude-opus-5-5"),
     ],
+    [{ provider: "xai", model: "grok-4.7", effort: "high" }, () => responses()],
     [
       { provider: "openai-compatible", model: "o3-mini", effort: "high" },
       completions,
@@ -381,6 +388,7 @@ test("Claude and OpenAI-compatible requests send the same declared tools, with n
     );
     // Pi's Messages adapter sends a schema's properties and required list only.
     const { properties, required } = (checkout?.input_schema ??
+      checkout?.parameters ??
       checkout?.function?.parameters) as Record<string, unknown>;
     assert.deepEqual(
       { properties, required },

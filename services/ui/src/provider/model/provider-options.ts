@@ -10,6 +10,10 @@ export const providerOptions = {
     title: "Claude",
     description: "Connect with an Anthropic API key.",
   },
+  xai: {
+    title: "Grok",
+    description: "Connect with an xAI API key.",
+  },
   "openai-compatible": {
     title: "OpenAI-compatible API",
     description: "Hosted APIs and your own local models.",

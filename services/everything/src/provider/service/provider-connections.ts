@@ -28,6 +28,20 @@ import {
   ProviderInactiveError,
 } from "../error/provider-errors.js";
 import { verificationFailure } from "../error/provider-errors.js";
+import { xaiApiAddress } from "../model/xai-api.js";
+
+/**
+ * API-key providers that serve from one fixed address, and the name their keys are asked for by.
+ * Only OpenAI-compatible connections choose an address of their own.
+ */
+const hostedProviders: Readonly<
+  Partial<
+    Record<ApiKeyProviderId, { readonly address: string; readonly key: string }>
+  >
+> = {
+  anthropic: { address: "https://api.anthropic.com/v1", key: "Claude" },
+  xai: { address: xaiApiAddress, key: "xAI" },
+};
 
 /** Own encrypted connection state transitions; no operation starts a teammate runtime. */
 export class ProviderConnectionService
@@ -104,10 +118,10 @@ export class ProviderConnectionService
             existing.encryptedCredential,
           )
         : {};
+      const hosted = hostedProviders[provider];
       const baseUrl =
-        provider === "anthropic"
-          ? "https://api.anthropic.com/v1"
-          : this.address(input.baseUrl ?? existing?.baseUrl ?? "");
+        hosted?.address ??
+        this.address(input.baseUrl ?? existing?.baseUrl ?? "");
       if (
         existing?.baseUrl &&
         baseUrl !== existing.baseUrl &&
@@ -119,8 +133,8 @@ export class ProviderConnectionService
       const apiKey = input.apiKey?.trim() ?? previous.apiKey ?? "";
       if (/[\r\n\0]/.test(apiKey))
         throw new ProviderInputError("Enter the API key as a single line.");
-      if (provider === "anthropic" && !apiKey)
-        throw new ProviderInputError("Enter your Claude API key.");
+      if (hosted && !apiKey)
+        throw new ProviderInputError(`Enter your ${hosted.key} API key.`);
       const record: StoredProvider = {
         ...(existing ?? this.empty(ownerId, provider)),
         configured: true,

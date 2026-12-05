@@ -25,7 +25,8 @@ export function ProviderPicker({
     <div className="provider-picker">
       {connections.map((connection) => {
         const { title, description } = providerOptions[connection.provider];
-        const Icon = connection.provider === "anthropic" ? KeyRound : Server;
+        const Icon =
+          connection.provider === "openai-compatible" ? Server : KeyRound;
         return (
           <button
             key={connection.provider}

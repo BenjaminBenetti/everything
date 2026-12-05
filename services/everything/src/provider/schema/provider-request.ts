@@ -1,5 +1,9 @@
 import { Type, type Static } from "typebox";
-import { providerIds, providerLimits } from "@everything/provider-contracts";
+import {
+  apiKeyProviderIds,
+  providerIds,
+  providerLimits,
+} from "@everything/provider-contracts";
 
 /** Route identifiers remain a closed, validated provider catalog. */
 export const providerParams = Type.Object(
@@ -8,12 +12,7 @@ export const providerParams = Type.Object(
 );
 export type ProviderParams = Static<typeof providerParams>;
 export const apiKeyProviderParams = Type.Object(
-  {
-    provider: Type.Union([
-      Type.Literal("anthropic"),
-      Type.Literal("openai-compatible"),
-    ]),
-  },
+  { provider: Type.Union(apiKeyProviderIds.map((id) => Type.Literal(id))) },
   { additionalProperties: false },
 );
 export type ApiKeyProviderParams = Static<typeof apiKeyProviderParams>;

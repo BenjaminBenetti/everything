@@ -57,3 +57,22 @@ export function compatibleImageInput(entry: unknown): boolean | undefined {
     return undefined;
   return modalities.includes("image");
 }
+
+/**
+ * Image input from one entry of xAI's language-model list, whose `input_modalities` is the
+ * model's complete input list, such as `["text", "image"]`
+ * (https://docs.x.ai/developers/rest-api-reference/inference/models). A missing or malformed list
+ * stays unknown, so it never grants image input.
+ */
+export function xaiImageInput(entry: unknown): boolean | undefined {
+  const modalities = (entry as { input_modalities?: unknown } | null)
+    ?.input_modalities;
+  if (
+    !Array.isArray(modalities) ||
+    modalities.length === 0 ||
+    modalities.length > 16 ||
+    !modalities.every((item) => typeof item === "string" && item.length > 0)
+  )
+    return undefined;
+  return modalities.includes("image");
+}

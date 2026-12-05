@@ -34,7 +34,7 @@ async function chooseModel(page: Page): Promise<void> {
   expect(response.status()).toBe(200);
   const { providers } = (await response.json()) as {
     providers: {
-      provider: "chatgpt" | "anthropic" | "openai-compatible";
+      provider: "chatgpt" | "anthropic" | "xai" | "openai-compatible";
       configured: boolean;
       verifiedAt: string | null;
       status: string;
@@ -61,6 +61,7 @@ async function chooseModel(page: Page): Promise<void> {
   const labels = {
     chatgpt: "ChatGPT",
     anthropic: "Claude",
+    xai: "Grok",
     "openai-compatible": "OpenAI-compatible API",
   };
   await page.getByText("Model settings", { exact: true }).click();
@@ -173,7 +174,7 @@ test("real sign-in, all non-chat pages, themes, deep links, and sign-out", async
     workspaceActionTrigger(page, "Notification settings"),
   ).toBeFocused();
   await openWorkspaceAction(page, /Model providers/);
-  for (const name of ["ChatGPT", "Claude", "OpenAI-compatible API"])
+  for (const name of ["ChatGPT", "Claude", "Grok", "OpenAI-compatible API"])
     await expect(
       page
         .getByRole("dialog")

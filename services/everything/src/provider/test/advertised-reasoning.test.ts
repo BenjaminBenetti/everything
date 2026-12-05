@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   anthropicReasoning,
   chatGptReasoning,
+  xaiReasoning,
 } from "../adapter/advertised-reasoning.js";
 
 /** Codex-shaped reasoning entries for the given provider values. */
@@ -86,6 +87,60 @@ test("missing or malformed ChatGPT reasoning lists report nothing instead of a g
 test("an empty ChatGPT reasoning list reports that the model accepts no levels", () => {
   const reasoning = chatGptReasoning({ supported_reasoning_levels: [] });
   assert.ok(Object.values(reasoning!.levels).every((value) => value === null));
+});
+
+test("xAI reasoning-effort lists become the model's complete set of sendable levels", () => {
+  assert.deepEqual(
+    xaiReasoning({
+      id: "grok-new",
+      capabilities: {
+        reasoning_effort: ["none", "low", "xhigh", "persistent", "low"],
+        default_reasoning_effort: "xhigh",
+      },
+    }),
+    {
+      levels: {
+        off: "none",
+        minimal: null,
+        low: "low",
+        medium: null,
+        high: null,
+        xhigh: "xhigh",
+        max: null,
+      },
+      defaultEffort: "xhigh",
+    },
+  );
+  // A default the model doesn't list, or none at all, is not offered as one.
+  for (const default_reasoning_effort of ["high", null, undefined])
+    assert.equal(
+      xaiReasoning({
+        capabilities: { reasoning_effort: ["low"], default_reasoning_effort },
+      })!.defaultEffort,
+      undefined,
+    );
+});
+
+test("an empty xAI reasoning-effort list reports that the model accepts no levels", () => {
+  const reasoning = xaiReasoning({ capabilities: { reasoning_effort: [] } });
+  assert.ok(Object.values(reasoning!.levels).every((value) => value === null));
+});
+
+test("missing or malformed xAI capabilities report nothing instead of a guess", () => {
+  for (const entry of [
+    null,
+    "grok-new",
+    { id: "grok-new" },
+    { capabilities: null },
+    { capabilities: {} },
+    { capabilities: { reasoning_effort: "low" } },
+    { capabilities: { reasoning_effort: ["low", 3] } },
+    { capabilities: { reasoning_effort: [{ effort: "low" }] } },
+    { capabilities: { reasoning_effort: Array(33).fill("low") } },
+    // ChatGPT's field names are not xAI's.
+    { supported_reasoning_levels: levels("low") },
+  ])
+    assert.equal(xaiReasoning(entry), undefined, JSON.stringify(entry));
 });
 
 test("Claude effort capabilities map each level, and never report minimal or off", () => {
