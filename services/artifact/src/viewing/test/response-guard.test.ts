@@ -51,6 +51,7 @@ async function fixture(
     ["host-session"],
     secrets,
     new AppResponseGuard(),
+    { connect: async () => assert.fail("only HTTP is forwarded here") },
   );
   app.addHook("onRequest", async (_request, reply) => {
     const from = reply.from.bind(reply);
@@ -65,7 +66,13 @@ async function fixture(
     };
   });
   app.all("/app/*", async (request, reply) =>
-    proxy.forward(request, reply, artifact, request.url.slice(4)),
+    proxy.forward(
+      request,
+      reply,
+      artifact,
+      request.url.slice(4),
+      async () => artifact,
+    ),
   );
   context.after(async () => {
     await app.close();

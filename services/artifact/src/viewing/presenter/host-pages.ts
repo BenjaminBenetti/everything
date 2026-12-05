@@ -55,6 +55,21 @@ export const hostMessages = {
     title: "This app isn't responding",
     message: "It may still be starting. Wait a moment, then reload the page.",
   },
+  socketRefused: {
+    title: "This app didn't accept the connection",
+    message:
+      "The app turned down its live connection. Reload the page, or ask a teammate to check the app.",
+  },
+  badHandshake: {
+    title: "This connection request wasn't valid",
+    message:
+      "Apps here accept standard WebSocket connections only. Reload the page to try again.",
+  },
+  busy: {
+    title: "Too many live connections",
+    message:
+      "Apps here have too many open connections right now. Try again in a moment.",
+  },
   blockedResponse: {
     title: "This app's response was blocked",
     message:

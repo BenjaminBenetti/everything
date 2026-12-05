@@ -13,6 +13,7 @@ import type { TestContext } from "node:test";
 import type { FastifyReplyFromHooks } from "@fastify/reply-from";
 import type { FastifyReply } from "fastify";
 import { CookieJar } from "tough-cookie";
+import type { WebSocketServer } from "ws";
 import type { Artifact } from "../../artifact/model/artifact.js";
 import { ArtifactLookup } from "../../artifact/service/artifact-lookup.js";
 import {
@@ -26,6 +27,8 @@ import {
   createPublicApplication,
   createPublicAppsApplication,
 } from "../../application/factory/public-application.js";
+import type { AppWriterGate } from "../../backup/adapter/app-writer-gate.js";
+import { AppSocketProxy } from "../adapter/app-socket-proxy.js";
 import { ArtifactProxy } from "../adapter/artifact-proxy.js";
 import { ViewCookie } from "../handler/view-cookie.js";
 import { ViewPassCredentials } from "../handler/view-pass-credentials.js";
@@ -69,14 +72,23 @@ export interface Received {
 export interface AppServer {
   readonly port: number;
   readonly received: Received[];
+  /** Every WebSocket handshake that reached the server. */
+  readonly upgrades: Received[];
   /** Every connection the server accepted, in order. */
   readonly connections: Socket[];
+  /** Stop the server, so the app can no longer be reached. */
+  close(): Promise<void>;
 }
 
 /** How the stack's dynamic apps answer, in place of their usual responses. */
 export interface AppResponders {
   readonly notes?: RequestListener;
   readonly board?: RequestListener;
+  /** The apps' WebSocket servers; an app without one refuses every handshake with 404. */
+  readonly sockets?: {
+    readonly notes?: WebSocketServer;
+    readonly board?: WebSocketServer;
+  };
 }
 
 /** One request a host forwarded to a dynamic app, with the reply-from options it was given. */
@@ -109,28 +121,48 @@ export type Touches = Record<
   number
 >;
 
-/** A dynamic app's server: it records each request and answers with `respond`. */
+/**
+ * A dynamic app's server: it records each request and answers with `respond`, and records each
+ * WebSocket handshake and hands it to `sockets`.
+ */
 async function appServer(
   context: TestContext,
   respond: RequestListener,
+  sockets?: WebSocketServer,
 ): Promise<AppServer> {
   const received: Received[] = [];
+  const upgrades: Received[] = [];
   const connections: Socket[] = [];
   const server = createServer((request, response) => {
     received.push({ path: request.url ?? "", headers: request.headers });
     respond(request, response);
   });
+  server.on("upgrade", (request, socket, head) => {
+    upgrades.push({ path: request.url ?? "", headers: request.headers });
+    if (!sockets) {
+      socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    sockets.handleUpgrade(request, socket, head, (client) =>
+      sockets.emit("connection", client, request),
+    );
+  });
   server.on("connection", (socket) => connections.push(socket));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  context.after(async () => {
+  const close = async (): Promise<void> => {
     server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
+    for (const socket of connections) socket.destroy();
+    if (server.listening)
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+  context.after(close);
   return {
     port: (server.address() as AddressInfo).port,
     received,
+    upgrades,
     connections,
+    close,
   };
 }
 
@@ -237,12 +269,14 @@ export function sendRaw(
  * the public apps host. Only the network destination of each forwarded request is substituted, from
  * the app's cluster Service to its local server. Each step a refused request must not reach counts
  * how often it ran. `responders` replace the dynamic apps' usual answers, and `secrets` the apps'
- * provisioned credentials, which they have none of by default.
+ * provisioned credentials, which they have none of by default. WebSockets go through the real
+ * AppSocketProxy, which reaches the same local servers; `writers` gives both hosts app maintenance.
  */
 export async function hostStack(
   context: TestContext,
   responders: AppResponders = {},
   secrets: ArtifactResponseSecrets = { read: async () => [] },
+  writers?: AppWriterGate,
 ) {
   const artifacts = new MemoryArtifacts();
   const revisions = new MemoryRevisions();
@@ -283,6 +317,7 @@ export async function hostStack(
         ]);
         response.end("private notes");
       }),
+    responders.sockets?.notes,
   );
   // The public app gives each visitor a session of its own.
   const boardApp = await appServer(
@@ -296,6 +331,7 @@ export async function hostStack(
           );
         response.end("public board");
       }),
+    responders.sockets?.board,
   );
   const servers = new Map([
     [notes.id, notesApp.port],
@@ -312,15 +348,36 @@ export async function hostStack(
   };
   const cookie = new ViewCookie(origins.artifact);
   const passCredentials = new ViewPassCredentials();
+  const privateCookies = [...cookie.privateCookies, passCredentials.cookieName];
+  /** The real socket proxy, reaching each app's local server in place of its Service. */
+  class LocalSockets extends AppSocketProxy {
+    protected override appOrigin(artifact: Artifact): string {
+      assert.ok(
+        new URL(super.appOrigin(artifact)).hostname.endsWith(
+          ".apps.svc.cluster.local",
+        ),
+      );
+      return `ws://127.0.0.1:${servers.get(artifact.id)}`;
+    }
+  }
   const real = new ArtifactProxy(
     "apps",
-    [...cookie.privateCookies, passCredentials.cookieName],
+    privateCookies,
     secrets,
     new AppResponseGuard(),
+    new LocalSockets("apps", privateCookies, secrets),
   );
   const forwarded: Forwarded[] = [];
+  /** Keys the test has removed, as removing the api-key capability does. */
+  const revokedKeys = new Set<string>();
   const proxy = {
-    forward(request, reply: FastifyReply, artifact: Artifact, pathAndQuery) {
+    forward(
+      request,
+      reply: FastifyReply,
+      artifact: Artifact,
+      pathAndQuery,
+      current,
+    ) {
       touches.forwards++;
       const from = reply.from.bind(reply);
       reply.from = (source, options) => {
@@ -332,10 +389,11 @@ export async function hostStack(
           options,
         );
       };
-      return real.forward(request, reply, artifact, pathAndQuery);
+      return real.forward(request, reply, artifact, pathAndQuery, current);
     },
   } satisfies Pick<ArtifactProxy, "forward">;
-  const { grants, sessions, passes: passRecords } = memoryCredentials();
+  const credentials = memoryCredentials();
+  const { grants, sessions, passes: passRecords } = credentials;
   const access = new ViewAccess(artifacts, grants, sessions, origins.artifact);
   const passes = new ViewPasses(new ArtifactLookup(artifacts), passRecords);
   const site = new StaticSite(revisions);
@@ -391,7 +449,7 @@ export async function hostStack(
       apiKeys: {
         authenticate: async (slug, key) => {
           touches.apiKeys++;
-          return slug === "notes" && key === notesKey
+          return slug === "notes" && key === notesKey && !revokedKeys.has(key)
             ? { ownerId: owner, artifactId: notes.id }
             : undefined;
         },
@@ -401,10 +459,12 @@ export async function hostStack(
       publicAppsOrigin: origins.publicApps,
     },
     hostnames.artifact,
+    writers,
   );
   const publicApps = await createPublicAppsApplication(
     { ...serving, ...counted, publicOrigin: origins.application },
     hostnames.publicApps,
+    writers,
   );
   await host.listen({ host: "127.0.0.1", port: 0 });
   await publicApps.listen({ host: "127.0.0.1", port: 0 });
@@ -454,8 +514,11 @@ export async function hostStack(
     return response;
   }
   return {
+    artifacts,
     access,
     passes,
+    storedPasses: credentials.storedPasses,
+    revokedKeys,
     jar,
     browse,
     notesApp,

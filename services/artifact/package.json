@@ -32,7 +32,8 @@
     "pg": "8.23.1",
     "tar-stream": "3.2.1",
     "typebox": "1.1.33",
-    "typeorm": "1.1.2"
+    "typeorm": "1.1.2",
+    "ws": "8.22.0"
   },
   "devDependencies": {
     "@types/async-lock": "1.4.2",
@@ -40,6 +41,7 @@
     "@types/node": "^24.0.0",
     "@types/pg": "^8.15.0",
     "@types/tar-stream": "3.1.4",
+    "@types/ws": "8.18.1",
     "tough-cookie": "6.0.2",
     "tsx": "^4.20.0",
     "typescript": "7.0.2",
