@@ -67,10 +67,10 @@ export async function artifactController(
     "/owners/:ownerId/artifacts/:artifact",
     { schema: { params: artifactParams, querystring: deleteArtifactQuery } },
     async (request, reply) => {
-      requestActor(request);
       await artifacts.delete(
         request.params.ownerId,
         request.params.artifact,
+        requestActor(request),
         request.query.requireStopped === "true",
       );
       return reply.code(204).send();

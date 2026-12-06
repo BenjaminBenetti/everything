@@ -90,6 +90,22 @@ export class AppMustBeStoppedError extends ApplicationError {
   }
 }
 
+/**
+ * A deletion began but didn't finish. Everything it withdrew first stays withdrawn: an app that had
+ * Everything API access is stopped and unpublished, and its access isn't given again. Deleting again
+ * finishes the job.
+ */
+export class AppDeletionIncompleteError extends ApplicationError {
+  /** Say that the deletion started, and how to finish it. */
+  constructor() {
+    super(
+      503,
+      "APP_DELETION_INCOMPLETE",
+      "This app's deletion started but didn't finish. Anything already withdrawn stays withdrawn; delete the app again to finish.",
+    );
+  }
+}
+
 /** Only the app's owner chooses who can open it; teammates and other callers are refused. */
 export class OwnerActionRequiredError extends ApplicationError {
   /** Explain that the owner makes this change from Apps. */

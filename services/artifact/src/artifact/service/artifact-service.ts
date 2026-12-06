@@ -16,6 +16,7 @@ import type { WorkloadReconciler } from "../../deployment/service/workload-recon
 import { RevisionNotFoundError } from "../../revision/error/revision-errors.js";
 import type { RevisionRepository } from "../../revision/interface/revision-repository.js";
 import {
+  AppDeletionIncompleteError,
   AppMustBeStoppedError,
   SourceNotFoundError,
 } from "../error/artifact-errors.js";
@@ -130,21 +131,68 @@ export class ArtifactService {
     return this.present(updated ?? (await this.lookup.resolve(ownerId, id)));
   }
 
-  /** Delete the app and its data; manual deletion requires it to remain stopped under the lock. */
+  /**
+   * Delete the app and its data; manual deletion requires it to remain stopped under the lock. An app
+   * whose live deployment has Everything API access is first stopped and unpublished, in one write
+   * every release reads the same way, so a deletion that fails later leaves nothing that Start,
+   * reconciliation, or a restored backup would give a new client: only an explicit new deployment
+   * that asks for the access again can. Once anything has been changed, a failure says the deletion
+   * is incomplete, and deleting again finishes it.
+   */
   async delete(
     ownerId: string,
     reference: string,
+    actor: ArtifactAuthor,
     requireStopped = false,
   ): Promise<void> {
     const { id } = await this.lookup.resolve(ownerId, reference);
     await this.lock.run(id, async () => {
       const artifact = await this.lookup.resolve(ownerId, id);
       if (requireStopped && artifact.running) throw new AppMustBeStoppedError();
-      await this.cleanup.workloads.withdraw(artifact);
-      await this.cleanup.builds.cancel(ownerId, id);
-      await this.cleanup.workloads.remove(artifact);
-      await this.artifacts.delete({ ownerId }, id);
+      const retired = await this.retire(artifact, actor);
+      let started = retired !== artifact;
+      try {
+        await this.cleanup.workloads.withdraw(retired);
+        started = true;
+        await this.cleanup.builds.cancel(ownerId, id);
+        await this.cleanup.workloads.remove(retired);
+        await this.artifacts.delete({ ownerId }, id);
+      } catch (error) {
+        if (!started) throw error;
+        console.error("App deletion did not finish", {
+          artifact: id,
+          name: (error as Error).name,
+          code: (error as { code?: unknown }).code,
+        });
+        throw new AppDeletionIncompleteError();
+      }
     });
+  }
+
+  /**
+   * Stop and unpublish a dynamic app whose live deployment has Everything API access, keeping its
+   * release number and every record its cleanup needs; return the record to delete. Any other app is
+   * returned unchanged.
+   */
+  private async retire(
+    artifact: Artifact,
+    actor: ArtifactAuthor,
+  ): Promise<Artifact> {
+    if (artifact.kind !== "dynamic" || artifact.liveDeployment === null)
+      return artifact;
+    const scope = { ownerId: artifact.ownerId, artifactId: artifact.id };
+    const live = await this.deployments.findByRelease(
+      scope,
+      artifact.liveDeployment,
+    );
+    if (!live?.capabilities.includes("everything-api")) return artifact;
+    const retired = await this.artifacts.update(
+      { ownerId: artifact.ownerId },
+      artifact.id,
+      { running: false, liveDeployment: null, updatedBy: actor },
+    );
+    if (!retired) throw new Error("The app changed while it was being deleted");
+    return retired;
   }
 
   /** Return the files of a revision or build; by default, of the live release or newest build. */
