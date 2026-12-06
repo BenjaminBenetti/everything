@@ -4,6 +4,7 @@ import type { WithinArtifactScope } from "../../artifact/interface/artifact-repo
 import type { Artifact } from "../../artifact/model/artifact.js";
 import { PostgresArtifactRepository } from "../../artifact/repository/postgres-artifact-repository.js";
 import { PostgresAppApiKeyRepository } from "../../capability/repository/postgres-app-api-key-repository.js";
+import { PostgresAppApiClientBindingRepository } from "../../capability/repository/postgres-app-api-client-binding-repository.js";
 import { changeGrants } from "../../credential/repository/postgres-credential-grant-repository.js";
 import type {
   ReleaseCommit,
@@ -33,6 +34,16 @@ export class PostgresReleaseStore implements ReleaseStore {
       if (release.grants) await changeGrants(manager, scope, release.grants);
       if (release.revokeApiKey)
         await new PostgresAppApiKeyRepository(manager).revoke(scope);
+      // Only an installation that adopted scoped app clients can have one to revoke.
+      if (
+        release.revokeAppApiClient &&
+        (
+          (await manager.query(
+            "SELECT to_regclass('public.app_api_client_bindings') IS NOT NULL AS present",
+          )) as { present: boolean }[]
+        )[0]?.present
+      )
+        await new PostgresAppApiClientBindingRepository(manager).revoke(scope);
       await new PostgresDeploymentRepository(manager).create(
         scope,
         release.deployment,

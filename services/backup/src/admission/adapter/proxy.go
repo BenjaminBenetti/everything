@@ -72,8 +72,10 @@ func (g *Gate) independent(r *http.Request) bool {
 		if !strings.HasPrefix(p, prefix) || r.Method != "POST" {
 			return false
 		}
+		// The realm backup resource's fixed operations, which it authenticates itself; scoped lists the
+		// realm's scoped app clients for the backup owner's plan.
 		v := strings.TrimPrefix(p, prefix)
-		return v == "snapshot" || v == "check" || v == "replace"
+		return v == "snapshot" || v == "scoped" || v == "check" || v == "replace"
 	}
 	if p == "/v2/" || p == "/" {
 		return true

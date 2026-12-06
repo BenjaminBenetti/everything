@@ -407,15 +407,19 @@ services:
     # Each time Keycloak starts, give the app provisioner Keycloak's built-in kc-admin-api client
     # scope when it lacks it, so Keycloak accepts the artifact service's Admin REST API tokens in
     # realms created before Keycloak 26.8.2 required it; new realms get it from the realm import.
-    # The hook waits for this server over loopback, signs in as the bootstrap administrator, and
-    # changes nothing else. It fails, restarting Keycloak, only when Keycloak is not ready within the
-    # startup probe's 5 minutes; any other problem is reported in Keycloak's log and leaves it running.
+    # Then create the everything-app-api client scope when the realm lacks it, new realms included,
+    # and confirm it is exactly the one the artifact service links to new apps' clients; one that
+    # differs is reported and left unchanged. The hook waits for this server over loopback, signs in
+    # as the bootstrap administrator, and changes nothing else. It fails, restarting Keycloak, only
+    # when Keycloak is not ready within the startup probe's 5 minutes; any other problem is reported
+    # in Keycloak's log and leaves it running.
     lifecycle:
       postStart:
         exec:
           command:
             - /opt/keycloak/bin/provision-app-client.sh
             - --admin-api-scope
+            - --app-api-scope
             - --post-start
     resources:
       requests: { cpu: 250m, memory: 512Mi }
@@ -830,6 +834,9 @@ services:
       APP_PROVISIONER_CLIENT_SECRET:
         secretName: app-provisioner-auth
         key: client-secret
+      # Only tokens Keycloak issued to Everything's own service client may resolve which app and owner
+      # a scoped app client acts for.
+      EVERYTHING_SERVICE_CLIENT_ID: everything-artifact-client
       DATABASE_URL: postgresql://artifact@postgres:5432/artifact
       DATABASE_PASSWORD:
         secretName: "{{ .Values.global.databaseCredentialsSecret }}"
@@ -855,6 +862,14 @@ services:
       # Build jobs, in their own namespace, download their source from the internal port.
       BUILD_SOURCE_URL: "http://artifact.{{ .Release.Namespace }}.svc.cluster.local:8081"
       BUILDKIT_IMAGE: moby/buildkit:v0.33.1-rootless
+      # The upgrader answers only whether the release is committed, for the token on the
+      # upgrader-token volume; the artifact service creates no scoped app client storage before then.
+      UPGRADER_URL: http://upgrader:8080
+      UPGRADER_TOKEN_FILE: /var/run/secrets/upgrader/token
+      # The chart this pod was rendered from, as Helm records it. The upgrader answers committed only
+      # when it is the upgrader's own chart and the release's latest revision is deployed with it, so
+      # a pod of another chart version never adopts scoped clients.
+      UPGRADER_CHART: "{{ .Chart.Name }}-{{ .Chart.Version }}"
     ports:
       # The artifact host, through the artifact Ingress.
       http: { containerPort: 8080, servicePort: 8080 }
@@ -912,6 +927,12 @@ services:
         mountPath: /content
         persistentVolume: { size: 10Gi }
       tmp: { mountPath: /tmp, emptyDir: {} }
+      # Proves to the upgrader that a release readiness question comes from the artifact service's
+      # account; the upgrader accepts it for that question alone. No Kubernetes permission comes with it.
+      upgrader-token:
+        mountPath: /var/run/secrets/upgrader
+        serviceAccountToken:
+          audience: "{{ tpl .Values.upgrades.tokenAudience . }}"
 
   # Telemetry storage: OpenObserve (AGPL-3.0, github.com/openobserve/openobserve) run unchanged from
   # its published image, for amd64 and arm64, as one node keeping its data on its own disk. Everything
@@ -1055,6 +1076,11 @@ services:
       SETTINGS_FILE: /settings/values.yaml
       TOKEN_AUDIENCE: "{{ tpl .Values.upgrades.tokenAudience . }}"
       CALLER_SERVICE_ACCOUNT: everything
+      # The artifact service's account may ask only whether the release is committed: whether its
+      # latest Helm revision is deployed with this chart, CHART_NAME-CURRENT_VERSION. It reaches no
+      # upgrade route, and Everything's account doesn't reach this one.
+      READINESS_CALLER_SERVICE_ACCOUNT: artifact
+      CHART_NAME: "{{ .Chart.Name }}"
       # Helm keeps its configuration, caches, and downloaded charts on the scratch volume.
       HELM_CONFIG_HOME: /tmp/helm/config
       HELM_CACHE_HOME: /tmp/helm/cache

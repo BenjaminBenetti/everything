@@ -2,6 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import type { ArtifactRepository } from "../../artifact/interface/artifact-repository.js";
 import type { Artifact } from "../../artifact/model/artifact.js";
 import type { ArtifactLock } from "../../artifact/service/artifact-lock.js";
+import {
+  AppApiClientDeletingError,
+  AppApiNotReadyError,
+} from "../../capability/error/app-api-client-errors.js";
 import type { ArtifactCapabilities } from "../../capability/interface/artifact-capabilities.js";
 import {
   credentialSecretName,
@@ -83,6 +87,11 @@ export class WorkloadReconciler {
       await this.orchestrator.stop(artifact.id);
       return;
     }
+    // An app being deleted never runs again, whatever its record or release says, and whether or not
+    // that release enables the Everything API; deleting it again finishes the deletion.
+    await this.stoppingIfDeleting(artifact, () =>
+      this.capabilities.admit(artifact),
+    );
     let databaseFingerprint: string | null = null;
     if (deployment.database) {
       const password =
@@ -97,9 +106,9 @@ export class WorkloadReconciler {
         .digest("hex")
         .slice(0, 16);
     }
-    const capabilities = await this.capabilities.reconcile(
-      artifact,
-      deployment.capabilities,
+    // A deletion that began meanwhile is refused the same way.
+    const capabilities = await this.stoppingIfDeleting(artifact, () =>
+      this.capabilities.reconcile(artifact, deployment.capabilities),
     );
     await this.orchestrator.apply({
       artifactId: artifact.id,
@@ -122,6 +131,50 @@ export class WorkloadReconciler {
         version,
       })),
     });
+  }
+
+  /** Run `work`; if it finds the app being deleted, stop the app's workload before refusing. */
+  private async stoppingIfDeleting<T>(
+    artifact: Artifact,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof AppApiClientDeletingError)
+        await this.orchestrator.stop(artifact.id);
+      throw error;
+    }
+  }
+
+  /**
+   * Bring apps back after a maintenance hold replaced their data, while every other writer is still
+   * held: stop the workloads of `prior` apps that no longer exist, then reconcile each app. Two known
+   * states leave an app stopped instead of ending the resume, which would otherwise be retried for
+   * ever: an app being deleted keeps its deletion record and stays stopped until deleting it again
+   * finishes; an app waiting for what new Everything API clients need starts at a later
+   * reconciliation, once the installation is ready. Any other failure ends the resume, as before.
+   */
+  async resume(prior: readonly { readonly app: string }[]): Promise<void> {
+    const current = await this.artifacts.list({ kind: "dynamic" });
+    const ids = new Set(current.map((artifact) => artifact.id));
+    for (const { app } of prior)
+      if (!ids.has(app)) await this.orchestrator.stop(app);
+    for (const artifact of current)
+      try {
+        await this.reconcile(artifact);
+      } catch (error) {
+        if (
+          !(error instanceof AppApiClientDeletingError) &&
+          !(error instanceof AppApiNotReadyError)
+        )
+          throw error;
+        await this.orchestrator.stop(artifact.id);
+        console.warn("App left stopped after maintenance", {
+          artifact: artifact.id,
+          code: error.code,
+        });
+      }
   }
 
   /**
@@ -151,6 +204,15 @@ export class WorkloadReconciler {
         code: (error as { code?: unknown }).code,
       }),
     );
+  }
+
+  /**
+   * Stop accepting the app's capability credentials before anything about its deletion can fail, so
+   * a deletion that fails part way stays revoked instead of being set up again by reconciliation.
+   */
+  async withdraw(artifact: Artifact): Promise<void> {
+    if (artifact.kind !== "dynamic") return;
+    await this.capabilities.withdraw(artifact);
   }
 
   /**

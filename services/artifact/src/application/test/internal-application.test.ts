@@ -19,6 +19,7 @@ import { ArtifactLookup } from "../../artifact/service/artifact-lookup.js";
 import { ArtifactService } from "../../artifact/service/artifact-service.js";
 import {
   MemoryArtifacts,
+  MemoryRetirement,
   MemoryBuilds,
   MemoryDeployments,
   MemoryRevisions,
@@ -87,6 +88,16 @@ async function application(
         return { subject: "everything-service" };
       },
     },
+    appClients: {
+      verifier: {
+        verify: async () => {
+          throw new Error(
+            "only Everything's service client resolves app clients",
+          );
+        },
+      },
+      resolutions: { resolve: async () => undefined },
+    },
     artifacts: new ArtifactService(
       artifacts,
       revisions,
@@ -95,7 +106,8 @@ async function application(
       { runtimes: async () => new Map() },
       {
         builds: { cancel: async () => {} },
-        workloads: { remove: async () => {} },
+        workloads: { withdraw: async () => {}, remove: async () => {} },
+        retirement: new MemoryRetirement(artifacts),
       },
       lookup,
       lock,

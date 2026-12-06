@@ -34,7 +34,37 @@ export interface CatalogPolicy {
     table: string;
     clearOthers(runner: QueryRunner): Promise<void>;
   };
+  /** Tables a service creates only once it adopts a feature, not when it starts. */
+  deferred?: DeferredLayout;
 }
+
+/**
+ * One migration that the service does not run when it starts, and the tables it creates. A database
+ * has exactly one of two layouts: without them, which is byte for byte the layout of releases that
+ * never had them, or with them and their migration recorded. Anything else still needs review.
+ * Archives say which layout they were captured in, and either restores into either layout.
+ */
+export interface DeferredLayout {
+  /** The migration's name, as the migrations table records it. */
+  migration: string;
+  /** The tables it creates, in foreign-key insertion order, after the policy's tables. */
+  tables: readonly CatalogTable[];
+  /**
+   * Create the tables, with their keys and checks, as transaction-local copies that refer to the
+   * transaction-local copies of the policy's tables: a preview of an archive with them into a
+   * database without them, which changes nothing.
+   */
+  preview(runner: QueryRunner): Promise<void>;
+  /**
+   * Run the migration and record it in this transaction, so an archive with the tables restores into
+   * a database without them, and both commit or abort together. `isolated` is true for a disposable
+   * operator database; otherwise this refuses while the installation may not adopt the tables yet.
+   */
+  activate(runner: QueryRunner, isolated: boolean): Promise<void>;
+}
+
+/** Which of a deferred layout's two forms a database or archive has. */
+type Layout = "base" | "deferred";
 
 /** Identifiers used in SQL come from local EntitySchemas, the local policy, or the validated
  * local PostgreSQL catalog. No identifier, type, SQL, hook or expression comes from the file. */
@@ -63,6 +93,12 @@ interface SequenceState {
   called: boolean;
 }
 
+/** The live database's layout, and the header an archive of either layout must carry. */
+interface CatalogState {
+  live: Layout;
+  header(layout: Layout): Header;
+}
+
 /** The maintenance adapter passes only isolated snapshot/shadow databases. It must publish a
  * reviewed candidate with the other stores in one local activation after these operations finish. */
 export class PostgresCatalog {
@@ -77,9 +113,9 @@ export class PostgresCatalog {
   async inspect() {
     const digest = createHash("sha256");
     const totals = { files: 0, directories: 1, bytes: 0 };
-    await this.transaction("source", async (runner, header) => {
-      digest.update(JSON.stringify(header));
-      for (const table of this.policy.tables) {
+    await this.transaction("source", async (runner, state) => {
+      digest.update(JSON.stringify(state.header(state.live)));
+      for (const table of this.layoutTables(state.live)) {
         await runner.query(`DECLARE backup_inspect NO SCROLL CURSOR FOR SELECT
           sha256(convert_to(row_to_json(t)::text,'UTF8')) AS digest,
           octet_length(row_to_json(t)::text) AS size FROM public.${identifier(table.name)} t ORDER BY id`);
@@ -124,11 +160,11 @@ export class PostgresCatalog {
   /** Capture exactly the known table layout under one read-only repeatable-read transaction. */
   async capture(directory: string): Promise<void> {
     await mkdir(directory, { mode: 0o700 });
-    await this.transaction("source", async (runner, header) => {
+    await this.transaction("source", async (runner, state) => {
       const meta = await open(join(directory, "catalog"), "wx", 0o600);
       try {
-        await writeRecord(meta, JSON.stringify(header));
-        for (const table of this.policy.tables) {
+        await writeRecord(meta, JSON.stringify(state.header(state.live)));
+        for (const table of this.layoutTables(state.live)) {
           const columns = this.columns(table);
           const all = columns.map(identifier).join(", ");
           const relation = "public." + identifier(table.name);
@@ -184,30 +220,43 @@ export class PostgresCatalog {
     if (!!action !== !!this.releaseDatabase)
       throw new Error("Unexpected catalog staging mode.");
     const files = await readdir(directory);
-    if (
-      !sameNames(files, [
-        "catalog",
-        ...this.policy.tables.map((t) => t.name + ".rows"),
-      ])
-    )
-      throw new Error("Unrecognized catalog contents.");
+    const archive = (["base", "deferred"] as const).find(
+      (layout) =>
+        (layout === "base" || this.policy.deferred) &&
+        sameNames(files, [
+          "catalog",
+          ...this.layoutTables(layout).map((t) => t.name + ".rows"),
+        ]),
+    );
+    if (!archive) throw new Error("Unrecognized catalog contents.");
     let vote: string | undefined;
     await this.transaction(
       "stage",
-      async (runner, header) => {
+      async (runner, state) => {
         const meta = records(join(directory, "catalog"));
         try {
           const record = await meta.next();
-          if (record.done || record.value !== JSON.stringify(header))
+          if (
+            record.done ||
+            record.value !== JSON.stringify(state.header(archive))
+          )
             throw new Error("Incompatible database catalog.");
           const names = [
-            ...this.policy.tables.map((t) => t.name),
+            ...this.layoutTables(state.live).map((t) => t.name),
             ...this.policy.exclude,
           ];
           const preview = !!action && "validate" in action;
+          // An archive with the deferred tables into a database without them: a preview adds
+          // transaction-local copies; a restore adopts them in the transaction it commits with.
+          const adopt = archive === "deferred" && state.live === "base";
           if (preview) {
             await this.previewTables(runner, names);
+            if (adopt) await this.policy.deferred!.preview(runner);
           } else if (action) {
+            if (adopt) {
+              await this.policy.deferred!.activate(runner, false);
+              names.push(...this.policy.deferred!.tables.map((t) => t.name));
+            }
             // Hold all owning relations until the local coordinator commits or aborts.
             await runner.query(
               "TRUNCATE " +
@@ -222,6 +271,10 @@ export class PostgresCatalog {
               await this.policy.localReset.clearOthers(runner);
             }
           } else {
+            if (adopt) {
+              await this.policy.deferred!.activate(runner, true);
+              names.push(...this.policy.deferred!.tables.map((t) => t.name));
+            }
             for (const name of names) {
               if (
                 (
@@ -233,7 +286,7 @@ export class PostgresCatalog {
                 throw new Error("Expected an empty shadow database.");
             }
           }
-          for (const table of this.policy.tables) {
+          for (const table of this.layoutTables(archive)) {
             const columns = this.columns(table);
             const names = columns.map(identifier);
             const selected = names.map((n) => "r." + n);
@@ -350,6 +403,13 @@ export class PostgresCatalog {
     }
   }
 
+  /** The tables a layout stores, in foreign-key insertion order. */
+  private layoutTables(layout: Layout): readonly CatalogTable[] {
+    return layout === "deferred" && this.policy.deferred
+      ? [...this.policy.tables, ...this.policy.deferred.tables]
+      : this.policy.tables;
+  }
+
   private columns(table: CatalogTable): string[] {
     const columns = this.db
       .getMetadata(table.name)
@@ -375,7 +435,7 @@ export class PostgresCatalog {
 
   private async transaction(
     role: "source" | "stage",
-    work: (runner: QueryRunner, header: Header) => Promise<void>,
+    work: (runner: QueryRunner, state: CatalogState) => Promise<void>,
     action?: { validate: true } | { id: string },
   ): Promise<void> {
     const runner = this.db.createQueryRunner();
@@ -402,31 +462,41 @@ export class PostgresCatalog {
         ...this.policy.exclude,
         this.policy.migrations,
       ];
+      const deferred = this.policy.deferred;
       const found: { name: string; schema: string; kind: string }[] =
         await runner.query(
           "SELECT relname AS name, n.nspname AS schema, relkind AS kind FROM pg_class JOIN pg_namespace n ON n.oid=relnamespace WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND relkind IN ('r','p','f','m','v')",
         );
-      if (
-        found.some((r) => r.schema !== "public" || r.kind !== "r") ||
-        !sameNames(
-          found.map((r) => r.name),
-          names,
-        )
-      )
+      // Exactly the policy's relations, or exactly those and the deferred tables: nothing else.
+      const live = (["base", "deferred"] as const).find(
+        (layout) =>
+          (layout === "base" || deferred) &&
+          sameNames(
+            found.map((r) => r.name),
+            [
+              ...names,
+              ...(layout === "deferred"
+                ? deferred!.tables.map((t) => t.name)
+                : []),
+            ],
+          ),
+      );
+      if (found.some((r) => r.schema !== "public" || r.kind !== "r") || !live)
         throw new Error("Database storage needs review.");
       const applied: { name: string }[] = await runner.query(
         `SELECT name FROM public.${identifier(this.policy.migrations)} ORDER BY id`,
       );
       const migrations = applied.map((r) => r.name);
       if (
-        !sameNames(
-          migrations,
-          this.db.migrations.map((m) => m.name ?? m.constructor.name),
-        )
+        !sameNames(migrations, [
+          ...this.db.migrations.map((m) => m.name ?? m.constructor.name),
+          ...(live === "deferred" ? [deferred!.migration] : []),
+        ])
       )
         throw new Error("Unsupported database migrations.");
-      const schema: SchemaRecord[] = [];
-      for (const t of this.policy.tables) {
+      // The deferred migration is listed last whenever it ran, so archives compare alike.
+      const base = migrations.filter((name) => name !== deferred?.migration);
+      for (const t of this.layoutTables(live)) {
         const expected = this.db
           .getMetadata(t.name)
           .columns.map((c) => c.databaseName);
@@ -441,9 +511,20 @@ export class PostgresCatalog {
           )
         )
           throw new Error("Database columns need review.");
-        schema.push({ table: t.name, columns: this.columns(t) });
       }
-      await work(runner, { version: 1, schema, migrations });
+      const header = (layout: Layout): Header => {
+        const schema: SchemaRecord[] = this.layoutTables(layout).map((t) => ({
+          table: t.name,
+          columns: this.columns(t),
+        }));
+        return {
+          version: 1,
+          schema,
+          migrations:
+            layout === "deferred" ? [...base, deferred!.migration] : base,
+        } as Header;
+      };
+      await work(runner, { live, header });
       if (action && "validate" in action) await runner.rollbackTransaction();
       else if (action && "id" in action) {
         await runner.query("SET CONSTRAINTS ALL IMMEDIATE");

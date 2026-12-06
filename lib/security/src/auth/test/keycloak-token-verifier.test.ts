@@ -24,3 +24,20 @@ test("rejects non-HTTP endpoints and a missing audience", () => {
     );
   }
 });
+
+test("several audiences must each be set and distinct", () => {
+  assert.doesNotThrow(() =>
+    createKeycloakTokenVerifier({
+      ...configuration,
+      audience: ["everything-api", "everything-app-api"],
+    }),
+  );
+  for (const audience of [
+    [],
+    ["everything-api", " "],
+    ["everything-api", "everything-api"],
+  ])
+    assert.throws(() =>
+      createKeycloakTokenVerifier({ ...configuration, audience }),
+    );
+});

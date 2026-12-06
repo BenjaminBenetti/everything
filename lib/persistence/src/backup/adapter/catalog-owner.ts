@@ -7,7 +7,8 @@ import { lstat, mkdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { DataSource } from "typeorm";
 export interface OwnerTransfer {
-  inspect(): Promise<unknown>;
+  /** Report the owner's revision; `id` is the transaction the coordinator holds the installation for. */
+  inspect(id?: string): Promise<unknown>;
   capture(directory: string): Promise<void>;
   stage(
     directory: string,
@@ -105,7 +106,7 @@ export async function serveCatalogOwner(
           const catalog = owner.catalog(op, input.key, localSession);
           if (op === "commit" || op === "abort")
             await catalog.resolve(input.id, op === "commit", input.vote);
-          else if (op === "inspect") result = await catalog.inspect();
+          else if (op === "inspect") result = await catalog.inspect(input.id);
           else {
             if (
               typeof input.job !== "string" ||

@@ -6,6 +6,7 @@ import { ArtifactService } from "../service/artifact-service.js";
 import type { Artifact } from "../model/artifact.js";
 import {
   MemoryArtifacts,
+  MemoryRetirement,
   MemoryBuilds,
   MemoryDeployments,
   MemoryRevisions,
@@ -29,7 +30,8 @@ function fixture() {
     { runtimes: async () => new Map() },
     {
       builds: { cancel: async () => {} },
-      workloads: { remove: async () => {} },
+      workloads: { withdraw: async () => {}, remove: async () => {} },
+      retirement: new MemoryRetirement(artifacts),
     },
     lookup,
     new ArtifactLock(),

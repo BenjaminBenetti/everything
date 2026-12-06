@@ -19,16 +19,36 @@ export interface FixtureClient {
   attributes?: Record<string, string>;
 }
 
+/** One protocol mapper of a client scope, as kcadm prints it. */
+export interface FixtureMapper {
+  name: string;
+  protocol: string;
+  protocolMapper: string;
+  config: Record<string, string>;
+}
+
+/** One client scope in the fake realm, with its mappers and role mappings. */
+export interface FixtureScope {
+  id: string;
+  name: string;
+  protocol: string;
+  mappers?: FixtureMapper[];
+  roles?: Record<string, unknown>;
+}
+
 /** The fake server: who may sign in, what the realm holds, and how calls fail. */
 export interface FixtureState {
   admin: { username: string; password: string };
   realms: Record<
     string,
     {
-      scopes: { id: string; name: string; protocol: string }[];
+      scopes: FixtureScope[];
       clients: FixtureClient[];
       roles: Record<string, string[]>;
       sslRequired?: string;
+      /** The realm's default and optional client scopes, given to every new client. */
+      defaultDefaultScopes?: string[];
+      defaultOptionalScopes?: string[];
     }
   >;
   /** Refuse connections, as a server that is not listening does. */
@@ -41,6 +61,10 @@ export interface FixtureState {
   scopeUpdateIgnored?: boolean;
   /** Hang on this call's first word, until the script's own time limit stops it. */
   hang?: string;
+  /** Answer `create client-scopes` with this error and change nothing. */
+  scopeCreateError?: string;
+  /** Answer `get client-scopes/<id>/...` with this error, as a server failing mid-check does. */
+  scopeReadError?: string;
   calls: { args: string[]; configMode: string | null; configPath: string }[];
 }
 
@@ -78,6 +102,28 @@ function fail(message: string): never {
   save();
   process.stderr.write(`${message}\n`);
   process.exit(1);
+}
+
+/** Print a value as kcadm.sh does, with Jackson's default pretty printer. */
+function jackson(value: unknown, indent = ""): string {
+  if (Array.isArray(value))
+    return value.length
+      ? `[ ${value.map((item) => jackson(item, indent)).join(", ")} ]`
+      : "[ ]";
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value);
+    if (!entries.length) return "{ }";
+    const inner = `${indent}  `;
+    return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)} : ${jackson(item, inner)}`).join(",\n")}\n${indent}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Print a JSON answer and stop. */
+function json(value: unknown): never {
+  save();
+  process.stdout.write(`${jackson(value)}\n`);
+  process.exit(0);
 }
 
 function csv(rows: (string | boolean)[][], quoted: boolean): void {
@@ -135,12 +181,90 @@ if (state.hang && verb === state.hang) {
       `Resource not found for url: ${server}/admin/realms/${realmName}/clients/${id}`,
     );
   let match: RegExpMatchArray | null;
+  const scope = (id: string) =>
+    realm.scopes.find((candidate) => candidate.id === id) ??
+    fail(
+      `Resource not found for url: ${server}/admin/realms/${realmName}/client-scopes/${id}`,
+    );
   if (verb === "get" && target === "client-scopes")
     csv(
       realm.scopes.map((scope) => [scope.id, scope.name, scope.protocol]),
       true,
     );
-  else if (verb === "get" && target === "clients") {
+  else if (
+    verb === "get" &&
+    (match = target!.match(
+      /^client-scopes\/([^/]+)\/protocol-mappers\/models$/,
+    ))
+  ) {
+    if (state.scopeReadError) fail(state.scopeReadError);
+    const mappers = scope(match[1]!).mappers ?? [];
+    if (flag("--format") === "csv")
+      csv(
+        mappers.map((mapper) => [
+          mapper.name,
+          mapper.protocol,
+          mapper.protocolMapper,
+        ]),
+        true,
+      );
+    json(
+      mappers.map((mapper, index) => ({
+        id: `mapper-${index}`,
+        name: mapper.name,
+        protocol: mapper.protocol,
+        protocolMapper: mapper.protocolMapper,
+        consentRequired: false,
+        config: mapper.config,
+      })),
+    );
+  } else if (
+    verb === "get" &&
+    (match = target!.match(/^client-scopes\/([^/]+)\/scope-mappings$/))
+  ) {
+    if (state.scopeReadError) fail(state.scopeReadError);
+    json(scope(match[1]!).roles ?? {});
+  } else if (
+    verb === "get" &&
+    (match = target!.match(/^default-(default|optional)-client-scopes$/))
+  )
+    csv(
+      (
+        (match[1] === "default"
+          ? realm.defaultDefaultScopes
+          : realm.defaultOptionalScopes) ?? []
+      ).map((id) => [id]),
+      false,
+    );
+  else if (verb === "create" && target === "client-scopes") {
+    if (state.scopeCreateError) fail(state.scopeCreateError);
+    const definition = JSON.parse(readFileSync(0, "utf8")) as {
+      name: string;
+      protocol: string;
+      protocolMappers?: FixtureMapper[];
+    };
+    if (realm.scopes.some((existing) => existing.name === definition.name))
+      fail(`Client Scope ${definition.name} already exists [Conflict]`);
+    // Keycloak stores a mapper's unset UserInfo setting filled in from its ID token setting.
+    realm.scopes.push({
+      id: `created-scope-${realm.scopes.length}`,
+      name: definition.name,
+      protocol: definition.protocol,
+      mappers: (definition.protocolMappers ?? []).map((mapper) => ({
+        ...mapper,
+        config: {
+          ...mapper.config,
+          "userinfo.token.claim":
+            mapper.config["userinfo.token.claim"] ??
+            mapper.config["id.token.claim"] ??
+            "false",
+        },
+      })),
+      roles: {},
+    });
+    save();
+    process.exit(0);
+  } else if (verb === "get" && target === "clients") {
     const wanted = flag("-q")?.replace(/^clientId=/, "");
     const found = realm.clients.filter(
       (candidate) => candidate.clientId === wanted,

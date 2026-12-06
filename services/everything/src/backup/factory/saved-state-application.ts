@@ -4,6 +4,7 @@ import { createKeycloakTokenVerifier } from "@everything/security/keycloak";
 import { KeycloakPasswordAuthentication } from "@everything/security/password-grant";
 import { SessionCipher } from "@everything/security/session-cipher";
 import type { DataSource } from "typeorm";
+import { appClientSupportController } from "../../identity/controller/app-client-support-controller.js";
 import { appIdentity } from "../../identity/service/app-identity.js";
 import { PostgresSessionRepository } from "../../session/repository/postgres-session-repository.js";
 import { SessionService } from "../../session/service/session-service.js";
@@ -24,7 +25,9 @@ import {
 } from "../controller/backup-controller.js";
 
 /** Serve the enrolled operator throughout a local write hold, using the ordinary session,
- * password grant, origin policy and private Settings routes. */
+ * password grant, origin policy and private Settings routes. Also answers, for the artifact service
+ * inside the cluster, which scoped app client protocol this image accepts: a constant, the same as
+ * the ordinary process gives, that a restore's app resume needs while that process is stopped. */
 export async function savedStateApplication(
   config: BackupConfig,
   sessions: SessionOperations,
@@ -37,6 +40,7 @@ export async function savedStateApplication(
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
   await healthController(app, readiness);
+  await appClientSupportController(app);
   await app.register(
     async (scope) =>
       backupController(scope, config, sessions, new SessionCookie(origin)),

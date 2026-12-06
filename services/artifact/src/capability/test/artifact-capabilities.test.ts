@@ -7,23 +7,42 @@ test("capabilities inject exactly the requested app credentials, detect changes,
   const calls: string[] = [];
   let clientSecret = "app-secret-1";
   let written: Readonly<Record<string, string>> = {};
+  const unused = async (): Promise<never> =>
+    assert.fail("an app with a mapped client never uses scoped clients");
   const capability = new EverythingApiCapability(
     {
       /** Bind the provisioned client to the app's immutable ID and owner. */
-      ensure: async (app, owner) => {
+      repairMapped: async (app, owner) => {
         assert.deepEqual([app, owner], ["app", "owner"]);
         calls.push("ensure-client");
         return { clientId: "app-client", clientSecret };
       },
-      remove: async (app) => {
+      removeMapped: async (app) => {
         assert.equal(app, "app");
         calls.push("remove-client");
       },
+      requireAppApiScope: unused,
+      provisionScoped: unused,
+      removeScoped: unused,
     },
+    {
+      find: unused,
+      reserve: unused,
+      renew: unused,
+      pin: unused,
+      activate: unused,
+      revoke: unused,
+      markDeleting: unused,
+      discard: unused,
+    },
+    // An installation that hasn't adopted scoped clients: mapped clients never wait for anything.
+    { activated: async () => false, requireIssuance: unused },
     {
       apiUrl: "http://everything:8080",
       tokenUrl: "http://keycloak:8080/token",
     },
+    // Mapped clients never hold the scoped client fence.
+    { run: unused },
   );
   const capabilities = new ProvisionedArtifactCapabilities([capability], {
     /** Store only the expected capability's credentials. */

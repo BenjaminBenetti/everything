@@ -23,8 +23,15 @@ export interface ApplicationConfig {
   readonly port: number;
   readonly release: ReleaseConfig;
   readonly currentVersion: string;
-  /** Callers present service account tokens for this audience, from this account. */
+  /** `<chart name>-<current version>`: the chart the release's latest revision must have. */
+  readonly expectedChart: string;
+  /** Callers of the upgrade routes present service account tokens for this audience, from this account. */
   readonly caller: {
+    readonly audience: string;
+    readonly username: string;
+  };
+  /** The one caller that may ask whether the release is committed, with the same audience. */
+  readonly readinessCaller: {
     readonly audience: string;
     readonly username: string;
   };
@@ -45,13 +52,27 @@ export function loadApplicationConfig(
     env: false,
     data: environment,
   });
+  if (
+    settings.READINESS_CALLER_SERVICE_ACCOUNT ===
+    settings.CALLER_SERVICE_ACCOUNT
+  )
+    throw new Error(
+      "The release readiness caller must be another service account than the upgrade caller",
+    );
+  const account = (name: string) =>
+    `system:serviceaccount:${settings.RELEASE_NAMESPACE}:${name}`;
   return {
     port: settings.PORT,
     release: releaseConfig(settings),
     currentVersion: settings.CURRENT_VERSION,
+    expectedChart: `${settings.CHART_NAME}-${settings.CURRENT_VERSION}`,
     caller: {
       audience: settings.TOKEN_AUDIENCE,
-      username: `system:serviceaccount:${settings.RELEASE_NAMESPACE}:${settings.CALLER_SERVICE_ACCOUNT}`,
+      username: account(settings.CALLER_SERVICE_ACCOUNT),
+    },
+    readinessCaller: {
+      audience: settings.TOKEN_AUDIENCE,
+      username: account(settings.READINESS_CALLER_SERVICE_ACCOUNT),
     },
   };
 }

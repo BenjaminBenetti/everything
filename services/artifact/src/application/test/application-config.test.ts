@@ -20,6 +20,10 @@ function environment(): NodeJS.ProcessEnv {
       "http://keycloak:8080/auth/realms/everything/protocol/openid-connect",
     APP_PROVISIONER_CLIENT_ID: "everything-app-provisioner",
     APP_PROVISIONER_CLIENT_SECRET: "test-only",
+    EVERYTHING_SERVICE_CLIENT_ID: "everything-service",
+    UPGRADER_URL: "http://upgrader.everything.svc.cluster.local:8080",
+    UPGRADER_TOKEN_FILE: "/var/run/secrets/upgrader/token",
+    UPGRADER_CHART: "everything-0.18.0",
     DATABASE_URL: "postgresql://artifact@postgres:5432/artifact",
     DATABASE_PASSWORD: "test-only",
     ARTIFACT_DATA_DATABASE: "artifact_data",
@@ -52,6 +56,88 @@ test("defaults the two ports and splits the artifact database address", () => {
     port: 5433,
   });
   assert.equal(config.cluster.storageClassName, "");
+});
+
+test("scoped app clients' callers and readiness checks come from fixed deployment settings", () => {
+  const { appApi } = loadApplicationConfig(environment());
+  assert.equal(appApi.everythingClientId, "everything-service");
+  assert.equal(
+    appApi.everythingSupportUrl,
+    "http://everything.everything.svc.cluster.local:8080/internal/app-clients",
+  );
+  assert.equal(
+    appApi.backupSupportUrl,
+    "http://keycloak:8080/auth/realms/everything/everything-backup/capabilities",
+  );
+  assert.deepEqual(appApi.upgrader, {
+    url: "http://upgrader.everything.svc.cluster.local:8080",
+    tokenFile: "/var/run/secrets/upgrader/token",
+    chart: "everything-0.18.0",
+  });
+  for (const override of [
+    { EVERYTHING_SERVICE_CLIENT_ID: undefined },
+    { EVERYTHING_SERVICE_CLIENT_ID: "" },
+    { UPGRADER_URL: undefined },
+    { UPGRADER_URL: "http://upgrader:8080/path" },
+    { UPGRADER_URL: "upgrader:8080" },
+    { UPGRADER_TOKEN_FILE: undefined },
+    { UPGRADER_TOKEN_FILE: "relative/token" },
+    { UPGRADER_CHART: undefined },
+    { UPGRADER_CHART: "" },
+    { UPGRADER_CHART: "everything" },
+    { UPGRADER_CHART: "everything-0.18" },
+    { UPGRADER_CHART: "everything-0.18.0 --all" },
+    { UPGRADER_CHART: "../everything-0.18.0" },
+  ])
+    assert.throws(
+      () => loadApplicationConfig({ ...environment(), ...override }),
+      JSON.stringify(override),
+    );
+});
+
+test("with backups enabled, the scoped client protocol is asked of Everything's saved-state host", () => {
+  const saved =
+    "http://backup-settings.everything.svc.cluster.local:8084/internal/app-clients";
+  const { appApi } = loadApplicationConfig({
+    ...environment(),
+    EVERYTHING_APP_CLIENT_SUPPORT_URL: saved,
+  });
+  assert.equal(appApi.everythingSupportUrl, saved);
+  // Only that one fixed path, on a host of its own.
+  for (const value of [
+    "",
+    "backup-settings:8084/internal/app-clients",
+    "http://backup-settings:8084/internal/app-clients/",
+    "http://backup-settings:8084/v1/settings/backup",
+    "http://backup-settings:8084/internal/app-clients?x=1",
+    "http://backup-settings:8084/a/internal/app-clients",
+  ])
+    assert.throws(
+      () =>
+        loadApplicationConfig({
+          ...environment(),
+          EVERYTHING_APP_CLIENT_SUPPORT_URL: value,
+        }),
+      value,
+    );
+});
+
+test("this service's own audience can't be the scoped app clients' audience", () => {
+  assert.throws(
+    () =>
+      loadApplicationConfig({
+        ...environment(),
+        OIDC_AUDIENCE: "everything-app-api",
+      }),
+    /OIDC_AUDIENCE must differ from the app client audience everything-app-api/,
+  );
+  // The stock audience, and one that merely contains the reserved name, are accepted.
+  for (const audience of ["everything-artifact", "everything-app-api-other"])
+    assert.equal(
+      loadApplicationConfig({ ...environment(), OIDC_AUDIENCE: audience })
+        .audience,
+      audience,
+    );
 });
 
 test("rejects invalid deployment input", () => {

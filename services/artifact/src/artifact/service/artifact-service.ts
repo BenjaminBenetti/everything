@@ -16,9 +16,11 @@ import type { WorkloadReconciler } from "../../deployment/service/workload-recon
 import { RevisionNotFoundError } from "../../revision/error/revision-errors.js";
 import type { RevisionRepository } from "../../revision/interface/revision-repository.js";
 import {
+  AppDeletionIncompleteError,
   AppMustBeStoppedError,
   SourceNotFoundError,
 } from "../error/artifact-errors.js";
+import type { AppRetirement, Retirement } from "../interface/app-retirement.js";
 import type { ArtifactRepository } from "../interface/artifact-repository.js";
 import type { Artifact } from "../model/artifact.js";
 import {
@@ -59,7 +61,8 @@ export class ArtifactService {
     private readonly orchestrator: Pick<WorkloadOrchestrator, "runtimes">,
     private readonly cleanup: {
       readonly builds: Pick<BuildService, "cancel">;
-      readonly workloads: Pick<WorkloadReconciler, "remove">;
+      readonly workloads: Pick<WorkloadReconciler, "withdraw" | "remove">;
+      readonly retirement: AppRetirement;
     },
     private readonly lookup: ArtifactLookup,
     private readonly lock: ArtifactLock,
@@ -130,20 +133,70 @@ export class ArtifactService {
     return this.present(updated ?? (await this.lookup.resolve(ownerId, id)));
   }
 
-  /** Delete the app and its data; manual deletion requires it to remain stopped under the lock. */
+  /**
+   * Delete the app and its data; manual deletion requires it to remain stopped under the lock. An app
+   * whose live deployment has Everything API access is first stopped and unpublished, in one write
+   * every release reads the same way, so a deletion that fails later leaves nothing that Start,
+   * reconciliation, or a restored backup would give a new client: only an explicit new deployment
+   * that asks for the access again can. Once anything has been changed, a failure says the deletion
+   * is incomplete, and deleting again finishes it.
+   */
   async delete(
     ownerId: string,
     reference: string,
+    actor: ArtifactAuthor,
     requireStopped = false,
   ): Promise<void> {
     const { id } = await this.lookup.resolve(ownerId, reference);
     await this.lock.run(id, async () => {
       const artifact = await this.lookup.resolve(ownerId, id);
       if (requireStopped && artifact.running) throw new AppMustBeStoppedError();
-      await this.cleanup.builds.cancel(ownerId, id);
-      await this.cleanup.workloads.remove(artifact);
-      await this.artifacts.delete({ ownerId }, id);
+      const { artifact: retired, started: retiring } = await this.retire(
+        artifact,
+        actor,
+      );
+      let started = retiring;
+      try {
+        await this.cleanup.workloads.withdraw(retired);
+        started = true;
+        await this.cleanup.builds.cancel(ownerId, id);
+        await this.cleanup.workloads.remove(retired);
+        await this.artifacts.delete({ ownerId }, id);
+      } catch (error) {
+        if (!started) throw error;
+        console.error("App deletion did not finish", {
+          artifact: id,
+          name: (error as Error).name,
+          code: (error as { code?: unknown }).code,
+        });
+        throw new AppDeletionIncompleteError();
+      }
     });
+  }
+
+  /**
+   * Begin a dynamic app's deletion in one durable step: stop and unpublish it if its live deployment
+   * has Everything API access, keeping its release number and every record its cleanup needs, and
+   * record its deletion once the installation has adopted scoped app clients; return the record to
+   * delete. A static app is returned unchanged.
+   */
+  private async retire(
+    artifact: Artifact,
+    actor: ArtifactAuthor,
+  ): Promise<Retirement> {
+    if (artifact.kind !== "dynamic") return { artifact, started: false };
+    const live =
+      artifact.liveDeployment === null
+        ? undefined
+        : await this.deployments.findByRelease(
+            { ownerId: artifact.ownerId, artifactId: artifact.id },
+            artifact.liveDeployment,
+          );
+    return this.cleanup.retirement.retire(
+      artifact,
+      !!live?.capabilities.includes("everything-api"),
+      actor,
+    );
   }
 
   /** Return the files of a revision or build; by default, of the live release or newest build. */

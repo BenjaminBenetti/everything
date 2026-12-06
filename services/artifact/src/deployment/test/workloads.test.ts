@@ -21,6 +21,11 @@ import { runtimeFromPods } from "../model/runtime-state.js";
 import { WorkloadReconciler } from "../service/workload-reconciler.js";
 import { ArtifactLock } from "../../artifact/service/artifact-lock.js";
 import {
+  AppApiClientDeletingError,
+  AppApiNotReadyError,
+  AppApiProviderRefusedError,
+} from "../../capability/error/app-api-client-errors.js";
+import {
   MemoryCredentialGrants,
   MemoryCredentialSecrets,
 } from "../../credential/test/credential-fixture.js";
@@ -257,6 +262,8 @@ test("reconciling runs the live deployment by digest, reusing the stored databas
     },
     "localhost:30500",
     {
+      withdraw: async () => {},
+      admit: async () => {},
       /** Capture app ownership and the stored capability request. */
       reconcile: async (owner, enabled) => {
         capabilityCalls.push([owner.id, owner.ownerId, enabled]);
@@ -312,10 +319,110 @@ test("background reconciliation rechecks existence under the shared lock before 
     {
       reconcile: async () => assert.fail("no credentials"),
       remove: async () => {},
+      withdraw: async () => {},
+      admit: async () => {},
     },
     new ArtifactLock(),
     new MemoryCredentialGrants(),
     new MemoryCredentialSecrets(),
   );
   await reconciler.reconcileAll();
+});
+
+test("resuming after a restore leaves an app being deleted or waiting for API clients stopped, and stops at any other failure", async () => {
+  const artifacts = new MemoryArtifacts();
+  const deployments = new MemoryDeployments();
+  /** A running app whose live deployment asks for Everything API access. */
+  async function app(slug: string) {
+    const added = artifacts.add("dynamic", slug, {
+      liveDeployment: 1,
+      running: true,
+      release: 1,
+    });
+    await deployments.create(
+      { ownerId: owner, artifactId: added.id },
+      {
+        release: 1,
+        author: ada,
+        build: 1,
+        imageDigest: "sha256:abc",
+        port: 8080,
+        env: {},
+        database: false,
+        capabilities: ["everything-api"],
+        diskGi: null,
+        healthPath: null,
+      },
+    );
+    return added;
+  }
+  const deleting = await app("deleting");
+  const waiting = await app("waiting");
+  const healthy = await app("healthy");
+  const failures = new Map<string, Error>([
+    [deleting.id, new AppApiClientDeletingError()],
+    [waiting.id, new AppApiNotReadyError("reader")],
+  ]);
+  const { calls, applied, orchestrator } = recordingOrchestrator();
+  const reconciler = new WorkloadReconciler(
+    artifacts,
+    deployments,
+    orchestrator,
+    {
+      ensure: async () => {
+        throw new Error("No app asks for a database");
+      },
+      remove: async () => {},
+    },
+    "localhost:30500",
+    {
+      withdraw: async () => {},
+      admit: async () => {},
+      reconcile: async (owned) => {
+        const failure = failures.get(owned.id);
+        if (failure) throw failure;
+        return { secretNames: [], fingerprint: null };
+      },
+      remove: async () => {},
+    },
+    new ArtifactLock(),
+    new MemoryCredentialGrants(),
+    new MemoryCredentialSecrets(),
+  );
+  const gone = "0e1d1f6e-8c7e-4c4b-9a43-2d8b8f7c8f11";
+  await reconciler.resume([{ app: gone }, { app: healthy.id }]);
+  // The deleted app's workload is stopped, both known states are left stopped, the rest run.
+  assert.deepEqual(
+    calls.filter((call) => call.startsWith("stop:")),
+    [
+      `stop:${gone}`,
+      `stop:${deleting.id}`,
+      `stop:${deleting.id}`,
+      `stop:${waiting.id}`,
+    ],
+  );
+  assert.deepEqual(
+    applied.map(({ artifactId }) => artifactId),
+    [healthy.id],
+  );
+  // Their records are unchanged: the deletion record stays, and the waiting app starts later.
+  for (const kept of [deleting, waiting])
+    assert.equal(
+      (await artifacts.getById({ ownerId: owner }, kept.id))?.running,
+      true,
+    );
+  // Ordinary reconciliation still reports the deletion, after stopping the app.
+  calls.length = 0;
+  await assert.rejects(
+    reconciler.reconcile(deleting),
+    AppApiClientDeletingError,
+  );
+  assert.deepEqual(calls, [`stop:${deleting.id}`]);
+  // Any other failure, such as Keycloak refusing, ends the resume so the hold is retried.
+  failures.set(healthy.id, new AppApiProviderRefusedError(403));
+  applied.length = 0;
+  await assert.rejects(reconciler.resume([]), AppApiProviderRefusedError);
+  failures.set(healthy.id, new Error("storage failed"));
+  await assert.rejects(reconciler.resume([]), { message: "storage failed" });
+  assert.deepEqual(applied, []);
 });

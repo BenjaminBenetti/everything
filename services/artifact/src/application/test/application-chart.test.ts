@@ -141,6 +141,135 @@ test("the chart gives public apps a cookie host of their own, locally and on rem
   }
 });
 
+test("with backups enabled, the artifact service asks Everything's saved-state host which scoped client protocol it accepts", async () => {
+  for (const files of layouts) {
+    const plain = loadApplicationConfig(
+      environment(container(await render(files), "artifact")),
+    );
+    assert.equal(
+      plain.appApi.everythingSupportUrl,
+      `${plain.appApi.apiUrl}/internal/app-clients`,
+    );
+    const manifests = await render(files, [
+      "backup.operatorSubject=synthetic-chart-operator",
+    ]);
+    const config = loadApplicationConfig(
+      environment(container(manifests, "artifact")),
+    );
+    assert.equal(
+      config.appApi.everythingSupportUrl,
+      "http://backup-settings.everything.svc.cluster.local:8084/internal/app-clients",
+    );
+    // Everything's enrolled container is the saved-state host on that Service's port, which answers
+    // while a restore holds the ordinary process stopped.
+    const everything = container(manifests, "everything") as Container & {
+      args?: string[];
+    };
+    assert.deepEqual(everything.args, [
+      "node",
+      "build/backup/bootstrap/saved-state-host.js",
+    ]);
+    assert.ok(
+      everything.ports.some(
+        (port) =>
+          port.name === "backup-settings" && port.containerPort === 8084,
+      ),
+    );
+    const service = find(manifests, "Service", "backup-settings").spec as {
+      ports: { port: number; targetPort: string | number }[];
+    };
+    assert.deepEqual(
+      service.ports.map(({ port, targetPort }) => [port, targetPort]),
+      [[8084, "backup-settings"]],
+    );
+    // No Ingress routes the internal path, and the saved-state host's Ingress routes only Settings.
+    const routes = manifests
+      .filter((manifest) => manifest.kind === "Ingress")
+      .flatMap((manifest) => (manifest.spec!.rules as Rule[]) ?? [])
+      .flatMap((rule) => rule.http.paths) as unknown as {
+      path: string;
+      backend: { service: { name: string } };
+    }[];
+    assert.ok(routes.length > 0);
+    assert.ok(routes.every(({ path }) => !path.startsWith("/internal")));
+    assert.deepEqual(
+      routes
+        .filter(({ backend }) => backend.service.name === "backup-settings")
+        .map(({ path }) => path),
+      ["/v1/settings/backup"],
+    );
+  }
+});
+
+test("with backups enabled, only the two backup owners share the app client reservation socket, and without backups nothing does", async () => {
+  const socket = "/run/app-client-reservations/private/reservations.sock";
+  /** Every container and init container of every pod template, with its mounts and environment. */
+  const containers = (manifests: Manifest[]) =>
+    manifests.flatMap((manifest) => {
+      const template = (
+        manifest.spec as
+          | {
+              template?: {
+                spec?: {
+                  containers?: unknown[];
+                  initContainers?: unknown[];
+                  volumes?: { name: string }[];
+                };
+              };
+            }
+          | undefined
+      )?.template?.spec;
+      return [
+        ...(template?.containers ?? []),
+        ...(template?.initContainers ?? []),
+      ].map((value) => ({
+        workload: manifest.metadata.name,
+        ...(value as {
+          name: string;
+          env?: { name: string; value?: string }[];
+          volumeMounts?: { name: string; mountPath: string }[];
+        }),
+      }));
+    });
+  for (const files of layouts) {
+    const off = containers(await render(files));
+    assert.ok(
+      off.every(
+        (c) =>
+          !c.env?.some((e) => e.name === "BACKUP_APP_CLIENT_RESERVATIONS") &&
+          !c.volumeMounts?.some((m) => m.name === "backup-app-clients"),
+      ),
+    );
+    const on = containers(
+      await render(files, ["backup.operatorSubject=synthetic-chart-operator"]),
+    );
+    const sharing = on.filter(
+      (c) =>
+        c.env?.some((e) => e.name === "BACKUP_APP_CLIENT_RESERVATIONS") ||
+        c.volumeMounts?.some((m) => m.name === "backup-app-clients"),
+    );
+    assert.deepEqual(sharing.map((c) => [c.workload, c.name]).sort(), [
+      ["everything", "backup-app-catalog"],
+      ["everything", "backup-workspace-catalog"],
+    ]);
+    for (const c of sharing) {
+      assert.equal(
+        c.env!.find((e) => e.name === "BACKUP_APP_CLIENT_RESERVATIONS")!.value,
+        socket,
+      );
+      assert.deepEqual(
+        c.volumeMounts!.filter((m) => m.name === "backup-app-clients"),
+        [
+          {
+            name: "backup-app-clients",
+            mountPath: "/run/app-client-reservations",
+          },
+        ],
+      );
+    }
+  }
+});
+
 test("the artifact service refuses a public apps hostname shared with the artifact host or the application", async () => {
   for (const hostname of ["localhost", "LOCALHOST.", "Localhost"]) {
     const manifests = await render(

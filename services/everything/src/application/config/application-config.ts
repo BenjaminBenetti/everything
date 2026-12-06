@@ -1,5 +1,6 @@
 import path from "node:path";
 import envSchema from "env-schema";
+import { everythingAppAudience } from "@everything/artifact-contracts/everything-api";
 import { Value } from "typebox/value";
 import { sharesCookieHost } from "@everything/security/cookie-host";
 import type { FleetSettings } from "../../fleet/model/fleet-settings.js";
@@ -70,6 +71,11 @@ export function loadApplicationConfig(
     env: false,
     data: environment,
   });
+  // Scoped app clients' audience is accepted only through their bindings, never as the API's own.
+  if (settings.OIDC_AUDIENCE === everythingAppAudience)
+    throw new Error(
+      `OIDC_AUDIENCE must differ from the app client audience ${everythingAppAudience}`,
+    );
   // Teammates' browsers open private apps on the artifact host and public apps on the public apps
   // host; browsers send a hostname's cookies to every port, so they need different hostnames.
   if (

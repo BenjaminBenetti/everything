@@ -5,6 +5,9 @@ env:
   BACKUP_CREDENTIAL_TOKEN: { secretName: backup-peer-credentials, key: token }
   BACKUP_CREDENTIAL_KEY:
     { secretName: backup-peer-credentials, key: encryption-key }
+  # Everything's saved-state host keeps answering this constant while a restore holds its ordinary
+  # process stopped, so resuming a restored app that waits for a scoped client can finish.
+  EVERYTHING_APP_CLIENT_SUPPORT_URL: "http://backup-settings.{{ .Release.Namespace }}.svc.cluster.local:8084/internal/app-clients"
 ports:
   backup-owner:
     { containerPort: 8096, servicePort: 8096, serviceName: backup-content }

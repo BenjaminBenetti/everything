@@ -28,6 +28,7 @@ import type {
   ArtifactScope,
   WithinArtifactScope,
 } from "../interface/artifact-repository.js";
+import type { AppRetirement, Retirement } from "../interface/app-retirement.js";
 import type { Artifact, ArtifactChanges } from "../model/artifact.js";
 
 /** The owner every fixture artifact belongs to. */
@@ -410,5 +411,38 @@ export class MemoryDeployments implements DeploymentRepository {
       .slice(keep)
       .filter((record) => record.release !== protect);
     for (const record of expired) await this.delete(scope, record.id);
+  }
+}
+
+/**
+ * Retirement over memory records, all or nothing like the PostgreSQL one: it unpublishes when asked
+ * and, once `adopted`, records the app's deletion; `failing` refuses before anything changes.
+ */
+export class MemoryRetirement implements AppRetirement {
+  readonly deletions: string[] = [];
+  failing = false;
+  constructor(
+    private readonly artifacts: MemoryArtifacts,
+    public adopted = false,
+  ) {}
+  async retire(
+    artifact: Artifact,
+    unpublish: boolean,
+    actor: ArtifactAuthor,
+  ): Promise<Retirement> {
+    if (this.failing) throw new Error("retirement failed");
+    let stored = artifact;
+    if (unpublish) {
+      const retired = await this.artifacts.update(
+        { ownerId: artifact.ownerId },
+        artifact.id,
+        { running: false, liveDeployment: null, updatedBy: actor },
+      );
+      if (!retired)
+        throw new Error("The app changed while it was being deleted");
+      stored = retired;
+    }
+    if (this.adopted) this.deletions.push(artifact.id);
+    return { artifact: stored, started: unpublish || this.adopted };
   }
 }

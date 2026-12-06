@@ -52,6 +52,14 @@ export const environmentSchema = Type.Object({
   OIDC_JWKS_URL: required,
   OIDC_AUDIENCE: required,
   EVERYTHING_API_URL: Type.String({ pattern: "^https?://[^/]+$" }),
+  /**
+   * Where Everything says which scoped app client protocol it accepts; by default under
+   * EVERYTHING_API_URL. With backups enabled, Everything's saved-state host, which keeps answering
+   * while a restore holds the ordinary process stopped.
+   */
+  EVERYTHING_APP_CLIENT_SUPPORT_URL: Type.Optional(
+    Type.String({ pattern: "^https?://[^/]+/internal/app-clients$" }),
+  ),
   EVERYTHING_API_AUDIENCE: required,
   KEYCLOAK_ADMIN_URL: Type.String({
     pattern: "^https?://[^/]+/auth/admin/realms/[^/]+$",
@@ -61,6 +69,23 @@ export const environmentSchema = Type.Object({
   }),
   APP_PROVISIONER_CLIENT_ID: required,
   APP_PROVISIONER_CLIENT_SECRET: required,
+  /**
+   * Keycloak client through which Everything calls this service; only its tokens may resolve which
+   * app and owner a scoped app client acts for.
+   */
+  EVERYTHING_SERVICE_CLIENT_ID: required,
+  /** The upgrader, which says whether this release is committed, for new scoped app clients. */
+  UPGRADER_URL: Type.String({ pattern: "^https?://[^/]+$" }),
+  /** This service's account token for the upgrader's audience, projected and refreshed by Kubernetes. */
+  UPGRADER_TOKEN_FILE: Type.String({ pattern: "^/" }),
+  /**
+   * The chart this service was installed with, `<name>-<version>` as Helm records it; the upgrader
+   * answers committed only for its own chart, so it must be the same.
+   */
+  UPGRADER_CHART: Type.String({
+    pattern:
+      "^[a-z0-9]([a-z0-9-]*[a-z0-9])?-[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?$",
+  }),
   DATABASE_URL: Type.String({ pattern: "^postgres(?:ql)?://" }),
   DATABASE_PASSWORD: required,
   ARTIFACT_DATA_DATABASE: required,

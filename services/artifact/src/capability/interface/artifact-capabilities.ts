@@ -13,6 +13,18 @@ export interface CapabilityProvider {
   ensure(owner: CapabilityOwner): Promise<Readonly<Record<string, string>>>;
   /** Remove the capability's external resources. */
   remove(owner: CapabilityOwner): Promise<void>;
+  /** Start accepting what ensure provisioned, now that its Secret is written; optional. */
+  activate?(owner: CapabilityOwner): Promise<void>;
+  /**
+   * Stop accepting the capability's credentials before the app is deleted, so that a deletion that
+   * fails part way can't be undone by a later reconciliation; optional.
+   */
+  withdraw?(owner: CapabilityOwner): Promise<void>;
+  /**
+   * Refuse to run an app this capability is deleting, whether or not its release enables the
+   * capability; optional.
+   */
+  admit?(owner: CapabilityOwner): Promise<void>;
 }
 
 /** Credentials are written only to app-owned Kubernetes Secrets. */
@@ -42,4 +54,8 @@ export interface ArtifactCapabilities {
   ): Promise<CapabilityEnvironment>;
   /** Remove every capability belonging to a deleted app. */
   remove(owner: CapabilityOwner): Promise<void>;
+  /** Stop accepting every capability's credentials of an app about to be deleted. */
+  withdraw(owner: CapabilityOwner): Promise<void>;
+  /** Refuse to run an app any capability is deleting, before anything is provisioned for it. */
+  admit(owner: CapabilityOwner): Promise<void>;
 }

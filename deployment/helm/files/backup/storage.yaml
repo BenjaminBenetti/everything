@@ -38,6 +38,8 @@ volumes:
   backup-artifacts: { emptyDir: {} }
   backup-app-data: { emptyDir: {} }
   backup-no-token: { emptyDir: {} }
+  # The artifact backup owner's read-only reservation inventory, for the realm owner alone.
+  backup-app-clients: { emptyDir: {} }
 sidecars:
   backup-helper:
     image: everything-backup
@@ -83,8 +85,10 @@ sidecars:
         }
       SESSION_ENCRYPTION_KEY:
         { secretName: browser-auth, key: session-encryption-key }
+      BACKUP_APP_CLIENT_RESERVATIONS: /run/app-client-reservations/private/reservations.sock
     volumeMounts:
       fleet-definitions-rpc: /run/fleet-definitions
+      backup-app-clients: /run/app-client-reservations
       backup-jobs: /backup
       backup-fleets: /run/backup-owners/fleet-definitions
       backup-realm: /run/backup-owners/realm
@@ -105,7 +109,9 @@ sidecars:
           secretName: "{{ .Values.global.databaseCredentialsSecret }}",
           key: artifact,
         }
+      BACKUP_APP_CLIENT_RESERVATIONS: /run/app-client-reservations/private/reservations.sock
     volumeMounts:
+      backup-app-clients: /run/app-client-reservations
       backup-jobs: /backup
       backup-credentials: /run/backup-owners/credentials
       backup-artifacts: /run/backup-owners/artifacts

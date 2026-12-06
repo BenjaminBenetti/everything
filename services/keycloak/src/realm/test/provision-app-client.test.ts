@@ -13,7 +13,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { FixtureClient, FixtureState } from "./kcadm-fixture.ts";
+import type {
+  FixtureClient,
+  FixtureMapper,
+  FixtureState,
+} from "./kcadm-fixture.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.resolve(here, "../script/provision-app-client.sh");
@@ -575,7 +579,16 @@ test("the full provisioning keeps its steps and adds the scope", async () => {
     "update clients/provisioner-uuid",
     "add-roles -r",
     `update clients/provisioner-uuid/default-client-scopes/${adminApiScope}`,
+    "create client-scopes",
     "update realms/everything",
+  ]);
+  assert.deepEqual(appScopes(result), [
+    {
+      name: "everything-app-api",
+      protocol: "openid-connect",
+      mappers: [storedAppScopeMapper],
+      roles: {},
+    },
   ]);
   assert.equal(client(result).secret, provisionerSecret);
   assert.deepEqual(client(result).defaultScopes, [
@@ -605,9 +618,339 @@ test("the full provisioning keeps its steps and adds the scope", async () => {
 });
 
 test("rejects unknown arguments", async () => {
-  for (const args of [["--everything"], ["--post-start"]]) {
+  for (const args of [
+    ["--everything"],
+    ["--post-start"],
+    ["--app-api-scope", "--everything"],
+  ]) {
     const result = await run(state(), args);
     assert.equal(result.code, 2, args.join(" "));
     assert.equal(result.state.calls.length, 0);
+  }
+});
+
+// ===========================================
+// App API client scope
+// ===========================================
+
+/** The one mapper the app API scope has, exactly as the script defines it. */
+const appScopeMapper: FixtureMapper = {
+  name: "everything-app-api audience",
+  protocol: "openid-connect",
+  protocolMapper: "oidc-audience-mapper",
+  config: {
+    "included.custom.audience": "everything-app-api",
+    "access.token.claim": "true",
+    "id.token.claim": "false",
+    "introspection.token.claim": "false",
+  },
+};
+
+/** The mapper as Keycloak stores it, with its UserInfo setting filled in from its ID token setting. */
+const storedAppScopeMapper: FixtureMapper = {
+  ...appScopeMapper,
+  config: { ...appScopeMapper.config, "userinfo.token.claim": "false" },
+};
+
+/** The realm's scopes named everything-app-api after a run, without their IDs. */
+function appScopes(result: Run) {
+  return result.state.realms
+    .everything!.scopes.filter((scope) => scope.name === "everything-app-api")
+    .map(({ name, protocol, mappers, roles }) => ({
+      name,
+      protocol,
+      mappers,
+      roles,
+    }));
+}
+
+/** A realm that already has the app API scope, as an earlier run created it, changed by `change`. */
+function installed(
+  change: (
+    scope: FixtureState["realms"][string]["scopes"][number],
+    realm: FixtureState["realms"][string],
+  ) => void = () => {},
+): FixtureState {
+  const initial = state();
+  const realm = initial.realms.everything!;
+  const scope = {
+    id: "scope-app-api",
+    name: "everything-app-api",
+    protocol: "openid-connect",
+    mappers: [structuredClone(appScopeMapper)],
+    roles: {},
+  };
+  realm.scopes.push(scope);
+  realm.defaultDefaultScopes = ["scope-basic", "scope-roles"];
+  realm.defaultOptionalScopes = ["scope-offline"];
+  change(scope, realm);
+  return initial;
+}
+
+test("creates the app API scope once, exactly as Everything expects, and changes nothing else", async () => {
+  const health = await healthServer();
+  try {
+    const created = await run(state(), ["--app-api-scope"], {
+      port: health.port,
+    });
+    assert.equal(created.code, 0, created.stderr);
+    assert.deepEqual(writes(created), ["create client-scopes"]);
+    assert.deepEqual(appScopes(created), [
+      {
+        name: "everything-app-api",
+        protocol: "openid-connect",
+        mappers: [storedAppScopeMapper],
+        roles: {},
+      },
+    ]);
+    assert.match(
+      created.stderr,
+      /Created the everything-app-api client scope in realm everything\./,
+    );
+    assert.deepEqual(
+      client(created),
+      provisioner(),
+      "the provisioner is unchanged",
+    );
+    assertCredentialsKept(created);
+
+    const again = await run(
+      { ...created.state, calls: [] },
+      ["--app-api-scope"],
+      {
+        port: health.port,
+      },
+    );
+    assert.equal(again.code, 0, again.stderr);
+    assert.deepEqual(writes(again), []);
+    assert.match(
+      again.stderr,
+      /Realm everything already has the everything-app-api client scope\./,
+    );
+    assert.deepEqual(appScopes(again), appScopes(created));
+  } finally {
+    health.server.close();
+  }
+});
+
+test("Keycloak's stored defaults for unset settings are not drift", async () => {
+  const health = await healthServer();
+  try {
+    for (const [label, change] of [
+      ["as defined", () => {}],
+      [
+        "UserInfo filled in",
+        (scope) =>
+          (scope.mappers![0]!.config["userinfo.token.claim"] = "false"),
+      ],
+    ] as [string, Parameters<typeof installed>[0]][]) {
+      const result = await run(installed(change), ["--app-api-scope"], {
+        port: health.port,
+      });
+      assert.equal(result.code, 0, `${label}: ${result.stderr}`);
+      assert.deepEqual(writes(result), [], label);
+    }
+    const userinfo = await run(
+      installed(
+        (scope) => (scope.mappers![0]!.config["userinfo.token.claim"] = "true"),
+      ),
+      ["--app-api-scope"],
+      { port: health.port },
+    );
+    assert.equal(userinfo.code, 1, "a claim in UserInfo too is drift");
+  } finally {
+    health.server.close();
+  }
+});
+
+test("an app API scope that differs is reported and left exactly as it is", async () => {
+  const health = await healthServer();
+  const drifts: [string, Parameters<typeof installed>[0]][] = [
+    [
+      "another audience",
+      (scope) =>
+        (scope.mappers![0]!.config["included.custom.audience"] =
+          "everything-api"),
+    ],
+    [
+      "also in ID tokens",
+      (scope) => (scope.mappers![0]!.config["id.token.claim"] = "true"),
+    ],
+    [
+      "an extra setting",
+      (scope) => (scope.mappers![0]!.config["lightweight.claim"] = "true"),
+    ],
+    [
+      "a missing setting",
+      (scope) => delete scope.mappers![0]!.config["introspection.token.claim"],
+    ],
+    [
+      "an extra mapper",
+      (scope) =>
+        scope.mappers!.push({
+          name: "everything_app_owner",
+          protocol: "openid-connect",
+          protocolMapper: "oidc-hardcoded-claim-mapper",
+          config: { "claim.name": "everything_app_owner", "claim.value": "x" },
+        }),
+    ],
+    [
+      "another mapper type",
+      (scope) =>
+        (scope.mappers![0]!.protocolMapper = "oidc-hardcoded-claim-mapper"),
+    ],
+    ["no mapper", (scope) => (scope.mappers = [])],
+    [
+      "a role mapping",
+      (scope) => (scope.roles = { realmMappings: [{ name: "admin" }] }),
+    ],
+    [
+      "a realm default",
+      (_scope, realm) => realm.defaultDefaultScopes!.push("scope-app-api"),
+    ],
+    [
+      "a realm optional scope",
+      (_scope, realm) => realm.defaultOptionalScopes!.push("scope-app-api"),
+    ],
+    ["another protocol", (scope) => (scope.protocol = "saml")],
+  ];
+  try {
+    for (const [label, change] of drifts) {
+      const initial = installed(change);
+      const before = structuredClone(initial.realms.everything!.scopes);
+      const result = await run(initial, ["--app-api-scope"], {
+        port: health.port,
+      });
+      assert.equal(result.code, 1, label);
+      assert.deepEqual(writes(result), [], label);
+      assert.deepEqual(result.state.realms.everything!.scopes, before, label);
+      assert.match(result.stderr, /is not the one Everything installs/, label);
+      assertCredentialsKept(result);
+    }
+    const duplicated = installed((scope, realm) =>
+      realm.scopes.push({ ...structuredClone(scope), id: "scope-app-api-2" }),
+    );
+    const result = await run(duplicated, ["--app-api-scope"], {
+      port: health.port,
+    });
+    assert.equal(result.code, 1);
+    assert.deepEqual(writes(result), []);
+    assert.match(
+      result.stderr,
+      /more than one client scope named everything-app-api/,
+    );
+  } finally {
+    health.server.close();
+  }
+});
+
+test("a scope Keycloak would not create, or could not read, is reported without changing anything else", async () => {
+  const health = await healthServer();
+  try {
+    const refused = await run(
+      state({ scopeCreateError: "HTTP 403 Forbidden" }),
+      ["--app-api-scope"],
+      {
+        port: health.port,
+      },
+    );
+    assert.equal(refused.code, 1);
+    assert.match(
+      refused.stderr,
+      /Keycloak did not create the everything-app-api client scope in realm everything \(HTTP 403 Forbidden\)/,
+    );
+    assert.deepEqual(appScopes(refused), []);
+    const unreadable = await run(
+      { ...installed(), scopeReadError: "HTTP 500 Internal Server Error" },
+      ["--app-api-scope"],
+      { port: health.port },
+    );
+    assert.equal(unreadable.code, 1);
+    assert.match(
+      unreadable.stderr,
+      /Could not read the everything-app-api client scope/,
+    );
+    assert.deepEqual(writes(unreadable), []);
+  } finally {
+    health.server.close();
+  }
+});
+
+test("as the postStart hook, both scopes are handled after one sign-in, and a problem with either keeps Keycloak running", async () => {
+  const health = await healthServer();
+  try {
+    const both = await run(
+      state(),
+      ["--admin-api-scope", "--app-api-scope", "--post-start"],
+      {
+        port: health.port,
+      },
+    );
+    assert.equal(both.code, 0, both.stderr);
+    assert.equal(
+      both.state.calls.filter((call) => call.args[0] === "config").length,
+      1,
+      "one sign-in",
+    );
+    assert.deepEqual(writes(both), [
+      `update clients/provisioner-uuid/default-client-scopes/${adminApiScope}`,
+      "create client-scopes",
+    ]);
+    assert.match(
+      both.processLog,
+      /Created the everything-app-api client scope/,
+    );
+    assertCredentialsKept(both);
+
+    // A differing app scope is reported, the admin API scope is still added, and Keycloak keeps running.
+    const drifted = await run(
+      installed(
+        (scope) =>
+          (scope.mappers![0]!.config["included.custom.audience"] =
+            "everything-api"),
+      ),
+      ["--admin-api-scope", "--app-api-scope", "--post-start"],
+      { port: health.port },
+    );
+    assert.equal(
+      drifted.code,
+      0,
+      "a configuration problem never restarts Keycloak",
+    );
+    assert.deepEqual(writes(drifted), [
+      `update clients/provisioner-uuid/default-client-scopes/${adminApiScope}`,
+    ]);
+    assert.match(
+      drifted.processLog,
+      /new apps can't get Everything API clients; apps that already have one, and sign-in, are unaffected/,
+    );
+    assert.match(
+      drifted.processLog,
+      /Keycloak keeps running; fix the cause above, then restart Keycloak\./,
+    );
+    assert.doesNotMatch(
+      drifted.processLog,
+      /Could not confirm that everything-app-provisioner/,
+    );
+
+    // A missing provisioner doesn't stop the app scope.
+    const noProvisioner = state();
+    noProvisioner.realms.everything!.clients =
+      noProvisioner.realms.everything!.clients.slice(1);
+    const partial = await run(
+      noProvisioner,
+      ["--admin-api-scope", "--app-api-scope", "--post-start"],
+      {
+        port: health.port,
+      },
+    );
+    assert.equal(partial.code, 0);
+    assert.deepEqual(writes(partial), ["create client-scopes"]);
+    assert.match(
+      partial.processLog,
+      /Could not confirm that everything-app-provisioner has the kc-admin-api/,
+    );
+  } finally {
+    health.server.close();
   }
 });
