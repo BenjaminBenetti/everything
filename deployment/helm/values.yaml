@@ -855,6 +855,10 @@ services:
       # Build jobs, in their own namespace, download their source from the internal port.
       BUILD_SOURCE_URL: "http://artifact.{{ .Release.Namespace }}.svc.cluster.local:8081"
       BUILDKIT_IMAGE: moby/buildkit:v0.33.1-rootless
+      # The upgrader answers only whether the release is committed, for the token on the
+      # upgrader-token volume; the artifact service creates no scoped app client storage before then.
+      UPGRADER_URL: http://upgrader:8080
+      UPGRADER_TOKEN_FILE: /var/run/secrets/upgrader/token
     ports:
       # The artifact host, through the artifact Ingress.
       http: { containerPort: 8080, servicePort: 8080 }
@@ -912,6 +916,12 @@ services:
         mountPath: /content
         persistentVolume: { size: 10Gi }
       tmp: { mountPath: /tmp, emptyDir: {} }
+      # Proves to the upgrader that a release readiness question comes from the artifact service's
+      # account; the upgrader accepts it for that question alone. No Kubernetes permission comes with it.
+      upgrader-token:
+        mountPath: /var/run/secrets/upgrader
+        serviceAccountToken:
+          audience: "{{ tpl .Values.upgrades.tokenAudience . }}"
 
   # Telemetry storage: OpenObserve (AGPL-3.0, github.com/openobserve/openobserve) run unchanged from
   # its published image, for amd64 and arm64, as one node keeping its data on its own disk. Everything
@@ -1055,6 +1065,11 @@ services:
       SETTINGS_FILE: /settings/values.yaml
       TOKEN_AUDIENCE: "{{ tpl .Values.upgrades.tokenAudience . }}"
       CALLER_SERVICE_ACCOUNT: everything
+      # The artifact service's account may ask only whether the release is committed: whether its
+      # latest Helm revision is deployed with this chart, CHART_NAME-CURRENT_VERSION. It reaches no
+      # upgrade route, and Everything's account doesn't reach this one.
+      READINESS_CALLER_SERVICE_ACCOUNT: artifact
+      CHART_NAME: "{{ .Chart.Name }}"
       # Helm keeps its configuration, caches, and downloaded charts on the scratch volume.
       HELM_CONFIG_HOME: /tmp/helm/config
       HELM_CACHE_HOME: /tmp/helm/cache

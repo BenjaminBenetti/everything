@@ -12,12 +12,28 @@ const status: UpgradeStatus = {
   lastUpgrade: null,
 };
 
-/** The API with a verifier accepting only "everything" and recorded upgrade requests. */
-async function application(context: {
-  after: (cleanup: () => Promise<void>) => void;
-}) {
+/** The API with verifiers accepting only "everything" or only "artifact", and recorded requests. */
+async function application(
+  context: {
+    after: (cleanup: () => Promise<void>) => void;
+  },
+  committed = true,
+) {
   const requested: string[] = [];
+  let readinessAsked = 0;
   const app = await createHttpApplication({
+    readinessVerifier: {
+      verify: async (token) => {
+        if (token !== "artifact") throw new Error("rejected");
+        return { subject: "system:serviceaccount:everything:artifact" };
+      },
+    },
+    readiness: {
+      committed: async () => {
+        readinessAsked++;
+        return committed;
+      },
+    },
     verifier: {
       verify: async (token) => {
         if (token !== "everything") throw new Error("rejected");
@@ -34,7 +50,7 @@ async function application(context: {
     },
   });
   context.after(() => app.close());
-  return { app, requested };
+  return { app, requested, readinessAsked: () => readinessAsked };
 }
 
 const caller = { authorization: "Bearer everything" };
@@ -102,4 +118,69 @@ test("reports status and starts upgrades to well-formed versions", async (contex
       JSON.stringify(payload),
     );
   assert.deepEqual(requested, ["0.2.0"]);
+});
+
+const artifact = { authorization: "Bearer artifact" };
+
+test("only the artifact service's token reaches release readiness, and it reaches nothing else", async (context) => {
+  const { app, requested, readinessAsked } = await application(context);
+  for (const headers of [{}, caller, { authorization: "Bearer teammate" }])
+    assert.equal(
+      (await app.inject({ url: "/v1/release-readiness", headers })).statusCode,
+      401,
+      JSON.stringify(headers),
+    );
+  assert.equal(readinessAsked(), 0);
+  // The artifact service's token is refused by the upgrade routes, read or write.
+  assert.equal(
+    (await app.inject({ url: "/v1/upgrade", headers: artifact })).statusCode,
+    401,
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/v1/upgrade",
+        headers: artifact,
+        payload: { version: "0.2.0" },
+      })
+    ).statusCode,
+    401,
+  );
+  assert.deepEqual(requested, []);
+  // Everything's token still reaches its own routes.
+  assert.equal(
+    (await app.inject({ url: "/v1/upgrade", headers: caller })).statusCode,
+    200,
+  );
+});
+
+test("release readiness answers only whether the release is committed, never cached", async (context) => {
+  for (const committed of [true, false]) {
+    const { app, readinessAsked } = await application(context, committed);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const answer = await app.inject({
+        url: "/v1/release-readiness",
+        headers: artifact,
+      });
+      assert.equal(answer.statusCode, 200);
+      assert.deepEqual(answer.json(), { committed });
+      assert.equal(answer.headers["cache-control"], "no-store");
+    }
+    assert.equal(readinessAsked(), 2);
+  }
+  const { app, readinessAsked } = await application(context);
+  // It takes no input: no query, body, or other method selects what Helm reads.
+  for (const request of [
+    { method: "POST" as const, url: "/v1/release-readiness" },
+    { method: "PUT" as const, url: "/v1/release-readiness" },
+    { method: "GET" as const, url: "/v1/release-readiness/history" },
+    { method: "GET" as const, url: "/v1/release-history" },
+  ])
+    assert.equal(
+      (await app.inject({ ...request, headers: artifact })).statusCode,
+      404,
+      `${request.method} ${request.url}`,
+    );
+  assert.equal(readinessAsked(), 0);
 });

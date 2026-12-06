@@ -33,8 +33,18 @@ export const environmentSchema = Type.Object({
   CURRENT_VERSION: releaseVersion,
   /** Audience of the service account tokens callers present, so they are valid nowhere else. */
   TOKEN_AUDIENCE: required,
-  /** The only service account, in the release's namespace, allowed to call the API. */
+  /** The only service account, in the release's namespace, allowed to call the upgrade routes. */
   CALLER_SERVICE_ACCOUNT: kubernetesName,
+  /**
+   * The only service account, in the release's namespace, allowed to ask whether the release is
+   * committed, and nothing else; it must differ from CALLER_SERVICE_ACCOUNT.
+   */
+  READINESS_CALLER_SERVICE_ACCOUNT: kubernetesName,
+  /** Name of the chart installed, which the chart sets; with CURRENT_VERSION, what the release must run. */
+  CHART_NAME: Type.String({
+    pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+    maxLength: 63,
+  }),
 });
 
 /** Runtime-validated configuration of one upgrade Job. */

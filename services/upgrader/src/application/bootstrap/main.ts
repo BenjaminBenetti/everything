@@ -2,6 +2,8 @@ import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { KubernetesTokenVerifier } from "../../auth/adapter/kubernetes-token-verifier.js";
 import { createKubernetesClients } from "../../cluster/factory/kubernetes-client.js";
+import { HelmReleaseReadiness } from "../../readiness/adapter/helm-release-readiness.js";
+import { ProcessOutputRunner } from "../../readiness/adapter/process-output-runner.js";
 import { OciChartRegistry } from "../../release/adapter/oci-chart-registry.js";
 import { CachedChartVersions } from "../../release/service/cached-chart-versions.js";
 import type { ChartVersions } from "../../release/interface/chart-versions.js";
@@ -54,6 +56,18 @@ async function main(): Promise<void> {
       config.caller,
     ),
     upgrades,
+    readinessVerifier: new KubernetesTokenVerifier(
+      clients.authentication,
+      config.readinessCaller,
+    ),
+    readiness: new HelmReleaseReadiness(
+      {
+        name: config.release.name,
+        namespace: config.release.namespace,
+        expectedChart: config.expectedChart,
+      },
+      new ProcessOutputRunner(),
+    ),
   });
   closeOnTermination(app);
   await app.listen({ host: "0.0.0.0", port: config.port });
