@@ -121,6 +121,29 @@ test("later deployments keep omitted settings and replace given ones", async () 
   );
 });
 
+test("after a deletion unpublished an app, a deploy that omits capabilities doesn't give its Everything API access back", async () => {
+  const { artifacts, app, deployments, scope, service } = await fixture();
+  await service.deploy(owner, ada, "app", {
+    capabilities: ["everything-api"],
+    database: true,
+    diskGi: 1,
+  });
+  // A deletion stops and unpublishes the app first, keeping its release number, then fails.
+  await artifacts.update({ ownerId: owner }, app.id, {
+    running: false,
+    liveDeployment: null,
+    updatedBy: ada,
+  });
+  await service.deploy(owner, ada, "app", {});
+  const next = await deployments.findByRelease(scope, 2);
+  assert.deepEqual(next?.capabilities, []);
+  // Only a deploy that asks for the access again gives it.
+  await service.deploy(owner, ada, "app", { capabilities: ["everything-api"] });
+  assert.deepEqual((await deployments.findByRelease(scope, 3))?.capabilities, [
+    "everything-api",
+  ]);
+});
+
 test("a disk keeps the size it was created with", async () => {
   const { artifacts, app, service } = await fixture();
   await service.deploy(owner, ada, "app", { diskGi: 2 });
