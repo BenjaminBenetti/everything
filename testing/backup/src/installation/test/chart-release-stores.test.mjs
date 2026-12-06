@@ -119,6 +119,18 @@ test("rendered owner profiles and ordinary registry, realm and telemetry routes"
       env(registry.containers[0], "REGISTRY_HTTP_ADDR"),
       "127.0.0.1:5001",
     );
+    // The registry image's default debug server would otherwise bind :5001 beside the gated
+    // listener, so every listener in the shared pod network needs a port of its own.
+    const listeners = [
+      ...["REGISTRY_HTTP_ADDR", "REGISTRY_HTTP_DEBUG_ADDR"].map((key) =>
+        Number(env(registry.containers[0], key)?.split(":").pop()),
+      ),
+      ...[...registry.containers, ...registry.initContainers].flatMap((c) =>
+        (c.ports ?? []).map((p) => p.containerPort),
+      ),
+    ];
+    assert.ok(listeners.every(Number.isInteger), listeners.join(","));
+    assert.equal(new Set(listeners).size, listeners.length, listeners.join(","));
     assert.equal(env(realm.containers[0], "KC_HTTP_PORT"), "8082");
     assert.equal(env(realm.containers[0], "KC_HTTP_HOST"), "127.0.0.1");
     assert.equal(

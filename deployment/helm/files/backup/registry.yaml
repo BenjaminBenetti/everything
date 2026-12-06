@@ -1,5 +1,8 @@
 env:
   REGISTRY_HTTP_ADDR: "127.0.0.1:5001"
+  # The image's default configuration serves debug and metrics on :5001, which the registry now
+  # listens on behind the admission gate; keep that server off the gate's upstream port.
+  REGISTRY_HTTP_DEBUG_ADDR: "127.0.0.1:5002"
 # Keep the adapter in the pod that owns this release's existing RWO claim.
 ports:
   admission:
