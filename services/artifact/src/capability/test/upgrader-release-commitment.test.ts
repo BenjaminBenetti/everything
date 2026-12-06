@@ -8,6 +8,9 @@ import {
   UpgraderReleaseCommitment,
 } from "../adapter/upgrader-release-commitment.js";
 
+/** The chart this service was rendered from. */
+const chart = "everything-0.18.0";
+
 /** A token file holding the given token, removed after the test. */
 async function tokenFile(
   context: { after: (cleanup: () => Promise<void>) => void },
@@ -36,7 +39,7 @@ test("asks the upgrader's readiness route with the projected token, bounded, and
     Response.json({ committed: true }),
   );
   const commitment = new UpgraderReleaseCommitment(
-    { url: "http://upgrader:8080", tokenFile: file },
+    { url: "http://upgrader:8080", tokenFile: file, chart },
     fetcher,
   );
   assert.equal(await commitment.committed(), true);
@@ -50,6 +53,16 @@ test("asks the upgrader's readiness route with the projected token, bounded, and
     new Headers(request!.init.headers).get("authorization"),
     "Bearer projected-token",
   );
+  // It names its own chart, which only the upgrader's own chart matches; nothing else is sent.
+  assert.deepEqual([...new Headers(request!.init.headers).keys()].sort(), [
+    "accept",
+    "authorization",
+    "x-everything-chart",
+  ]);
+  assert.equal(
+    new Headers(request!.init.headers).get("x-everything-chart"),
+    chart,
+  );
   assert.equal(request!.init.body, undefined);
   assert.ok(
     releaseReadinessTimeoutMs > 5_000 && releaseReadinessTimeoutMs <= 10_000,
@@ -62,7 +75,7 @@ test("the token is read again for each question, as the kubelet rotates it", asy
     Response.json({ committed: true }),
   );
   const commitment = new UpgraderReleaseCommitment(
-    { url: "http://upgrader:8080", tokenFile: file },
+    { url: "http://upgrader:8080", tokenFile: file, chart },
     fetcher,
   );
   await commitment.committed();
@@ -116,7 +129,7 @@ test("anything but exactly a committed answer is not committed", async (context)
     const { fetcher } = upgrader(answer);
     assert.equal(
       await new UpgraderReleaseCommitment(
-        { url: "http://upgrader:8080", tokenFile: file },
+        { url: "http://upgrader:8080", tokenFile: file, chart },
         fetcher,
       ).committed(),
       false,
@@ -133,7 +146,7 @@ test("without a readable token it does not ask and is not committed", async (con
     );
     assert.equal(
       await new UpgraderReleaseCommitment(
-        { url: "http://upgrader:8080", tokenFile: file },
+        { url: "http://upgrader:8080", tokenFile: file, chart },
         fetcher,
       ).committed(),
       false,
@@ -165,7 +178,7 @@ test("a real request past the timeout is abandoned as not committed", async (con
     })) as typeof fetch;
   assert.equal(
     await new UpgraderReleaseCommitment(
-      { url: `http://127.0.0.1:${port}`, tokenFile: file },
+      { url: `http://127.0.0.1:${port}`, tokenFile: file, chart },
       abortingFetch,
     ).committed(),
     false,

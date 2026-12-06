@@ -139,6 +139,13 @@ test("a packaged release's upgrader expects its own chart and version, and only 
       `${mount?.mountPath}/token`,
     );
     assert.equal(artifactEnvironment.UPGRADER_URL, "http://upgrader:8080");
+    // The artifact service names the same chart, so only a pod of this chart version is answered
+    // committed; the revision number is never part of it, since a rollback creates a newer one.
+    assert.equal(artifactEnvironment.UPGRADER_CHART, config.expectedChart);
+    assert.doesNotMatch(
+      JSON.stringify(artifact.containers[0]!.env),
+      /REVISION/i,
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -866,6 +866,10 @@ services:
       # upgrader-token volume; the artifact service creates no scoped app client storage before then.
       UPGRADER_URL: http://upgrader:8080
       UPGRADER_TOKEN_FILE: /var/run/secrets/upgrader/token
+      # The chart this pod was rendered from, as Helm records it. The upgrader answers committed only
+      # when it is the upgrader's own chart and the release's latest revision is deployed with it, so
+      # a pod of another chart version never adopts scoped clients.
+      UPGRADER_CHART: "{{ .Chart.Name }}-{{ .Chart.Version }}"
     ports:
       # The artifact host, through the artifact Ingress.
       http: { containerPort: 8080, servicePort: 8080 }

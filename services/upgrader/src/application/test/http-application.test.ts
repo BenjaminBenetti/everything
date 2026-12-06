@@ -20,7 +20,7 @@ async function application(
   committed = true,
 ) {
   const requested: string[] = [];
-  let readinessAsked = 0;
+  const readinessAsked: string[] = [];
   const app = await createHttpApplication({
     readinessVerifier: {
       verify: async (token) => {
@@ -29,8 +29,8 @@ async function application(
       },
     },
     readiness: {
-      committed: async () => {
-        readinessAsked++;
+      committed: async (chart) => {
+        readinessAsked.push(chart);
         return committed;
       },
     },
@@ -50,7 +50,7 @@ async function application(
     },
   });
   context.after(() => app.close());
-  return { app, requested, readinessAsked: () => readinessAsked };
+  return { app, requested, readinessAsked: () => readinessAsked.length };
 }
 
 const caller = { authorization: "Bearer everything" };
@@ -121,6 +121,8 @@ test("reports status and starts upgrades to well-formed versions", async (contex
 });
 
 const artifact = { authorization: "Bearer artifact" };
+/** The artifact service's question, naming the chart it was rendered from. */
+const asking = { ...artifact, "x-everything-chart": "everything-0.18.0" };
 
 test("only the artifact service's token reaches release readiness, and it reaches nothing else", async (context) => {
   const { app, requested, readinessAsked } = await application(context);
@@ -161,13 +163,26 @@ test("release readiness answers only whether the release is committed, never cac
     for (let attempt = 0; attempt < 2; attempt++) {
       const answer = await app.inject({
         url: "/v1/release-readiness",
-        headers: artifact,
+        headers: asking,
       });
       assert.equal(answer.statusCode, 200);
       assert.deepEqual(answer.json(), { committed });
       assert.equal(answer.headers["cache-control"], "no-store");
     }
     assert.equal(readinessAsked(), 2);
+  }
+  {
+    // A question naming no chart is not committed, and isn't passed on.
+    const { app, readinessAsked } = await application(context);
+    const unnamed = await app.inject({
+      url: "/v1/release-readiness",
+      headers: artifact,
+    });
+    assert.deepEqual(
+      [unnamed.statusCode, unnamed.json()],
+      [200, { committed: false }],
+    );
+    assert.equal(readinessAsked(), 0);
   }
   const { app, readinessAsked } = await application(context);
   // It takes no input: no query, body, or other method selects what Helm reads.

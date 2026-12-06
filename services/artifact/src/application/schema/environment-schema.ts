@@ -78,6 +78,14 @@ export const environmentSchema = Type.Object({
   UPGRADER_URL: Type.String({ pattern: "^https?://[^/]+$" }),
   /** This service's account token for the upgrader's audience, projected and refreshed by Kubernetes. */
   UPGRADER_TOKEN_FILE: Type.String({ pattern: "^/" }),
+  /**
+   * The chart this service was installed with, `<name>-<version>` as Helm records it; the upgrader
+   * answers committed only for its own chart, so it must be the same.
+   */
+  UPGRADER_CHART: Type.String({
+    pattern:
+      "^[a-z0-9]([a-z0-9-]*[a-z0-9])?-[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?$",
+  }),
   DATABASE_URL: Type.String({ pattern: "^postgres(?:ql)?://" }),
   DATABASE_PASSWORD: required,
   ARTIFACT_DATA_DATABASE: required,

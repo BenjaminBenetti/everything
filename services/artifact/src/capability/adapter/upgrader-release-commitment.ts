@@ -7,7 +7,12 @@ export interface UpgraderReleaseSettings {
   readonly url: string;
   /** The service account token the kubelet projects for the upgrader's audience, re-read per request. */
   readonly tokenFile: string;
+  /** The chart this service was installed with, `<name>-<version>`; only it can be committed. */
+  readonly chart: string;
 }
+
+/** The header naming that chart; the upgrader compares it with its own and selects nothing by it. */
+export const releaseChartHeader = "x-everything-chart";
 
 /**
  * The upgrader runs `helm history` for at most 5 seconds after checking the token with the Kubernetes
@@ -43,6 +48,7 @@ export class UpgraderReleaseCommitment implements ReleaseCommitment {
           headers: {
             authorization: `Bearer ${token}`,
             accept: "application/json",
+            [releaseChartHeader]: this.settings.chart,
           },
           redirect: "error",
           signal: AbortSignal.timeout(releaseReadinessTimeoutMs),

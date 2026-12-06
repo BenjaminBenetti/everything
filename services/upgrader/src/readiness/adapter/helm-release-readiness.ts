@@ -31,8 +31,12 @@ export class HelmReleaseReadiness implements ReleaseReadiness {
     private readonly runner: OutputRunner,
   ) {}
 
-  /** Whether the latest revision is this chart's, deployed; false when Helm fails or says otherwise. */
-  committed(): Promise<boolean> {
+  /**
+   * Whether the latest revision is deployed with this upgrader's chart, which is also the asker's;
+   * false without running Helm when the asker's chart is another, and when Helm fails or says otherwise.
+   */
+  committed(chart: string): Promise<boolean> {
+    if (chart !== this.release.expectedChart) return Promise.resolve(false);
     this.running ??= this.read().finally(() => {
       this.running = undefined;
     });

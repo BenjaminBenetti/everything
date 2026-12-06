@@ -93,7 +93,7 @@ const release = { name: "everything", namespace: "everything", expectedChart };
 test("Helm reads only the configured release's latest revision, bounded", async () => {
   const { fake, runs } = runner(async () => JSON.stringify([revision()]));
   const readiness = new HelmReleaseReadiness(release, fake);
-  assert.equal(await readiness.committed(), true);
+  assert.equal(await readiness.committed(expectedChart), true);
   assert.deepEqual(runs, [
     {
       program: "helm",
@@ -111,7 +111,7 @@ test("Helm reads only the configured release's latest revision, bounded", async 
     },
   ]);
   // Nothing is remembered: each question runs Helm again.
-  assert.equal(await readiness.committed(), true);
+  assert.equal(await readiness.committed(expectedChart), true);
   assert.equal(runs.length, 2);
 });
 
@@ -125,7 +125,7 @@ test("a failed, timed-out, or oversized Helm run is not committed", async () => 
       throw new Error(failure);
     });
     assert.equal(
-      await new HelmReleaseReadiness(release, fake).committed(),
+      await new HelmReleaseReadiness(release, fake).committed(expectedChart),
       false,
       failure,
     );
@@ -141,15 +141,43 @@ test("concurrent questions share one Helm run, and the next question runs it aga
       }),
   );
   const readiness = new HelmReleaseReadiness(release, fake);
-  const first = readiness.committed();
-  const second = readiness.committed();
+  const first = readiness.committed(expectedChart);
+  const second = readiness.committed(expectedChart);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(runs.length, 1);
   finish(JSON.stringify([revision({ status: "pending-upgrade" })]));
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  const third = readiness.committed();
+  const third = readiness.committed(expectedChart);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(runs.length, 2);
   finish(JSON.stringify([revision()]));
   assert.equal(await third, true);
+});
+
+test("a question for another chart is not committed, and runs no Helm", async () => {
+  const { fake, runs } = runner(async () => JSON.stringify([revision()]));
+  const readiness = new HelmReleaseReadiness(release, fake);
+  for (const chart of [
+    "",
+    "everything-0.17.0",
+    "everything-0.19.0",
+    "everything-0.18.0 ",
+    "everything-0.18.0, everything-0.18.0",
+    "other-0.18.0",
+    "everything",
+  ])
+    assert.equal(await readiness.committed(chart), false, chart);
+  assert.equal(runs.length, 0);
+  // The asker's own chart, when it is the upgrader's, is answered from Helm, whatever the revision:
+  // a rollback that restores a release of this chart creates a newer revision of it.
+  assert.equal(await readiness.committed(expectedChart), true);
+  const { fake: rolledBack } = runner(async () =>
+    JSON.stringify([revision({ revision: 9, description: "Rollback to 4" })]),
+  );
+  assert.equal(
+    await new HelmReleaseReadiness(release, rolledBack).committed(
+      expectedChart,
+    ),
+    true,
+  );
 });

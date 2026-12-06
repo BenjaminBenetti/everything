@@ -23,6 +23,7 @@ function environment(): NodeJS.ProcessEnv {
     EVERYTHING_SERVICE_CLIENT_ID: "everything-service",
     UPGRADER_URL: "http://upgrader.everything.svc.cluster.local:8080",
     UPGRADER_TOKEN_FILE: "/var/run/secrets/upgrader/token",
+    UPGRADER_CHART: "everything-0.18.0",
     DATABASE_URL: "postgresql://artifact@postgres:5432/artifact",
     DATABASE_PASSWORD: "test-only",
     ARTIFACT_DATA_DATABASE: "artifact_data",
@@ -71,6 +72,7 @@ test("scoped app clients' callers and readiness checks come from fixed deploymen
   assert.deepEqual(appApi.upgrader, {
     url: "http://upgrader.everything.svc.cluster.local:8080",
     tokenFile: "/var/run/secrets/upgrader/token",
+    chart: "everything-0.18.0",
   });
   for (const override of [
     { EVERYTHING_SERVICE_CLIENT_ID: undefined },
@@ -80,6 +82,12 @@ test("scoped app clients' callers and readiness checks come from fixed deploymen
     { UPGRADER_URL: "upgrader:8080" },
     { UPGRADER_TOKEN_FILE: undefined },
     { UPGRADER_TOKEN_FILE: "relative/token" },
+    { UPGRADER_CHART: undefined },
+    { UPGRADER_CHART: "" },
+    { UPGRADER_CHART: "everything" },
+    { UPGRADER_CHART: "everything-0.18" },
+    { UPGRADER_CHART: "everything-0.18.0 --all" },
+    { UPGRADER_CHART: "../everything-0.18.0" },
   ])
     assert.throws(
       () => loadApplicationConfig({ ...environment(), ...override }),

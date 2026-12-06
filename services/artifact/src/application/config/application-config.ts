@@ -45,7 +45,11 @@ export interface ApplicationConfig {
     /** Where Keycloak's backup provider says the same, for this realm only. */
     readonly backupSupportUrl: string;
     /** The upgrader's release readiness, asked with this service's projected token. */
-    readonly upgrader: { readonly url: string; readonly tokenFile: string };
+    readonly upgrader: {
+      readonly url: string;
+      readonly tokenFile: string;
+      readonly chart: string;
+    };
   };
   readonly databaseUrl: string;
   readonly databasePassword: string;
@@ -144,6 +148,7 @@ export function loadApplicationConfig(
       upgrader: {
         url: settings.UPGRADER_URL,
         tokenFile: settings.UPGRADER_TOKEN_FILE,
+        chart: settings.UPGRADER_CHART,
       },
     },
     databaseUrl: settings.DATABASE_URL,
