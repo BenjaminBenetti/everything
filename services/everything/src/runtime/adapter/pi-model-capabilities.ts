@@ -47,6 +47,15 @@ interface Transport {
   readonly compat: NonNullable<Model<Api>["compat"]>;
 }
 
+/** xAI's Responses transport, shared by Grok API keys and plan sign-ins; see below. */
+const xaiResponses: Transport = {
+  provider: "xai",
+  api: "openai-responses",
+  compat: {
+    supportsLongCacheRetention: false,
+  } satisfies OpenAIResponsesCompat,
+};
+
 /**
  * Each provider's request protocol, chosen by the connection and never by the model.
  * - ChatGPT sign-in uses the public Responses API, which treats a function tool sent without
@@ -55,10 +64,11 @@ interface Transport {
  *   only when `supportsStrictMode` is set, so it is set for every model.
  * - Claude uses the Messages API. Effort is sent only with adaptive thinking, where the model list
  *   reports it; Pi's token-budget thinking and managed-effort mode are never chosen.
- * - Grok uses xAI's Responses API, its primary chat API, under Pi's `xai` provider name so Pi asks
- *   for the encrypted reasoning that carries a model's reasoning between turns without storing
- *   responses. xAI documents no `strict` tool field, so none is sent, and it offers no long prompt
- *   cache retention (https://docs.x.ai/developers/model-capabilities/text/reasoning).
+ * - Grok, by API key or plan sign-in, uses xAI's Responses API, its primary chat API, under Pi's
+ *   `xai` provider name so Pi asks for the encrypted reasoning that carries a model's reasoning
+ *   between turns without storing responses. xAI documents no `strict` tool field, so none is
+ *   sent, and it offers no long prompt cache retention
+ *   (https://docs.x.ai/developers/model-capabilities/text/reasoning).
  * - OpenAI-compatible servers get Chat Completions without OpenAI-only fields. No effort is sent,
  *   because compatible model lists have no effort contract.
  */
@@ -68,18 +78,13 @@ const transports: Readonly<Record<ProviderId, Transport>> = {
     api: "openai-responses",
     compat: { supportsStrictMode: true } satisfies OpenAIResponsesCompat,
   },
+  grok: xaiResponses,
   anthropic: {
     provider: "anthropic",
     api: "anthropic-messages",
     compat: { forceAdaptiveThinking: true },
   },
-  xai: {
-    provider: "xai",
-    api: "openai-responses",
-    compat: {
-      supportsLongCacheRetention: false,
-    } satisfies OpenAIResponsesCompat,
-  },
+  xai: xaiResponses,
   "openai-compatible": {
     provider: "everything-openai-compatible",
     api: "openai-completions",
@@ -146,8 +151,12 @@ export class PiModelCapabilities
   // ===========================================
 
   /** Project exactly the resolution used to build a runtime, without creating a session. */
-  effective(provider: ProviderId, model: DiscoveredModel): EffectiveModel {
-    return this.resolve(provider, model.id, "", model).resolution;
+  effective(
+    provider: ProviderId,
+    model: DiscoveredModel,
+    contextLimit?: number,
+  ): EffectiveModel {
+    return this.resolve(provider, model.id, "", model, contextLimit).resolution;
   }
 
   /**
@@ -156,9 +165,8 @@ export class PiModelCapabilities
    * provider's default effort.
    */
   describe(provider: ProviderId, model: DiscoveredModel): ProviderModel {
-    const efforts = getSupportedThinkingLevels(
-      this.resolve(provider, model.id, "", model),
-    );
+    const resolved = this.resolve(provider, model.id, "", model);
+    const efforts = getSupportedThinkingLevels(resolved);
     const reasoning = providerReasoning(provider, model);
     const advertised = reasoning?.defaultEffort;
     return {
@@ -173,6 +181,8 @@ export class PiModelCapabilities
             : efforts[0]!,
       effortSource: reasoning ? "provider" : "unknown",
       speeds: offeredSpeeds(provider, model),
+      contextWindow: resolved.resolution.contextWindow,
+      contextSource: resolved.resolution.contextSource,
     };
   }
 
@@ -180,22 +190,28 @@ export class PiModelCapabilities
    * Bind the provider's reported limits, image input, and effort levels to its transport, keeping
    * the endpoint's exact model identity. Valid provider limits win, even when smaller than the
    * fallback, and only unknown limits use it. Images are sent only where the provider reports them.
+   * An owner's context limit lowers the window Pi works within, so it compacts sooner and sends
+   * fewer tokens per request; it never raises the window, and a reply keeps the room the model's
+   * own window gives it, up to the lowered window.
    */
   resolve(
     provider: ProviderId,
     id: string,
     baseUrl: string,
     metadata: ModelMetadata = {},
+    contextLimit?: number,
   ): Model<Api> & { readonly resolution: EffectiveModel } {
     const advertisedContext = modelTokenLimit(metadata.contextWindow);
-    const contextWindow = advertisedContext ?? unknownModelLimits.contextWindow;
+    const modelWindow = advertisedContext ?? unknownModelLimits.contextWindow;
+    const limit = modelTokenLimit(contextLimit);
+    const contextWindow = Math.min(modelWindow, limit ?? modelWindow);
     const imageInput =
       typeof metadata.imageInput === "boolean" ? metadata.imageInput : null;
     const maxTokens = Math.min(
       contextWindow,
       modelTokenLimit(metadata.maxOutputTokens) ??
         (advertisedContext !== undefined
-          ? responseRoom(contextWindow)
+          ? responseRoom(modelWindow)
           : unknownModelLimits.maxTokens),
     );
     const transport = transports[provider];
@@ -217,6 +233,7 @@ export class PiModelCapabilities
         contextWindow,
         contextSource:
           advertisedContext !== undefined ? "provider" : "fallback",
+        ...(limit !== undefined ? { contextLimit: limit } : {}),
         imageInput,
         imageSource: imageInput !== null ? "provider" : "unknown",
       },

@@ -2,12 +2,16 @@ import { randomUUID } from "node:crypto";
 import AsyncLock from "async-lock";
 import type { SecretCipher } from "@everything/security/session-cipher";
 import {
+  isSignInProvider,
   providerIds,
   providerLimits,
   type ApiKeyProviderId,
   type ProviderConnection,
+  type ProviderDeviceAuthorization,
+  type ProviderDeviceCompletion,
   type ProviderId,
   type SaveProviderInput,
+  type SignInProviderId,
 } from "@everything/provider-contracts";
 import type { ProviderStore } from "../interface/provider-repository.js";
 import type { ProviderConnections } from "../interface/provider-connections.js";
@@ -16,8 +20,10 @@ import type { ProviderChecks } from "../interface/provider-checks.js";
 import { isActiveProvider } from "@everything/provider-contracts/inference";
 import type { ConnectionVerifier } from "../interface/connection-verifier.js";
 import type { ChatGptAuthorization } from "../interface/chatgpt-authorization.js";
+import type { GrokAuthorization } from "../interface/grok-authorization.js";
 import type {
   PendingAuthorization,
+  PendingDeviceAuthorization,
   ProviderCredential,
   StoredProvider,
 } from "../model/stored-provider.js";
@@ -43,6 +49,18 @@ const hostedProviders: Readonly<
   xai: { address: xaiApiAddress, key: "xAI" },
 };
 
+/** Each plan's sign-in protocol; every one renews and revokes its own tokens. */
+export interface SignInProtocols {
+  readonly chatgpt: ChatGptAuthorization;
+  readonly grok: GrokAuthorization;
+}
+
+/** Where an owner can remove a plan's access when Everything couldn't sign out remotely. */
+const signOutHelp: Readonly<Record<SignInProviderId, string>> = {
+  chatgpt: "you can remove access in ChatGPT Settings",
+  grok: "you can remove its access in your xAI account settings",
+};
+
 /** Own encrypted connection state transitions; no operation starts a teammate runtime. */
 export class ProviderConnectionService
   implements ProviderConnections, ProviderAccess, ProviderChecks
@@ -60,7 +78,7 @@ export class ProviderConnectionService
     private readonly verifiers: Readonly<
       Record<ProviderId, ConnectionVerifier>
     >,
-    private readonly authorization: ChatGptAuthorization,
+    private readonly signIns: SignInProtocols,
   ) {}
 
   // ===========================================
@@ -77,9 +95,9 @@ export class ProviderConnectionService
         record,
         record.encryptedCredential,
       );
-      if (provider === "chatgpt") {
+      if (isSignInProvider(provider)) {
         try {
-          credential = await this.authorization.refresh(credential);
+          credential = await this.signIns[provider].refresh(credential);
           record = {
             ...record,
             encryptedCredential: await this.seal(ownerId, provider, credential),
@@ -183,12 +201,15 @@ export class ProviderConnectionService
     });
   }
 
-  /** Forget keys, revoke ChatGPT tokens where possible, and retain its stable registration. */
+  /**
+   * Forget keys and revoke plan tokens where possible. ChatGPT keeps its stable registration; other
+   * connections are removed.
+   */
   async disconnect(ownerId: string, provider: ProviderId) {
     return this.locks.acquire(`${ownerId}:${provider}`, async () => {
       const record = await this.find(ownerId, provider);
       if (!record) return { message: null };
-      if (provider !== "chatgpt") {
+      if (!isSignInProvider(provider)) {
         await this.store.delete({ ownerId }, record.id);
         return { message: null };
       }
@@ -196,7 +217,14 @@ export class ProviderConnectionService
         record,
         record.encryptedCredential,
       );
-      const revoked = await this.authorization.revoke(credential);
+      const revoked = await this.signIns[provider].revoke(credential);
+      const message = revoked
+        ? null
+        : `Disconnected here. Remote sign-out could not be confirmed; ${signOutHelp[provider]}.`;
+      if (provider !== "chatgpt") {
+        await this.store.delete({ ownerId }, record.id);
+        return { message };
+      }
       const { hostId, clientId, subject } = credential;
       await this.store.save(
         { ownerId },
@@ -216,11 +244,7 @@ export class ProviderConnectionService
           }),
         },
       );
-      return {
-        message: revoked
-          ? null
-          : "Disconnected here. Remote sign-out could not be confirmed; you can remove access in ChatGPT Settings.",
-      };
+      return { message };
     });
   }
 
@@ -238,7 +262,7 @@ export class ProviderConnectionService
             existing.encryptedCredential,
           )
         : {};
-      const attempt = this.authorization.begin(saved);
+      const attempt = this.signIns.chatgpt.begin(saved);
       await this.store.save(
         { ownerId },
         {
@@ -277,7 +301,7 @@ export class ProviderConnectionService
       );
       record = { ...record, encryptedPending: null };
       await this.store.save({ ownerId }, record);
-      const result = await this.authorization.complete(
+      const result = await this.signIns.chatgpt.complete(
         saved,
         pending,
         callback,
@@ -312,6 +336,96 @@ export class ProviderConnectionService
   }
 
   // ===========================================
+  // Grok authorization
+  // ===========================================
+
+  /**
+   * Start a device sign-in, replacing any earlier attempt. A saved connection keeps working until
+   * the new sign-in completes.
+   */
+  async authorizeGrok(ownerId: string): Promise<ProviderDeviceAuthorization> {
+    return this.locks.acquire(`${ownerId}:grok`, async () => {
+      const attempt = await this.signIns.grok.begin();
+      const existing = await this.find(ownerId, "grok");
+      const record = existing ?? this.empty(ownerId, "grok");
+      await this.store.save(
+        { ownerId },
+        {
+          ...record,
+          encryptedCredential: existing
+            ? existing.encryptedCredential
+            : await this.seal(ownerId, "grok", {}),
+          encryptedPending: await this.seal(ownerId, "grok", attempt.pending),
+        },
+      );
+      return attempt.authorization;
+    });
+  }
+
+  /**
+   * Ask once whether the owner approved the code. Approval replaces the saved sign-in and checks
+   * it; a declined or expired code ends the attempt, leaving any saved sign-in as it was.
+   */
+  async completeGrok(ownerId: string): Promise<ProviderDeviceCompletion> {
+    return this.locks.acquire(`${ownerId}:grok`, async () => {
+      let record = await this.find(ownerId, "grok");
+      if (!record?.encryptedPending) throw new ProviderAuthorizationError();
+      const pending = await this.open<PendingDeviceAuthorization>(
+        record,
+        record.encryptedPending,
+      );
+      let result;
+      try {
+        result = await this.signIns.grok.poll(pending);
+      } catch (error) {
+        await this.store.save(
+          { ownerId },
+          { ...record, encryptedPending: null },
+        );
+        throw error;
+      }
+      if (result.status === "pending") {
+        // An early poll leaves the attempt as it was; a real one records when to ask next.
+        if (result.pending !== pending)
+          await this.store.save(
+            { ownerId },
+            {
+              ...record,
+              encryptedPending: await this.seal(
+                ownerId,
+                "grok",
+                result.pending,
+              ),
+            },
+          );
+        return {
+          status: "pending" as const,
+          intervalSeconds: result.pending.intervalSeconds,
+        };
+      }
+      record = {
+        ...record,
+        configured: true,
+        account: result.account,
+        encryptedCredential: await this.seal(
+          ownerId,
+          "grok",
+          result.credential,
+        ),
+        encryptedPending: null,
+        verifiedAt: null,
+        lastCheckedAt: null,
+        verificationError: null,
+      };
+      await this.store.save({ ownerId }, record);
+      return {
+        status: "complete" as const,
+        connection: await this.check(record),
+      };
+    });
+  }
+
+  // ===========================================
   // Verification and representation
   // ===========================================
 
@@ -327,8 +441,8 @@ export class ProviderConnectionService
         record,
         record.encryptedCredential,
       );
-      if (record.provider === "chatgpt") {
-        credential = await this.authorization.refresh(credential);
+      if (isSignInProvider(record.provider)) {
+        credential = await this.signIns[record.provider].refresh(credential);
         record = {
           ...record,
           encryptedCredential: await this.seal(

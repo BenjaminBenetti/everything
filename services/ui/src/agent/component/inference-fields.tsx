@@ -27,14 +27,21 @@ import {
   isSupportedDraft,
   speedControl,
   unsupportedDraftEffort,
+  withContextLimit,
   withModel,
   withProvider,
   type InferenceDraft,
 } from "../model/inference-draft.js";
+import {
+  contextLimitChoices,
+  contextLimitLabels,
+  contextLimitUnused,
+} from "../model/context-limit.js";
 
 /**
  * Keep model settings collapsed, explain required selections, and offer active providers and the
- * settings the chosen model supports, including Fast mode and Ultrafast only where they are offered.
+ * settings the chosen model supports, including Fast mode and Ultrafast only where they are offered,
+ * and a context limit below the model's own window for any provider.
  */
 export function InferenceFields({
   value,
@@ -84,8 +91,12 @@ export function InferenceFields({
         : "";
   const paidSpeed = value.speed !== "standard" ? value.speed : undefined;
   const speedName = paidSpeed ? speedLabels.summary[paidSpeed] : "";
+  const limitName =
+    value.contextLimit !== undefined
+      ? contextLimitLabels.summary(value.contextLimit)
+      : "";
   const selectionSummary = value.provider
-    ? [providerName, modelName, effortName, speedName]
+    ? [providerName, modelName, effortName, speedName, limitName]
         .filter(Boolean)
         .join(" · ")
     : required
@@ -97,10 +108,12 @@ export function InferenceFields({
   const unavailable = !!value.provider && !providers.isPending && !connection;
   const speed = speedControl(value.speed, model);
   const unsupportedEffort = unsupportedDraftEffort(value, model);
+  const limit = value.contextLimit ?? null;
+  const limits = contextLimitChoices(model, limit);
 
   /** Changing providers clears every dependent setting instead of silently retaining an invalid choice. */
   function changeProvider(provider: ProviderId | ""): void {
-    onChange(withProvider(provider));
+    onChange(withProvider(value, provider));
   }
 
   /** Use this model's supported default effort, with Fast mode off, when choosing a different model. */
@@ -136,6 +149,12 @@ export function InferenceFields({
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="teammate-inference-effort">{speedName}</span>
+                </>
+              )}
+              {limitName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="teammate-inference-effort">{limitName}</span>
                 </>
               )}
             </>
@@ -326,6 +345,41 @@ export function InferenceFields({
               ? speedLabels.unsupported[speed.unsupported]
               : fastModeLabels.unsupported}
           </p>
+        )}
+        {connection && model && (
+          <div className="field">
+            <label htmlFor={`${fieldId}-context`}>
+              {contextLimitLabels.field}
+            </label>
+            <Select
+              id={`${fieldId}-context`}
+              label={contextLimitLabels.field}
+              describedBy={`${fieldId}-context-hint`}
+              value={limit === null ? "" : String(limit)}
+              onValueChange={(choice) =>
+                onChange(
+                  withContextLimit(
+                    value,
+                    choice === "" ? null : Number(choice),
+                  ),
+                )
+              }
+              disabled={disabled || models.isError}
+              placeholder={contextLimitLabels.full(model)}
+              options={[
+                { value: "", label: contextLimitLabels.full(model) },
+                ...limits.map((tokens) => ({
+                  value: String(tokens),
+                  label: contextLimitLabels.option(tokens),
+                })),
+              ]}
+            />
+            <small id={`${fieldId}-context-hint`}>
+              {contextLimitUnused(model, limit)
+                ? contextLimitLabels.unused
+                : contextLimitLabels.hint}
+            </small>
+          </div>
         )}
       </fieldset>
     </details>

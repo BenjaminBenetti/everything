@@ -1,16 +1,31 @@
 /** Connection choices supported by the application, in the order they are offered. */
 export const providerIds = [
   "chatgpt",
+  "grok",
   "anthropic",
   "xai",
   "openai-compatible",
 ] as const;
 export type ProviderId = (typeof providerIds)[number];
-export type ApiKeyProviderId = Exclude<ProviderId, "chatgpt">;
 
-/** Connections configured with an API key rather than a browser sign-in. */
+/** Connections made by signing in to a subscription plan rather than with an API key. */
+export const signInProviderIds = [
+  "chatgpt",
+  "grok",
+] as const satisfies readonly ProviderId[];
+export type SignInProviderId = (typeof signInProviderIds)[number];
+export type ApiKeyProviderId = Exclude<ProviderId, SignInProviderId>;
+
+/** Whether a connection is made by signing in to a plan. */
+export function isSignInProvider(
+  provider: ProviderId,
+): provider is SignInProviderId {
+  return (signInProviderIds as readonly ProviderId[]).includes(provider);
+}
+
+/** Connections configured with an API key rather than a sign-in. */
 export const apiKeyProviderIds = providerIds.filter(
-  (provider): provider is ApiKeyProviderId => provider !== "chatgpt",
+  (provider): provider is ApiKeyProviderId => !isSignInProvider(provider),
 );
 
 /** Shared input bounds and intervals for connection checks and authorization. */
@@ -49,6 +64,22 @@ export interface ProviderAuthorization {
   readonly redirectUri: string;
   readonly expiresAt: string;
 }
+
+/**
+ * A short-lived device sign-in: the code to approve, where to approve it, and how often to ask
+ * whether it was approved. No OAuth credential is included.
+ */
+export interface ProviderDeviceAuthorization {
+  readonly userCode: string;
+  readonly verificationUri: string;
+  readonly expiresAt: string;
+  readonly intervalSeconds: number;
+}
+
+/** One check of a device sign-in: still waiting for approval, or the connection it made. */
+export type ProviderDeviceCompletion =
+  | { readonly status: "pending"; readonly intervalSeconds: number }
+  | { readonly status: "complete"; readonly connection: ProviderConnection };
 
 /** Disconnect reports whether the upstream renewable session was revoked. */
 export interface ProviderDisconnection {

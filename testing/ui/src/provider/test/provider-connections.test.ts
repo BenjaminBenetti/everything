@@ -33,7 +33,7 @@ async function prepareWorkspace(context: BrowserContext): Promise<void> {
 
 /** Keep this browser test independent from the owner's actual saved providers. */
 function disconnectedProviders() {
-  return ["chatgpt", "anthropic", "xai", "openai-compatible"].map(
+  return ["chatgpt", "grok", "anthropic", "xai", "openai-compatible"].map(
     (provider) => ({
       provider,
       configured: false,
@@ -142,7 +142,7 @@ test("provider choices open one compact setup page and Back restores the list an
   });
   await page.goto("/");
   await openWorkspaceAction(page, /Model providers/);
-  await expect(page.locator(".provider-picker button")).toHaveCount(4);
+  await expect(page.locator(".provider-picker button")).toHaveCount(5);
   await expect(page.getByRole("dialog").locator("input")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /^OpenAI-compatible API/ }),
@@ -156,22 +156,29 @@ test("provider choices open one compact setup page and Back restores the list an
   });
   await page.screenshot({ path: info.outputPath("provider-list.png") });
 
-  for (const title of ["Claude", "Grok", "ChatGPT"]) {
-    await page.getByRole("button", { name: new RegExp("^" + title) }).click();
+  for (const [title, name] of [
+    ["Claude", /^Claude/],
+    ["Grok API", /^Grok API/],
+    ["ChatGPT", /^ChatGPT/],
+    ["Grok", /^Grok(?! API)/],
+  ] as const) {
+    await page.getByRole("button", { name }).click();
     await expect(
       page.getByRole("dialog", { name: title, exact: true }),
     ).toBeVisible();
     await expect(page.locator(".provider-picker")).toHaveCount(0);
-    if (title !== "ChatGPT")
-      await expect(page.getByLabel("API key", { exact: true })).toBeFocused();
-    else
+    if (title === "ChatGPT")
       await expect(
         page.getByRole("link", { name: "Continue with ChatGPT" }),
       ).toBeFocused();
+    else if (title === "Grok")
+      await expect(
+        page.getByRole("button", { name: "Sign in with Grok" }),
+      ).toBeFocused();
+    else
+      await expect(page.getByLabel("API key", { exact: true })).toBeFocused();
     await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: new RegExp("^" + title) }),
-    ).toBeFocused();
+    await expect(page.getByRole("button", { name })).toBeFocused();
   }
   expect(saves).toBe(0);
   await page.getByRole("button", { name: /^OpenAI-compatible API/ }).click();
@@ -228,7 +235,7 @@ test("provider choices open one compact setup page and Back restores the list an
   expect(saves).toBe(1);
 });
 
-test("Grok asks only for an xAI API key and an optional model, never an address", async ({
+test("Grok API asks only for an xAI API key and an optional model, never an address", async ({
   page,
   context,
 }) => {
@@ -253,10 +260,10 @@ test("Grok asks only for an xAI API key and an optional model, never an address"
   });
   await page.goto("/");
   await openWorkspaceAction(page, /Model providers/);
-  const option = page.getByRole("button", { name: /^Grok/ });
+  const option = page.getByRole("button", { name: /^Grok API/ });
   await expect(option).toContainText("Connect with an xAI API key.");
   await option.click();
-  const dialog = page.getByRole("dialog", { name: "Grok", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Grok API", exact: true });
   await expect(dialog.getByLabel("API base address")).toHaveCount(0);
   const key = dialog.getByLabel("API key", { exact: true });
   await expect(key).toBeFocused();
@@ -267,6 +274,137 @@ test("Grok asks only for an xAI API key and an optional model, never an address"
   await expect(key).toHaveValue("");
   await expect(key).toHaveAttribute("placeholder", /Saved securely/);
   expect(requests).toEqual([{ apiKey: "xai-browser-fixture-key", model: "" }]);
+});
+
+test("Grok sign-in shows a code to approve on x.ai, waits at xAI's interval, and connects once approved", async ({
+  page,
+  context,
+}, info) => {
+  await prepareWorkspace(context);
+  await page.clock.install({ time: new Date("2026-12-06T12:00:00Z") });
+  const providers = disconnectedProviders();
+  let approved = false;
+  let checks = 0;
+  await context.route("**/v1/providers", (route) =>
+    route.fulfill({ json: { providers } }),
+  );
+  await context.route("**/v1/providers/grok/authorize", (route) => {
+    expect(route.request().method()).toBe("POST");
+    return route.fulfill({
+      json: {
+        userCode: "ABCD-1234",
+        verificationUri:
+          "https://accounts.x.ai/oauth2/device?user_code=ABCD-1234",
+        expiresAt: "2026-12-06T12:30:00Z",
+        intervalSeconds: 5,
+      },
+    });
+  });
+  await context.route("**/v1/providers/grok/complete", async (route) => {
+    checks++;
+    if (!approved)
+      return route.fulfill({
+        json: { status: "pending", intervalSeconds: 10 },
+      });
+    const connection = connectionFor(providers, "grok");
+    Object.assign(connection, {
+      configured: true,
+      status: "verified",
+      model: "grok-plan-model",
+      account: "person@example.test",
+      verifiedAt: "2026-12-06T12:01:00Z",
+      lastCheckedAt: "2026-12-06T12:01:00Z",
+    });
+    await route.fulfill({ json: { status: "complete", connection } });
+  });
+  await page.goto("/");
+  await openWorkspaceAction(page, /Model providers/);
+  const option = page.getByRole("button", { name: /^Grok(?! API)/ });
+  await expect(option).toContainText(
+    "Use your SuperGrok or X Premium plan with Everything.",
+  );
+  await option.click();
+  const dialog = page.getByRole("dialog", { name: "Grok", exact: true });
+  await expect(dialog.getByLabel("API key", { exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Sign in with Grok" }).click();
+  await expect(dialog.getByText("ABCD-1234", { exact: true })).toBeVisible();
+  const approve = dialog.getByRole("link", { name: "Approve on x.ai" });
+  await expect(approve).toBeFocused();
+  await expect(approve).toHaveAttribute(
+    "href",
+    "https://accounts.x.ai/oauth2/device?user_code=ABCD-1234",
+  );
+  await expect(approve).toHaveAttribute("target", "_blank");
+  await expect(dialog.getByText("Waiting for approval…")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("grok-sign-in-code.png") });
+  expect(checks).toBe(0);
+  await page.clock.runFor(5_000);
+  await expect.poll(() => checks).toBe(1);
+  // The server asked for a slower interval, so nothing more is sent until it passes.
+  await page.clock.runFor(9_000);
+  expect(checks).toBe(1);
+  approved = true;
+  await page.clock.runFor(1_000);
+  await expect.poll(() => checks).toBe(2);
+  await expect(dialog.getByRole("status").first()).toHaveText("Connected");
+  await expect(dialog).toContainText("person@example.test · Using Grok plan");
+  await expect(dialog.getByText("ABCD-1234")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Sign in again" }),
+  ).toBeVisible();
+  await page.clock.runFor(60_000);
+  expect(checks).toBe(2);
+});
+
+test("a declined Grok code ends the sign-in with xAI's reason, and Cancel stops asking", async ({
+  page,
+  context,
+}) => {
+  await prepareWorkspace(context);
+  await page.clock.install({ time: new Date("2026-12-06T12:00:00Z") });
+  const providers = disconnectedProviders();
+  let checks = 0;
+  await context.route("**/v1/providers", (route) =>
+    route.fulfill({ json: { providers } }),
+  );
+  await context.route("**/v1/providers/grok/authorize", (route) =>
+    route.fulfill({
+      json: {
+        userCode: "WXYZ-9876",
+        verificationUri: "https://accounts.x.ai/oauth2/device",
+        expiresAt: "2026-12-06T12:30:00Z",
+        intervalSeconds: 5,
+      },
+    }),
+  );
+  await context.route("**/v1/providers/grok/complete", (route) => {
+    checks++;
+    return route.fulfill({
+      status: 400,
+      json: {
+        code: "PROVIDER_SIGN_IN_DECLINED",
+        message: "Grok sign-in was declined. You can try again when ready.",
+      },
+    });
+  });
+  await page.goto("/");
+  await openWorkspaceAction(page, /Model providers/);
+  await page.getByRole("button", { name: /^Grok(?! API)/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Grok", exact: true });
+  await dialog.getByRole("button", { name: "Sign in with Grok" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog.getByText("WXYZ-9876")).toHaveCount(0);
+  await page.clock.runFor(30_000);
+  expect(checks).toBe(0);
+  await dialog.getByRole("button", { name: "Sign in with Grok" }).click();
+  await expect(dialog.getByText("WXYZ-9876")).toBeVisible();
+  await page.clock.runFor(5_000);
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Grok sign-in was declined. You can try again when ready.",
+  );
+  await expect(dialog.getByText("WXYZ-9876")).toHaveCount(0);
+  await page.clock.runFor(30_000);
+  expect(checks).toBe(1);
 });
 
 test("ChatGPT returns through loopback after opener isolation and consumes browser state once", async ({

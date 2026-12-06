@@ -2,6 +2,8 @@ import type {
   ApiKeyProviderId,
   ProviderAuthorization,
   ProviderConnection,
+  ProviderDeviceAuthorization,
+  ProviderDeviceCompletion,
   ProviderDisconnection,
   ProviderId,
   SaveProviderInput,
@@ -28,4 +30,8 @@ export interface ProviderConnections {
   authorize(ownerId: string): Promise<ProviderAuthorization>;
   /** Complete the owner's pending authorization and verify plan access. */
   complete(ownerId: string, callback: string): Promise<ProviderConnection>;
+  /** Save a Grok device sign-in and return the code for the owner to approve. */
+  authorizeGrok(ownerId: string): Promise<ProviderDeviceAuthorization>;
+  /** Check once whether the owner approved the Grok code, then verify plan access. */
+  completeGrok(ownerId: string): Promise<ProviderDeviceCompletion>;
 }

@@ -15,6 +15,7 @@ import type { ProviderAccess } from "../../provider/interface/provider-access.js
 import type { ProviderModels } from "../../provider/interface/provider-models.js";
 import { providerFetch } from "../../provider/adapter/provider-fetch.js";
 import { xaiApiAddress } from "../../provider/model/xai-api.js";
+import { bearerToken } from "../../provider/model/bearer-token.js";
 import type {
   InferenceRuntime,
   InferenceRuntimeFactory,
@@ -98,6 +99,7 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
       selection.model,
       baseUrl,
       discovered,
+      selection.contextLimit,
     );
     const models = await ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
@@ -118,10 +120,7 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
             ownerId,
             selection.provider,
           );
-          const key =
-            selection.provider === "chatgpt"
-              ? current.credential.accessToken!
-              : (current.credential.apiKey ?? "");
+          const key = bearerToken(selection.provider, current.credential);
           const target = {
             ...selected,
             baseUrl: this.address(selection.provider, current.baseUrl),
@@ -190,7 +189,7 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
   private address(provider: ProviderId, configured: string | null): string {
     if (provider === "chatgpt") return "https://api.openai.com/v1";
     if (provider === "anthropic") return "https://api.anthropic.com";
-    if (provider === "xai") return xaiApiAddress;
+    if (provider === "xai" || provider === "grok") return xaiApiAddress;
     return configured!;
   }
 }

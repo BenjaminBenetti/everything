@@ -11,6 +11,7 @@ const effectiveModel = Type.Object({
     Type.Literal("catalog"),
     Type.Literal("fallback"),
   ]),
+  contextLimit: Type.Optional(Type.Integer({ minimum: 1 })),
   imageInput: Type.Union([Type.Boolean(), Type.Null()]),
   imageSource: Type.Union([
     Type.Literal("provider"),

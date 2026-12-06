@@ -37,3 +37,14 @@ export interface PendingAuthorization {
   readonly clientId: string;
   readonly expiresAt: number;
 }
+
+/**
+ * A device sign-in waiting for the owner's approval, encrypted at rest so it survives a restart.
+ * Its code asks the provider for tokens no sooner than the provider's polling interval allows.
+ */
+export interface PendingDeviceAuthorization {
+  readonly deviceCode: string;
+  readonly intervalSeconds: number;
+  readonly expiresAt: number;
+  readonly nextPollAt: number;
+}

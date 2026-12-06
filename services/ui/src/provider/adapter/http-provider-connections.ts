@@ -2,13 +2,35 @@ import type {
   ApiKeyProviderId,
   ProviderAuthorization,
   ProviderConnection,
+  ProviderDeviceAuthorization,
+  ProviderDeviceCompletion,
   ProviderDisconnection,
   ProviderId,
   SaveProviderInput,
 } from "@everything/provider-contracts";
 import type { ProviderModel } from "@everything/provider-contracts/inference";
 import type { JsonTransport } from "../../http/interface/json-transport.js";
+import { HttpRequestError } from "../../http/model/http-request-error.js";
 import type { ProviderConnections } from "../interface/provider-connections.js";
+
+/** How each way a Grok sign-in can end is explained; the server sends only its code. */
+const grokSignInFailures: Readonly<Record<string, string>> = {
+  PROVIDER_SIGN_IN_DECLINED:
+    "Grok sign-in was declined. You can try again when ready.",
+  PROVIDER_SIGN_IN_EXPIRED:
+    "This sign-in code expired. Get a new code to try again.",
+  PROVIDER_AUTHORIZATION_FAILED:
+    "Grok sign-in couldn’t be completed. Get a new code to try again.",
+};
+
+/** Describe a Grok sign-in failure in the page's terms, keeping its status and code. */
+function grokSignInFailure(error: unknown, messages: Record<string, string>) {
+  if (!(error instanceof HttpRequestError) || !error.code) return error;
+  const message = messages[error.code];
+  return message
+    ? new HttpRequestError(error.status, message, error.code)
+    : error;
+}
 
 /** Adapt connection capabilities to the same-origin authenticated API. */
 export class HttpProviderConnections implements ProviderConnections {
@@ -84,5 +106,33 @@ export class HttpProviderConnections implements ProviderConnections {
       method: "POST",
       body: JSON.stringify({ callback }),
     });
+  }
+
+  // ===========================================
+  // Grok authorization
+  // ===========================================
+
+  /** Receive the code to approve; the device code that claims tokens stays on the server. */
+  async authorizeGrok(): Promise<ProviderDeviceAuthorization> {
+    try {
+      return await this.transport.request("/v1/providers/grok/authorize", {
+        method: "POST",
+      });
+    } catch (error) {
+      throw grokSignInFailure(error, {
+        PROVIDER_AUTHORIZATION_FAILED:
+          "Grok sign-in couldn’t start. Try again shortly.",
+      });
+    }
+  }
+  /** Ask once whether the code was approved. */
+  async completeGrok(): Promise<ProviderDeviceCompletion> {
+    try {
+      return await this.transport.request("/v1/providers/grok/complete", {
+        method: "POST",
+      });
+    } catch (error) {
+      throw grokSignInFailure(error, grokSignInFailures);
+    }
   }
 }
