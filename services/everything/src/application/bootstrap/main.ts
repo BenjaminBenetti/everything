@@ -8,7 +8,11 @@ import { SessionService } from "../../session/service/session-service.js";
 import { PostgresSessionRepository } from "../../session/repository/postgres-session-repository.js";
 import type { FastifyInstance } from "fastify";
 import { createKeycloakTokenVerifier } from "@everything/security/keycloak";
-import { appIdentity } from "../../identity/service/app-identity.js";
+import { everythingAppAudience } from "@everything/artifact-contracts/everything-api";
+import {
+  appClientIdentity,
+  appIdentity,
+} from "../../identity/service/app-identity.js";
 import { KeycloakClientCredentials } from "@everything/security/client-credentials";
 import { HttpArtifactGateway } from "../../artifact/adapter/http-artifact-gateway.js";
 import { ArtifactLibraryService } from "../../artifact/service/artifact-library-service.js";
@@ -204,6 +208,15 @@ async function main(): Promise<void> {
       clientSecret: config.artifactService.clientSecret,
     }),
   );
+  // API requests also accept scoped app clients' audience, which only the artifact service's current
+  // binding of the client resolves to an owner; every other token is resolved exactly as before.
+  // Password sign-in and Settings backup keep `verifier`: one audience, no app clients.
+  const apiVerifier = createKeycloakTokenVerifier({
+    jwksUrl: config.jwksUrl,
+    issuer: config.issuer,
+    audience: [config.audience, everythingAppAudience],
+    resolveIdentity: appClientIdentity(artifactGateway),
+  });
   const genericCredentials = new PostgresGenericCredentialRepository(database);
   const credentialRollouts = new CredentialRollouts(
     genericCredentials,
@@ -385,7 +398,7 @@ async function main(): Promise<void> {
     voice: voice.uploads,
     voiceStreams: voice.streams,
     telemetry: createTelemetryReader(config.telemetry),
-    verifier,
+    verifier: apiVerifier,
     sessions: new SessionService(
       new PostgresSessionRepository(database, supervised),
       passwordAuthentication,

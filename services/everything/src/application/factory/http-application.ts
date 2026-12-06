@@ -1,3 +1,4 @@
+import { appClientSupportController } from "../../identity/controller/app-client-support-controller.js";
 import type { RuntimeAdmission } from "../../backup/adapter/runtime-admission.js";
 import {
   backupController,
@@ -172,6 +173,7 @@ export async function createHttpApplication(
   app.setErrorHandler(errorHandler);
   await registerRequestTelemetry(app);
   await healthController(app, dependencies.readiness);
+  await appClientSupportController(app);
   await chatGptCallbackController(
     app,
     dependencies.publicOrigin,

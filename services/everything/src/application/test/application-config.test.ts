@@ -224,3 +224,18 @@ test("rejects invalid deployment input", () => {
       loadApplicationConfig({ ...environment(), ...override }),
     );
 });
+test("the API's own audience can't be the scoped app clients' audience", () => {
+  assert.throws(
+    () =>
+      loadApplicationConfig({
+        ...environment(),
+        OIDC_AUDIENCE: "everything-app-api",
+      }),
+    /OIDC_AUDIENCE must differ from the app client audience everything-app-api/,
+  );
+  assert.equal(
+    loadApplicationConfig({ ...environment(), OIDC_AUDIENCE: "everything-api" })
+      .audience,
+    "everything-api",
+  );
+});

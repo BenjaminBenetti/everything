@@ -32,6 +32,10 @@ import type {
   CredentialValueInput,
 } from "@everything/artifact-contracts/credential";
 import type { AccessTokenSource } from "@everything/security/client-credentials";
+import type {
+  AppClientIdentity,
+  AppClientResolution,
+} from "@everything/artifact-contracts/everything-api";
 import type { CredentialGateway } from "../../credential/interface/credential-gateway.js";
 import { ArtifactRequestFailure } from "../error/artifact-errors.js";
 import type {
@@ -64,6 +68,9 @@ interface RequestOptions {
 
 /** Most requests are small; uploads and downloads may move whole files. */
 const defaultTimeoutMs = 30_000;
+
+/** Resolving an app client happens inside a request's authentication, so it is short. */
+const resolutionTimeoutMs = 5_000;
 const transferTimeoutMs = 5 * 60_000;
 
 /** Calls the artifact service's internal API with a service-account token. */
@@ -398,6 +405,43 @@ export class HttpArtifactGateway
       "/internal/v1/credentials",
     );
     return [...result.credentials];
+  }
+
+  // ===========================================
+  // App clients
+  // ===========================================
+
+  /**
+   * The app and owner a scoped app client's verified token acts for, or undefined when the artifact
+   * service accepts no such client. Only the token's verified issuer, client, and subject are sent,
+   * with this service's own token; the app's token never leaves Everything. Nothing is cached, and a
+   * failure other than "not accepted" refuses the token.
+   */
+  async resolveAppClient(
+    identity: AppClientIdentity,
+  ): Promise<AppClientResolution | undefined> {
+    try {
+      const resolved = await this.json<AppClientResolution>(
+        "/internal/v1/app-clients/resolution",
+        {
+          method: "POST",
+          json: {
+            issuer: identity.issuer,
+            clientId: identity.clientId,
+            subject: identity.subject,
+          },
+          timeoutMs: resolutionTimeoutMs,
+        },
+      );
+      return typeof resolved?.ownerId === "string" &&
+        typeof resolved.appId === "string"
+        ? { ownerId: resolved.ownerId, appId: resolved.appId }
+        : undefined;
+    } catch (error) {
+      if (error instanceof ArtifactRequestFailure && error.status === 404)
+        return undefined;
+      throw error;
+    }
   }
 
   // ===========================================

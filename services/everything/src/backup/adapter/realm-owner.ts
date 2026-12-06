@@ -93,9 +93,23 @@ export class RealmPeer {
     return doc;
   }
 }
+/**
+ * Check that the realm's identities and the saved catalogs describe the same apps and owners. A
+ * mapped app client belongs to a dynamic app of the same owner. An app's scoped client binding,
+ * which a backup carries only as intent, belongs to a dynamic app of the same owner, never to one
+ * that also has a mapped client, and a pending one to an app whose live release enables the
+ * Everything API; a deletion record only to an existing dynamic app of the same owner.
+ */
 async function boundOwners(dir: string, doc: Realm) {
   const users = new Set(doc.users.map((p) => p.id)),
     apps = new Map(doc.apps.map((a) => [a.id, a.owner]));
+  const mapped = new Set(apps.keys());
+  const catalog = new Map<
+    string,
+    { kind: unknown; owner: unknown; live: unknown }
+  >();
+  const granted = new Set<string>();
+  const bindings: { artifact: unknown; owner: unknown; state: unknown }[] = [];
   const parent = dirname(dir);
   for (const store of ["everything", "artifacts"]) {
     const path = join(parent, store);
@@ -105,21 +119,53 @@ async function boundOwners(dir: string, doc: Realm) {
         const row = JSON.parse(value);
         if (row.owner_id != null && !users.has(row.owner_id))
           throw new Error("A saved owner has no portable realm subject.");
-        if (
-          store === "artifacts" &&
-          file === "artifacts.rows" &&
-          apps.has(row.id)
-        ) {
-          if (row.kind !== "dynamic" || row.owner_id !== apps.get(row.id))
-            throw new Error(
-              "App client ownership differs from the app catalog.",
-            );
-          apps.delete(row.id);
-        }
+        if (store !== "artifacts") continue;
+        if (file === "artifacts.rows") {
+          catalog.set(row.id, {
+            kind: row.kind,
+            owner: row.owner_id,
+            live: row.live_deployment,
+          });
+          if (apps.has(row.id)) {
+            if (row.kind !== "dynamic" || row.owner_id !== apps.get(row.id))
+              throw new Error(
+                "App client ownership differs from the app catalog.",
+              );
+            apps.delete(row.id);
+          }
+        } else if (
+          file === "artifact_deployments.rows" &&
+          Array.isArray(row.capabilities) &&
+          row.capabilities.includes("everything-api")
+        )
+          granted.add(`${row.artifact_id}:${row.release}`);
+        else if (file === "app_api_client_bindings.rows")
+          bindings.push({
+            artifact: row.artifact_id,
+            owner: row.owner_id,
+            state: row.state,
+          });
       }
     }
   }
   if (apps.size) throw new Error("Unbound identity-provider app client.");
+  for (const binding of bindings) {
+    const app = catalog.get(binding.artifact as string);
+    if (
+      !app ||
+      app.kind !== "dynamic" ||
+      typeof binding.owner !== "string" ||
+      app.owner !== binding.owner
+    )
+      throw new Error("App client ownership differs from the app catalog.");
+    if (binding.state === "deleting") continue;
+    if (binding.state !== "pending")
+      throw new Error("Unsupported app client binding.");
+    if (mapped.has(binding.artifact as string))
+      throw new Error("An app has both a mapped and a scoped app client.");
+    if (app.live == null || !granted.has(`${binding.artifact}:${app.live}`))
+      throw new Error("A scoped app client outlived its Everything API grant.");
+  }
 }
 async function readEnvelope(path: string, cipher: SessionCipher) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
