@@ -34,6 +34,9 @@ export function Dialog({
         <Primitive.Overlay className="dialog-overlay" />
         <Primitive.Content
           role={role}
+          // Radix hides the rest of the page but leaves live regions, such as a conversation log,
+          // exposed; this tells assistive technology that everything outside the dialog is inert.
+          aria-modal="true"
           className={`dialog-content ${footer ? "dialog-with-footer" : ""} ${className}`}
           onEscapeKeyDown={(event) => {
             if (!dismissible) event.preventDefault();

@@ -254,12 +254,17 @@
    Messages and composer
    =========================================== */
 .chat-history {
+  /* Message images measure against the history's own visible height, which follows the window,
+     the composer, and the details panel, rather than the whole viewport. */
+  --chat-history-padding-block: 28px;
+  --chat-image-max-height: calc(50cqh + var(--chat-history-padding-block));
+  container-type: size;
   grid-area: history;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 28px var(--chat-content-padding);
+  padding: var(--chat-history-padding-block) var(--chat-content-padding);
   padding-right: calc(var(--chat-content-padding) + var(--chat-card-space));
   overflow-anchor: none;
 }
@@ -618,11 +623,24 @@
   width: min(100%, 260px);
   margin: 0;
 }
+.chat-image-link {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 10px;
+  cursor: zoom-in;
+}
+.chat-image-link:focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
+}
+/* Previews keep the whole image at its own shape and never enlarge a small one. */
 .chat-sent-image img {
   display: block;
-  width: 100%;
-  max-height: 220px;
-  object-fit: cover;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: min(220px, var(--chat-image-max-height));
   border: 1px solid var(--border-default);
   border-radius: 10px;
   background: var(--surface-panel);
@@ -665,6 +683,71 @@ a.chat-sent-file:hover {
 .side-agent.active {
   background: var(--surface-selected);
   color: var(--text-selected);
+}
+
+/* ===========================================
+   Full-screen image viewer
+   =========================================== */
+.dialog-content.image-viewer {
+  inset: 0;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  transform: none;
+  padding: max(12px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.dialog-content.image-viewer .dialog-head {
+  margin-bottom: 8px;
+}
+.dialog-content.image-viewer .dialog-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  letter-spacing: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dialog-content.image-viewer .dialog-copy {
+  @apply sr-only;
+}
+/* The image fits the space between the heading and actions; the viewer itself never scrolls. */
+.dialog-content.image-viewer .dialog-body {
+  display: flex;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.image-viewer-stage {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+}
+.image-viewer-stage img {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: 100%;
+  object-fit: contain;
+}
+.image-viewer-unavailable {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.dialog-content.image-viewer .dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
 }
 
 /* ===========================================
@@ -813,7 +896,8 @@ a.chat-sent-file:hover {
     font-size: 10px;
   }
   .chat-history {
-    padding: 20px 18px;
+    --chat-history-padding-block: 20px;
+    padding: var(--chat-history-padding-block) 18px;
   }
   .chat-message {
     max-width: 95%;

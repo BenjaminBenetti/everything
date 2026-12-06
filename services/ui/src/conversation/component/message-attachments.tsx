@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Download, FileText, ImageOff } from "lucide-react";
 import type { MessageAttachment } from "@everything/conversation-contracts/attachment";
 import { useAttachmentClient } from "./conversation-provider.js";
+import { ImageViewerLink } from "./image-viewer.js";
 import { formatSize } from "../model/attachment-draft.js";
 
 /** A short description of what the server found the file to be. */
@@ -11,7 +12,10 @@ const kindText: Record<MessageAttachment["kind"], string> = {
   binary: "File",
 };
 
-/** An image preview that becomes a plain file row if the teammate has since moved or deleted it. */
+/**
+ * An image preview that opens full screen and stays a link to the file; it becomes a plain file row
+ * if the teammate has since moved or deleted it.
+ */
 function ImageAttachment({
   attachment,
   url,
@@ -34,14 +38,16 @@ function ImageAttachment({
     );
   return (
     <figure className="chat-sent-image">
-      <a href={url} target="_blank" rel="noopener noreferrer">
+      <ImageViewerLink
+        image={{ src: url, alt: attachment.name, title: attachment.name }}
+      >
         <img
           src={url}
           alt={attachment.name}
           loading="lazy"
           onError={() => setMissing(true)}
         />
-      </a>
+      </ImageViewerLink>
       <figcaption>
         <span className="chat-attachment-name">{attachment.name}</span>
         <code title={attachment.path}>{attachment.path}</code>
