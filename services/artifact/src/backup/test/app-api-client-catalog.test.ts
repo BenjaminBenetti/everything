@@ -68,6 +68,7 @@ async function adopt(source: DataSource) {
     new Answer(true),
     new Answer(true),
     new Answer(true),
+    new Answer(true),
   ).requireIssuance();
 }
 
@@ -413,6 +414,7 @@ test(
       new Answer(false),
       new Answer(true),
       new Answer(true),
+      new Answer(true),
     );
     assert.equal(await activation.activated(), true);
 
@@ -492,6 +494,7 @@ test(
     // The service refuses it too, and never adopts over it.
     const refusing = new AppApiActivation(
       recordOnly.source,
+      new Answer(true),
       new Answer(true),
       new Answer(true),
       new Answer(true),

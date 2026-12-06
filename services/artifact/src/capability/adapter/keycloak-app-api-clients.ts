@@ -208,12 +208,13 @@ export class KeycloakAppApiClients implements AppApiClients {
   }
 
   /**
-   * Count the realm's clients with the shape of a scoped app client: an app client ID and no
-   * mappers of their own. Reads at most 50 pages of 100 clients, and refuses rather than guess past that.
+   * List the realm's clients with the shape of a scoped app client, an app client ID and no mappers of
+   * their own, by Keycloak ID and client ID. Reads at most 50 pages of 100 clients, and refuses rather
+   * than guess past that.
    */
-  async scopedClientCount(): Promise<number> {
+  async scopedClients(): Promise<{ id: string; clientId: string }[]> {
     const pageSize = 100;
-    let count = 0;
+    const found: { id: string; clientId: string }[] = [];
     for (let page = 0; page < 50; page++) {
       const clients = (await (
         await this.request(
@@ -232,10 +233,13 @@ export class KeycloakAppApiClients implements AppApiClients {
         if (
           everythingAppIdOf(client?.clientId) &&
           (mappers === undefined || isEmptyList(mappers))
-        )
-          count++;
+        ) {
+          if (typeof client.id !== "string" || !client.id)
+            throw new Error("The identity provider returned invalid clients");
+          found.push({ id: client.id, clientId: client.clientId as string });
+        }
       }
-      if (clients.length < pageSize) return count;
+      if (clients.length < pageSize) return found;
     }
     throw new Error("The identity provider listed too many app clients");
   }

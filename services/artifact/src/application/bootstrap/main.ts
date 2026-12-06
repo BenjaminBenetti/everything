@@ -20,6 +20,7 @@ import { ApiKeyCapability } from "../../capability/service/api-key-capability.js
 import { AppApiKeys } from "../../capability/service/app-api-keys.js";
 import { ProvisionedArtifactCapabilities } from "../../capability/service/artifact-capabilities.js";
 import { EverythingApiCapability } from "../../capability/service/everything-api-capability.js";
+import { ScopedClientFence } from "../../capability/service/scoped-client-fence.js";
 import { HashedAppApiKeyStore } from "../../capability/service/hashed-app-api-key-store.js";
 import { ArtifactEntity } from "../../artifact/schema/artifact-entity.js";
 import { PostgresArtifactRepository } from "../../artifact/repository/postgres-artifact-repository.js";
@@ -137,6 +138,7 @@ async function main(): Promise<void> {
     releaseCommitment,
     new HttpScopedClientReader(config.appApi.everythingSupportUrl),
     new HttpScopedClientReader(config.appApi.backupSupportUrl),
+    appApiClients,
   );
   const reconciler = new WorkloadReconciler(
     artifactRepository,
@@ -154,6 +156,7 @@ async function main(): Promise<void> {
             apiUrl: config.appApi.apiUrl,
             tokenUrl: `${config.appApi.protocolUrl}/token`,
           },
+          new ScopedClientFence(database),
         ),
         new ApiKeyCapability(apiKeyStore),
       ],

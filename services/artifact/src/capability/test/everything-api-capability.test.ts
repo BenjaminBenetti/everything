@@ -14,6 +14,7 @@ import { EverythingApiCapability } from "../service/everything-api-capability.js
 import {
   FakeActivation,
   MemoryAppApiClientBindings,
+  RecordingFence,
 } from "./app-api-client-binding-fixture.js";
 import { FakeKeycloak } from "./keycloak-fixture.js";
 
@@ -29,6 +30,7 @@ function setup() {
   const keycloak = new FakeKeycloak();
   const bindings = new MemoryAppApiClientBindings();
   const activation = new FakeActivation(bindings.log);
+  const fence = new RecordingFence();
   const secrets: Record<string, Readonly<Record<string, string>>> = {};
   let failWrite = false;
   const capability = new EverythingApiCapability(
@@ -36,6 +38,7 @@ function setup() {
     bindings,
     activation,
     endpoints,
+    fence,
   );
   const capabilities = new ProvisionedArtifactCapabilities([capability], {
     write: async (app, name, values) => {
@@ -53,6 +56,7 @@ function setup() {
     keycloak,
     bindings,
     activation,
+    fence,
     secrets,
     capability,
     capabilities,
@@ -65,6 +69,7 @@ function setup() {
         bindings,
         activation,
         endpoints,
+        fence,
       ),
   };
 }
@@ -129,6 +134,34 @@ test("a first-time app waits for the activation gate before anything is reserved
     assert.equal(await s.binding(), undefined);
     assert.deepEqual(s.keycloak.writes(), []);
   }
+});
+
+test("while a revert holds the fence, no scoped client is reserved, created, repaired, or deleted, and mapped apps are unaffected", async () => {
+  const s = setup();
+  s.fence.held = true;
+  await assert.rejects(s.capability.ensure(owner), { reason: "revert" });
+  assert.equal(await s.binding(), undefined);
+  assert.deepEqual(s.keycloak.writes(), []);
+  assert.equal(s.activation.issuances, 0);
+  // Once released, the app's first grant runs under the fence; a later change does too.
+  s.fence.held = false;
+  await s.capabilities.reconcile(owner, ["everything-api"]);
+  assert.equal((await s.binding())?.state, "active");
+  const runs = s.fence.runs;
+  s.fence.held = true;
+  const writes = s.keycloak.writes().length;
+  await assert.rejects(s.capability.ensure(owner), { reason: "revert" });
+  await assert.rejects(s.capability.remove(owner), { reason: "revert" });
+  assert.equal((await s.binding())?.state, "active");
+  assert.equal(s.keycloak.writes().length, writes);
+  assert.equal(s.fence.runs, runs);
+  // An app whose client an earlier version made with mappers never needs the fence.
+  const mapped = setup();
+  seedMapped(mapped.keycloak);
+  mapped.fence.held = true;
+  await mapped.capability.ensure(owner);
+  await mapped.capability.remove(owner);
+  assert.equal(mapped.fence.runs, 0);
 });
 
 test("a first-time app gets a scoped client that is accepted only after its Secret is written", async () => {

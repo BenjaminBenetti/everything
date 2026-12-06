@@ -196,3 +196,15 @@ export class FakeActivation {
     this.adopted = true;
   }
 }
+
+/** A fence that runs every change at once and records it, for tests without a database. */
+export class RecordingFence {
+  runs = 0;
+  /** When set, every change is refused, as while a revert holds the fence. */
+  held = false;
+  async run<T>(change: () => Promise<T>): Promise<T> {
+    if (this.held) throw new AppApiNotReadyError("revert");
+    this.runs++;
+    return change();
+  }
+}

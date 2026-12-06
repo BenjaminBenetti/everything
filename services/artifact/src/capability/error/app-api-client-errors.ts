@@ -9,7 +9,9 @@ export type AppApiReadiness =
   /** Keycloak's backup provider doesn't yet run a version that saves the new kind of access. */
   | "backup"
   /** Keycloak's `everything-app-api` client scope is missing or isn't the one Everything installs. */
-  | "scope";
+  | "scope"
+  /** An administrator is reverting scoped app clients, which holds every change to them. */
+  | "revert";
 
 /** What each readiness gap means to the person who asked, and what happens next. */
 const waiting: Record<AppApiReadiness, string> = {
@@ -21,6 +23,8 @@ const waiting: Record<AppApiReadiness, string> = {
     "Keycloak doesn't run a version that can back up this app's API access yet, so it isn't set up. Everything sets it up automatically once it does; try again in a few minutes.",
   scope:
     "Keycloak's everything-app-api client scope is missing or was changed, so new apps can't get Everything API access. Restarting Keycloak recreates it when it's missing; an administrator needs to restore or delete a changed one. Apps that already have access keep it.",
+  revert:
+    "An administrator is reverting apps' Everything API clients before a rollback, so this app's Everything API access can't be changed now and nothing was changed. Try again once the rollback has finished, or ask the administrator to stop the revert.",
 };
 
 /** A new app's Everything API access can't be set up yet; nothing was changed for this app. */

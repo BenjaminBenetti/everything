@@ -5,10 +5,12 @@ import type { ArtifactCapability } from "@everything/artifact-contracts";
 import { PostgresArtifactRepository } from "../../artifact/repository/postgres-artifact-repository.js";
 import { PostgresReleaseStore } from "../../deployment/repository/postgres-release-store.js";
 import { createArtifactDatabase } from "../../persistence/factory/artifact-database.js";
+import { AppApiNotReadyError } from "../error/app-api-client-errors.js";
 import type {
   ReleaseCommitment,
   ScopedClientReader,
 } from "../interface/app-api-readiness.js";
+import type { AppApiScopeCheck } from "../service/app-api-activation.js";
 
 /**
  * A real, disposable PostgreSQL server named by ARTIFACT_TEST_DATABASE_URL, for example
@@ -143,7 +145,9 @@ export function records(source: DataSource) {
 }
 
 /** A release commitment or reader with a fixed, changeable answer that counts its calls. */
-export class Answer implements ReleaseCommitment, ScopedClientReader {
+export class Answer
+  implements ReleaseCommitment, ScopedClientReader, AppApiScopeCheck
+{
   calls = 0;
   constructor(public value: boolean) {}
   async committed() {
@@ -153,5 +157,9 @@ export class Answer implements ReleaseCommitment, ScopedClientReader {
   async supports() {
     this.calls++;
     return this.value;
+  }
+  async requireAppApiScope() {
+    this.calls++;
+    if (!this.value) throw new AppApiNotReadyError("scope");
   }
 }

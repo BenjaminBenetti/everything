@@ -461,7 +461,7 @@ test("removing a scoped client deletes only the client under its reserved ID whi
   assert.equal(keycloak.sentMappers(), false);
 });
 
-test("scoped clients are counted across pages, and only mapperless app-shaped ones count", async () => {
+test("scoped clients are listed across pages by Keycloak and client ID, and only mapperless app-shaped ones are listed", async () => {
   const keycloak = new FakeKeycloak();
   for (let index = 0; index < 150; index++)
     keycloak.seed(randomUUID(), {
@@ -479,7 +479,13 @@ test("scoped clients are counted across pages, and only mapperless app-shaped on
     clientId: everythingAppClientId(randomUUID()),
     protocolMappers: [],
   });
-  assert.equal(await keycloak.adapter().scopedClientCount(), 151);
+  const listed = await keycloak.adapter().scopedClients();
+  assert.equal(listed.length, 151);
+  for (const client of listed)
+    assert.equal(
+      keycloak.clients.get(client.id)?.representation.clientId,
+      client.clientId,
+    );
   const pages = keycloak.calls.filter(
     (call) => call.method === "GET" && call.path.startsWith("/clients?"),
   );
@@ -490,7 +496,7 @@ test("scoped clients are counted across pages, and only mapperless app-shaped on
     assert.equal(query.get("clientId"), "everything-app-");
   }
   assert.deepEqual(keycloak.writes(), []);
-  assert.equal(await new FakeKeycloak().adapter().scopedClientCount(), 0);
+  assert.deepEqual(await new FakeKeycloak().adapter().scopedClients(), []);
 });
 
 test("provider failures in the scoped path report only a status", async () => {

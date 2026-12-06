@@ -11,6 +11,7 @@ import type {
   CapabilityProvider,
 } from "../interface/artifact-capabilities.js";
 import type { AppApiActivation } from "./app-api-activation.js";
+import type { ScopedClientFence } from "./scoped-client-fence.js";
 
 /** The service endpoints apps reach over the cluster network. */
 export interface EverythingApiEndpoints {
@@ -54,6 +55,7 @@ export class EverythingApiCapability implements CapabilityProvider {
       "activated" | "requireIssuance"
     >,
     private readonly endpoints: EverythingApiEndpoints,
+    private readonly fence: Pick<ScopedClientFence, "run">,
   ) {}
 
   // ===========================================
@@ -62,18 +64,27 @@ export class EverythingApiCapability implements CapabilityProvider {
 
   /**
    * Return the four reserved environment variables for this app's backend. A scoped client's subject
-   * is recorded here; it is accepted only after activate, once its Secret is written.
+   * is recorded here; it is accepted only after activate, once its Secret is written. Everything about
+   * a scoped client, from reading its binding to pinning its subject, holds the fence, so a revert
+   * never overlaps it.
    */
   async ensure(
     owner: CapabilityOwner,
   ): Promise<Readonly<Record<string, string>>> {
-    const scope = scopeOf(owner);
-    let binding = (await this.activation.activated())
-      ? await this.bindings.find(scope)
-      : undefined;
-    if (!binding) {
+    if (!(await this.binding(owner))) {
       const mapped = await this.clients.repairMapped(owner.id, owner.ownerId);
       if (mapped) return this.environment(mapped);
+    }
+    return this.fence.run(() => this.ensureScoped(owner));
+  }
+
+  /** Set up the app's scoped client; its binding is read again, as it may have changed meanwhile. */
+  private async ensureScoped(
+    owner: CapabilityOwner,
+  ): Promise<Readonly<Record<string, string>>> {
+    const scope = scopeOf(owner);
+    let binding = await this.binding(owner);
+    if (!binding) {
       await this.activation.requireIssuance();
       binding = await this.bindings.reserve(scope, randomUUID());
     } else if (binding.state === "deleting") {
@@ -132,17 +143,25 @@ export class EverythingApiCapability implements CapabilityProvider {
    * deletion record stays, and so does the mapped-client cleanup of an app that never had a scoped one.
    */
   async remove(owner: CapabilityOwner): Promise<void> {
-    const scope = scopeOf(owner);
-    const binding = (await this.activation.activated())
-      ? await this.bindings.find(scope)
-      : undefined;
-    if (!binding?.keycloakId) {
+    if (!(await this.binding(owner))?.keycloakId) {
       await this.clients.removeMapped(owner.id);
       return;
     }
-    await this.bindings.revoke(scope);
-    await this.clients.removeScoped(owner.id, binding.keycloakId);
-    await this.bindings.discard(scope, binding.generation);
+    await this.fence.run(async () => {
+      const scope = scopeOf(owner);
+      const binding = await this.binding(owner);
+      if (!binding?.keycloakId) return;
+      await this.bindings.revoke(scope);
+      await this.clients.removeScoped(owner.id, binding.keycloakId);
+      await this.bindings.discard(scope, binding.generation);
+    });
+  }
+
+  /** The app's binding, once the installation has adopted scoped clients. */
+  private async binding(owner: CapabilityOwner) {
+    return (await this.activation.activated())
+      ? this.bindings.find(scopeOf(owner))
+      : undefined;
   }
 
   // ===========================================

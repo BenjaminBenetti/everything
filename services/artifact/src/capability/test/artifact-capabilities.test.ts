@@ -41,6 +41,8 @@ test("capabilities inject exactly the requested app credentials, detect changes,
       apiUrl: "http://everything:8080",
       tokenUrl: "http://keycloak:8080/token",
     },
+    // Mapped clients never hold the scoped client fence.
+    { run: unused },
   );
   const capabilities = new ProvisionedArtifactCapabilities([capability], {
     /** Store only the expected capability's credentials. */
