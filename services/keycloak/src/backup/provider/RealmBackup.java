@@ -24,7 +24,9 @@ import org.keycloak.util.JsonSerialization;
  * audience from the installation's everything-app-api client scope. Only mapped clients are in a
  * snapshot. A scoped client acts for an owner only through the artifact service's record of it,
  * which Settings backup carries as intent, never as this client's identity or secret: a replace
- * deletes the destination's scoped clients, and the artifact service gives the apps new ones.
+ * deletes the destination's scoped clients, and the artifact service gives the apps new ones. A
+ * scoped client is recognized only as exactly what the artifact service creates, at one of the two
+ * points it can stop at; any other client refuses the transfer, and is never left out or deleted.
  */
 @jakarta.ws.rs.ext.Provider
 @Produces(MediaType.APPLICATION_JSON)
@@ -57,17 +59,52 @@ public final class RealmBackup {
   /** The installation's client scope that adds a scoped app client's only audience. */
   private static final String APP_API_SCOPE = "everything-app-api";
   /**
-   * The default client scopes a scoped app client may have: the artifact service creates it with
-   * basic, Keycloak adds service_account with its service account, and the artifact service then
-   * links the app API scope. No optional scopes.
+   * A scoped app client's default client scopes once created: basic, which the artifact service
+   * asks for, and service_account, which Keycloak 26.8.2 adds in the same request with the client's
+   * service account. Its settings update leaves them unchanged.
    */
-  private static final Set<String> SCOPED_DEFAULT_SCOPES =
+  private static final Set<String> CREATED_SCOPES = Set.of("basic", "service_account");
+
+  /** A scoped app client's default client scopes once the artifact service links its API scope. */
+  private static final Set<String> LINKED_SCOPES =
       Set.of("basic", "service_account", APP_API_SCOPE);
+
+  /**
+   * The client attributes the artifact service gives a scoped app client besides its app and owner
+   * markers, exactly as its adapter sends them.
+   */
+  private static final Map<String, String> SCOPED_ATTRIBUTES =
+      Map.of(
+          "access.token.lifespan", "300",
+          "client_credentials.use_refresh_token", "false",
+          "standard.token.exchange.enabled", "false",
+          "oauth2.device.authorization.grant.enabled", "false",
+          "oidc.ciba.grant.enabled", "false");
+
+  /**
+   * The client attributes Keycloak 26.8.2 stores for every scoped app client it creates. Its admin
+   * representation also shows realm_client, which it derives and never stores.
+   */
+  private static final Map<String, String> KEYCLOAK_ATTRIBUTES =
+      Map.of(
+          "backchannel.logout.session.required", "true",
+          "backchannel.logout.revoke.offline.tokens", "false");
+
+  /** Also Keycloak's: when it generated the client's secret, in epoch seconds. */
+  private static final String SECRET_CREATED = "client.secret.creation.time";
+
+  /** A service account user's only attributes: its built-in fields, all but its name unset. */
+  private static final Set<String> SERVICE_ACCOUNT_ATTRIBUTES =
+      Set.of("username", "firstName", "lastName", "email");
+
   /** The only answer of the capabilities resource: the scoped app client protocol it supports. */
   private static final String CAPABILITIES = "{\"scopedAppClients\":1}";
   private final KeycloakSession session;
   private final RealmModel realm;
-  /** Internal IDs of the scoped app clients the last current() found, removed by a replace. */
+  /**
+   * Internal IDs of the scoped app clients the last current() recognized, which a replace removes
+   * once it has read and checked the realm again.
+   */
   private final List<String> scopedClients = new ArrayList<>();
 
   public RealmBackup(KeycloakSession session) {
@@ -279,8 +316,7 @@ public final class RealmBackup {
               && c.getRedirectUris().isEmpty()
               && c.getWebOrigins().isEmpty());
       if (c.getProtocolMappersStream().findAny().isEmpty()) {
-        requireScoped(c, a);
-        requireServiceAccount(c);
+        requireGeneratedScoped(c, a);
         scopedClients.add(c.getId());
         continue;
       }
@@ -321,20 +357,110 @@ public final class RealmBackup {
   }
 
   /**
-   * A scoped app client: an OpenID Connect client with no mappers of its own, an owner marker, no
-   * role scope, and only the default client scopes the artifact service gives it. It may not have
-   * the app API scope yet while the artifact service is still provisioning it.
+   * Recognize a scoped app client, with no mappers of its own, only as exactly what the artifact
+   * service's adapter makes: one create request, a settings update that changes nothing stored, and
+   * the app API scope's link, each a step it can be stopped after. So exactly its settings, where
+   * current() has already checked its app ID, flows, redirects and full scope; Keycloak's defaults
+   * for everything it leaves out, with no registration access token; exactly its attributes and
+   * the three Keycloak stores; the default client scopes it has once created or once linked, no
+   * optional scope or role scope; and the service account Keycloak creates with it. Anything else
+   * is refused, never left out or removed.
    */
-  private static void requireScoped(ClientModel c, App a) {
+  private void requireGeneratedScoped(ClientModel c, App a) {
     text(a.owner, 255);
     require(
         a.owner != null
             && !a.owner.isBlank()
+            && ("Everything app " + a.id).equals(c.getName())
+            && c.isEnabled()
             && "openid-connect".equals(c.getProtocol())
             && !c.isBearerOnly()
-            && c.getScopeMappingsStream().findAny().isEmpty()
-            && SCOPED_DEFAULT_SCOPES.containsAll(c.getClientScopes(true).keySet())
-            && c.getClientScopes(false).isEmpty());
+            && !c.isConsentRequired()
+            && "client-secret".equals(c.getClientAuthenticatorType()));
+    require(
+        blank(c.getRootUrl())
+            && blank(c.getBaseUrl())
+            && blank(c.getManagementUrl())
+            && blank(c.getDescription())
+            && !c.isAlwaysDisplayInConsole()
+            && !c.isFrontchannelLogout()
+            && !c.isSurrogateAuthRequired()
+            && c.getNodeReRegistrationTimeout() == -1
+            && c.getNotBefore() == 0
+            && c.getRegistrationToken() == null
+            && empty(c.getAuthenticationFlowBindingOverrides())
+            && empty(c.getRegisteredNodes())
+            && noResourceServer(c));
+    Map<String, String> attributes = new HashMap<>(c.getAttributes());
+    String secretCreated = attributes.remove(SECRET_CREATED);
+    Map<String, String> expected = new HashMap<>(SCOPED_ATTRIBUTES);
+    expected.putAll(KEYCLOAK_ATTRIBUTES);
+    expected.put(APP, a.id);
+    expected.put(OWNER, a.owner);
+    require(
+        attributes.equals(expected)
+            && secretCreated != null
+            && secretCreated.matches("[0-9]{1,19}"));
+    Map<String, ClientScopeModel> scopes = c.getClientScopes(true);
+    require(
+        (scopes.keySet().equals(CREATED_SCOPES) || scopes.keySet().equals(LINKED_SCOPES))
+            && scopes.entrySet().stream().allMatch(e -> realmScope(e.getKey(), e.getValue()))
+            && c.getClientScopes(false).isEmpty()
+            && c.getScopeMappingsStream().findAny().isEmpty());
+    requireScopedServiceAccount(c);
+    // This recognizes a shape, not who made it. A check that this installation's artifact service
+    // reserved this client would be added here, before the client is accepted as scoped.
+  }
+
+  /** A scoped client's service account, as Keycloak creates it: only the realm's default role. */
+  private void requireScopedServiceAccount(ClientModel c) {
+    UserModel sa = session.users().getServiceAccount(c);
+    require(
+        sa != null
+            && ("service-account-" + c.getClientId()).equals(sa.getUsername())
+            && sa.isEnabled()
+            && sa.getFederationLink() == null
+            && sa.getEmail() == null
+            && sa.getFirstName() == null
+            && sa.getLastName() == null
+            && SERVICE_ACCOUNT_ATTRIBUTES.containsAll(sa.getAttributes().keySet()));
+    require(
+        sa.getRequiredActionsStream().findAny().isEmpty()
+            && sa.credentialManager().getStoredCredentialsStream().findAny().isEmpty()
+            && session.users().getFederatedIdentitiesStream(realm, sa).findAny().isEmpty()
+            && sa.getGroupsStream().findAny().isEmpty()
+            && sa.getRoleMappingsStream()
+                .map(RoleModel::getId)
+                .toList()
+                .equals(List.of(realm.getDefaultRole().getId())));
+  }
+
+  /** A linked default client scope is the realm's only OpenID Connect client scope of its name. */
+  private boolean realmScope(String name, ClientScopeModel scope) {
+    return scope != null
+        && name.equals(scope.getName())
+        && "openid-connect".equals(scope.getProtocol())
+        && realm
+            .getClientScopesStream()
+            .filter(s -> name.equals(s.getName()))
+            .map(ClientScopeModel::getId)
+            .toList()
+            .equals(List.of(scope.getId()));
+  }
+
+  /** Whether the client has no authorization services, which give it resources and policies. */
+  private boolean noResourceServer(ClientModel c) {
+    var authorization = session.getProvider(org.keycloak.authorization.AuthorizationProvider.class);
+    return authorization == null
+        || authorization.getStoreFactory().getResourceServerStore().findByClient(c) == null;
+  }
+
+  private static boolean blank(String s) {
+    return s == null || s.isEmpty();
+  }
+
+  private static boolean empty(Map<?, ?> map) {
+    return map == null || map.isEmpty();
   }
 
   /**
@@ -467,7 +593,11 @@ public final class RealmBackup {
    * The only per-installation exceptions are its designated operator and installation clients.
    * Incoming owners retain their actual subject IDs; locally minted app clients use fixed claims.
    */
-  private void replace(Snapshot old, Snapshot next) {
+  private void replace(Snapshot old, Snapshot next) throws Exception {
+    // Read and check the destination again before deleting anything: every client still has a
+    // recognized shape, and what is removed is exactly what was reviewed.
+    Set<String> reviewed = Set.copyOf(scopedClients);
+    require(current().equals(old) && Set.copyOf(scopedClients).equals(reviewed));
     String operator = System.getenv("BACKUP_OPERATOR_SUBJECT");
     Set<String> ids = new HashSet<>(), apps = new HashSet<>();
     next.users.forEach(u -> ids.add(u.id));
