@@ -8,7 +8,8 @@ import {
 /** Trust configuration supplied by each service consuming Keycloak access tokens. */
 export interface KeycloakTokenConfiguration {
   readonly issuer: string;
-  readonly audience: string;
+  /** The audience a token must carry, or several, of which it must carry at least one. */
+  readonly audience: string | readonly string[];
   readonly jwksUrl: string;
   /** Optional service policy for resolving a verified caller's effective identity. */
   readonly resolveIdentity?: AccessTokenIdentityResolver;
@@ -20,8 +21,16 @@ export function createKeycloakTokenVerifier(
 ): TokenVerifier {
   httpUrl(configuration.issuer, "issuer");
   const jwksUrl = httpUrl(configuration.jwksUrl, "JWKS URL");
-  if (!configuration.audience.trim())
-    throw new Error("An access-token audience is required");
+  const audiences =
+    typeof configuration.audience === "string"
+      ? [configuration.audience]
+      : configuration.audience;
+  if (
+    !audiences.length ||
+    audiences.some((audience) => !audience.trim()) ||
+    new Set(audiences).size !== audiences.length
+  )
+    throw new Error("Each access-token audience must be distinct and set");
   return new AccessTokenVerifier(
     createRemoteJWKSet(jwksUrl),
     configuration.issuer,

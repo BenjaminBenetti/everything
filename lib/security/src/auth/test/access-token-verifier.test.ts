@@ -97,3 +97,47 @@ test("rejects unsigned and malformed tokens", async () => {
   );
   await assert.rejects(verifier.verify("not-a-token"));
 });
+
+test("with several audiences, a token needs one of them, and an awaited resolver decides what it means", async () => {
+  const seen: unknown[] = [];
+  const several = new AccessTokenVerifier(
+    createLocalJWKSet({ keys: [jwk] }),
+    issuer,
+    [audience, "everything-app-api"],
+    async (identity, claims) => {
+      seen.push(claims.aud);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      if (claims.aud === "everything-app-api")
+        return { subject: "bound-owner", app: "app" };
+      return identity;
+    },
+  );
+  assert.deepEqual(await several.verify(await token()), {
+    subject: "owner-id",
+  });
+  assert.deepEqual(
+    await several.verify(await token({ aud: "everything-app-api" })),
+    { subject: "bound-owner", app: "app" },
+  );
+  await assert.rejects(several.verify(await token({ aud: "another-api" })));
+  await assert.rejects(
+    several.verify(await token({ aud: "everything-app-api", typ: "ID" })),
+  );
+  await assert.rejects(
+    several.verify(await token({ aud: "everything-app-api" }, true)),
+  );
+  // The resolver ran only for tokens that passed every other check.
+  assert.deepEqual(seen, ["everything-api", "everything-app-api"]);
+});
+
+test("a resolver's rejected promise refuses the token", async () => {
+  const refusing = new AccessTokenVerifier(
+    createLocalJWKSet({ keys: [jwk] }),
+    issuer,
+    audience,
+    async () => {
+      throw new Error("lookup unavailable");
+    },
+  );
+  await assert.rejects(refusing.verify(await token()), /lookup unavailable/);
+});
