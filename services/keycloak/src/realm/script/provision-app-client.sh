@@ -4,16 +4,25 @@
 #
 #   provision-app-client.sh
 #     Create or repair the client: its secret, its realm-management manage-clients role, Keycloak's
-#     built-in kc-admin-api client scope among its default scopes, and the realm's TLS setting.
-#     cluster:up runs this in the Keycloak pod.
-#   provision-app-client.sh --admin-api-scope [--post-start]
-#     Only add kc-admin-api to the existing client's default scopes when it is missing, and confirm it
-#     is there. Nothing else is created, replaced, or removed. With --post-start, run as the Keycloak
-#     container's postStart hook; see "Startup hook" below.
+#     built-in kc-admin-api client scope among its default scopes, and the realm's TLS setting; and
+#     install the app API client scope. cluster:up runs this in the Keycloak pod.
+#   provision-app-client.sh [--admin-api-scope] [--app-api-scope] [--post-start]
+#     --admin-api-scope only adds kc-admin-api to the existing client's default scopes when it is
+#     missing, and confirms it is there. --app-api-scope only creates the realm's app API client scope
+#     when it is missing, and confirms it is exactly what Everything installs. Nothing else is created,
+#     replaced, or removed. With --post-start, run as the Keycloak container's postStart hook; see
+#     "Startup hook" below.
 #
 # Since Keycloak 26.8.2, the Admin REST API accepts only tokens that carry the kc-admin-api scope and
 # the realm's Admin API audience, which that scope adds. The scope changes the token's audience, not
 # what the client may do: its manage-clients role still decides that.
+#
+# Keycloak 26.8.2 also lets only realm administrators write protocol mappers, so the artifact service
+# can no longer give each app's client mappers of its own. Instead, this installation step creates one
+# client scope, everything-app-api, whose only mapper adds the everything-app-api audience to access
+# tokens. The artifact service links it to each new app's client. It adds no roles and no owner: the
+# artifact service's own records say which owner an app's client acts for. It is not a realm default,
+# so no other client gets it.
 set +x
 set -euo pipefail
 umask 077
@@ -38,18 +47,22 @@ ready_seconds=${ADMIN_API_SCOPE_READY_SECONDS:-300}
 call_seconds=60
 
 usage() {
-  echo "Usage: provision-app-client.sh [--admin-api-scope [--post-start]]" >&2
+  echo "Usage: provision-app-client.sh [--admin-api-scope] [--app-api-scope] [--post-start]" >&2
   exit 2
 }
-scope_only=false
+admin_api_only=false
+app_api_only=false
 post_start=false
 for argument in "$@"; do
   case $argument in
-    --admin-api-scope) scope_only=true ;;
+    --admin-api-scope) admin_api_only=true ;;
+    --app-api-scope) app_api_only=true ;;
     --post-start) post_start=true ;;
     *) usage ;;
   esac
 done
+scope_only=false
+if [ "$admin_api_only" = true ] || [ "$app_api_only" = true ]; then scope_only=true; fi
 if [ "$post_start" = true ] && [ "$scope_only" = false ]; then usage; fi
 [[ $ready_seconds =~ ^[0-9]+$ ]] || usage
 
@@ -214,34 +227,173 @@ provisioner_client() {
   printf '%s\n' "${matches%%,*}"
 }
 
-# Only the scope, in an existing realm and client.
-migrate_admin_api_scope() {
+# ===========================================
+# App API client scope
+# ===========================================
+
+app_scope=everything-app-api
+app_scope_mapper="everything-app-api audience"
+# The scope the artifact service links to new apps' clients: one built-in audience mapper, adding
+# everything-app-api to access tokens only. The artifact service checks the same definition.
+app_scope_definition='{"name":"everything-app-api","protocol":"openid-connect","description":"Audience of the Everything API for app clients the artifact service provisions. Installed by provision-app-client.sh; Everything refuses new app clients while it differs.","attributes":{"include.in.token.scope":"true","display.on.consent.screen":"false"},"protocolMappers":[{"name":"everything-app-api audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"everything-app-api","access.token.claim":"true","id.token.claim":"false","introspection.token.claim":"false"}}]}'
+# That mapper's settings as Keycloak applies them, sorted, one "key":"value" per line.
+app_scope_settings='"access.token.claim":"true"
+"id.token.claim":"false"
+"included.custom.audience":"everything-app-api"
+"introspection.token.claim":"false"
+"userinfo.token.claim":"false"'
+
+# The IDs and protocols, as "id,protocol" lines, of the realm's client scopes with this exact name.
+named_scopes() {
+  local rows
+  rows=$(admin get client-scopes -r "$realm" --fields id,name,protocol --format csv) || return 1
+  printf '%s\n' "$rows" | sed -n "s/^\"\([A-Za-z0-9-]*\)\",\"$1\",\"\([^\"]*\)\"$/\1,\2/p"
+}
+
+# Settings with one more, when it is unset: `"key":"value"` lines, a key, and the setting whose value
+# it follows when unset.
+with_default() {
+  local settings=$1 key=$2 from=$3 value
+  if printf '%s\n' "$settings" | grep -q "^\"${key//./\\.}\":"; then
+    printf '%s\n' "$settings"
+    return
+  fi
+  value=$(printf '%s\n' "$settings" | sed -n "s/^\"${from//./\\.}\":\"\(.*\)\"$/\1/p")
+  [ "$value" = true ] || value=false
+  printf '%s\n"%s":"%s"\n' "$settings" "$key" "$value"
+}
+
+# A mapper list's settings as Keycloak applies them, sorted, one "key":"value" per line, from the admin
+# CLI's JSON. Unless set, a claim goes to UserInfo when it goes to the ID token, and to introspection
+# when it goes to the access token; Keycloak stores those settings filled in or not.
+mapper_settings() {
+  local settings
+  settings=$(printf '%s\n' "$1" | sed -n '/"config" : {$/,/^[[:space:]]*}/{/"config" : {$/d;/^[[:space:]]*}/d;p;}' |
+    sed 's/^[[:space:]]*//; s/,$//; s/" : "/":"/')
+  settings=$(with_default "$settings" userinfo.token.claim id.token.claim)
+  settings=$(with_default "$settings" introspection.token.claim access.token.claim)
+  printf '%s\n' "$settings" | LC_ALL=C sort
+}
+
+# Whether the scope with this ID is exactly the app API scope: its one audience mapper with exactly
+# its settings, no role mappings, and neither a realm default nor a realm optional scope. Returns 2
+# when Keycloak could not be asked.
+exact_app_api_scope() {
+  local id=$1 mappers settings roles defaults optional
+  mappers=$(admin get "client-scopes/$id/protocol-mappers/models" -r "$realm" \
+    --fields name,protocol,protocolMapper --format csv) || return 2
+  [ "$mappers" = "\"$app_scope_mapper\",\"openid-connect\",\"oidc-audience-mapper\"" ] || return 1
+  # The admin CLI ends a JSON answer with an empty line on standard error; keep it out of the log.
+  settings=$(admin get "client-scopes/$id/protocol-mappers/models" -r "$realm" 2>&1) || return 2
+  [ "$(mapper_settings "$settings")" = "$app_scope_settings" ] || return 1
+  roles=$(admin get "client-scopes/$id/scope-mappings" -r "$realm" 2>&1) || return 2
+  [ "$(printf '%s' "$roles" | tr -d '[:space:]')" = "{}" ] || return 1
+  defaults=$(admin get default-default-client-scopes -r "$realm" --fields id --format csv --noquotes) || return 2
+  optional=$(admin get default-optional-client-scopes -r "$realm" --fields id --format csv --noquotes) || return 2
+  if listed "$defaults" "$id" || listed "$optional" "$id"; then return 1; fi
+}
+
+# Create the app API scope unless the realm has one, then confirm it is exactly the one this script
+# installs. A scope of that name that differs is reported and left unchanged, never replaced: until
+# an administrator restores or deletes it, the artifact service refuses to give new apps clients.
+ensure_app_api_scope() {
+  local rows output="" created=false status
+  rows=$(named_scopes "$app_scope") || {
+    say "Could not list the client scopes of realm $realm. Nothing was changed."
+    return 1
+  }
+  if [ -z "$rows" ]; then
+    # Another start may create it first; the check below decides either way.
+    output=$(printf '%s' "$app_scope_definition" |
+      admin create client-scopes -r "$realm" -f - 2>&1 > /dev/null) || true
+    created=true
+    rows=$(named_scopes "$app_scope") || {
+      say "Could not list the client scopes of realm $realm after creating $app_scope."
+      return 1
+    }
+  fi
+  if [ -z "$rows" ]; then
+    say "Keycloak did not create the $app_scope client scope in realm $realm (${output##*$'\n'})."
+    return 1
+  fi
+  if [[ $rows == *$'\n'* ]]; then
+    say "Realm $realm has more than one client scope named $app_scope. Nothing was changed; new" \
+      "apps can't get Everything API clients until an administrator deletes the extra ones."
+    return 1
+  fi
+  status=0
+  if [ "${rows#*,}" != openid-connect ]; then
+    status=1
+  else
+    exact_app_api_scope "${rows%%,*}" || status=$?
+  fi
+  if [ "$status" = 2 ]; then
+    say "Could not read the $app_scope client scope of realm $realm. Nothing else was changed."
+    return 1
+  fi
+  if [ "$status" != 0 ]; then
+    say "The $app_scope client scope of realm $realm is not the one Everything installs: one" \
+      "audience mapper adding $app_scope to access tokens only, no roles, and not a realm default." \
+      "It was left unchanged; new apps can't get Everything API clients until an administrator" \
+      "restores it, or deletes it and restarts Keycloak."
+    return 1
+  fi
+  if [ "$created" = true ]; then
+    say "Created the $app_scope client scope in realm $realm."
+  else
+    say "Realm $realm already has the $app_scope client scope."
+  fi
+}
+
+# ===========================================
+# Scope migrations
+# ===========================================
+
+# Which requested scope migrations could not be confirmed; all of them until they run.
+admin_api_failed=$admin_api_only
+app_api_failed=$app_api_only
+
+# Only the requested scopes, in an existing realm, after one sign-in. Each is attempted even when the
+# other fails.
+migrate_scopes() {
   local client
   if [ -z "$realm" ]; then
     say "EVERYTHING_REALM names no realm. Nothing was changed."
     return 1
   fi
   sign_in || return 1
-  client=$(provisioner_client) || return 1
-  ensure_admin_api_scope "$client"
+  if [ "$admin_api_only" = true ] && client=$(provisioner_client) &&
+    ensure_admin_api_scope "$client"; then
+    admin_api_failed=false
+  fi
+  if [ "$app_api_only" = true ] && ensure_app_api_scope; then
+    app_api_failed=false
+  fi
+  [ "$admin_api_failed" = false ] && [ "$app_api_failed" = false ]
 }
 
 # ===========================================
 # Startup hook
 # ===========================================
 
-# As the postStart hook, wait for this server, then add the scope. Only a server that never becomes
+# As the postStart hook, wait for this server, then add the scopes. Only a server that never becomes
 # ready, which the startup probe would restart anyway, fails the hook. A configuration problem, such
 # as a bootstrap administrator that was removed or whose password changed, is reported in Keycloak's
 # log and leaves Keycloak running: failing the hook would restart the container, and every sign-in
 # with it, again and again without fixing anything.
 if [ "$scope_only" = true ]; then
   wait_until_ready || exit 1
-  if migrate_admin_api_scope; then exit 0; fi
+  if migrate_scopes; then exit 0; fi
   if [ "$post_start" = false ]; then exit 1; fi
-  say "Could not confirm that $client_id has the $scope_name default client scope, without which the" \
-    "artifact service cannot manage app clients. Keycloak keeps running; fix the cause above, then" \
-    "restart Keycloak."
+  if [ "$admin_api_failed" = true ]; then
+    say "Could not confirm that $client_id has the $scope_name default client scope, without which" \
+      "the artifact service cannot manage app clients."
+  fi
+  if [ "$app_api_failed" = true ]; then
+    say "Could not confirm the $app_scope client scope, without which new apps can't get Everything" \
+      "API clients; apps that already have one, and sign-in, are unaffected."
+  fi
+  say "Keycloak keeps running; fix the cause above, then restart Keycloak."
   exit 0
 fi
 
@@ -269,6 +421,7 @@ admin update "clients/$client_uuid" -r "$realm" \
 admin add-roles -r "$realm" --uusername "service-account-$client_id" \
   --cclientid realm-management --rolename manage-clients
 ensure_admin_api_scope "$client_uuid"
+ensure_app_api_scope
 # TLS ends at ingress. Private pod addresses can use the internal HTTP token endpoint.
 admin update "realms/$realm" -s sslRequired=external
 echo "App API client provisioning is ready."

@@ -407,15 +407,19 @@ services:
     # Each time Keycloak starts, give the app provisioner Keycloak's built-in kc-admin-api client
     # scope when it lacks it, so Keycloak accepts the artifact service's Admin REST API tokens in
     # realms created before Keycloak 26.8.2 required it; new realms get it from the realm import.
-    # The hook waits for this server over loopback, signs in as the bootstrap administrator, and
-    # changes nothing else. It fails, restarting Keycloak, only when Keycloak is not ready within the
-    # startup probe's 5 minutes; any other problem is reported in Keycloak's log and leaves it running.
+    # Then create the everything-app-api client scope when the realm lacks it, new realms included,
+    # and confirm it is exactly the one the artifact service links to new apps' clients; one that
+    # differs is reported and left unchanged. The hook waits for this server over loopback, signs in
+    # as the bootstrap administrator, and changes nothing else. It fails, restarting Keycloak, only
+    # when Keycloak is not ready within the startup probe's 5 minutes; any other problem is reported
+    # in Keycloak's log and leaves it running.
     lifecycle:
       postStart:
         exec:
           command:
             - /opt/keycloak/bin/provision-app-client.sh
             - --admin-api-scope
+            - --app-api-scope
             - --post-start
     resources:
       requests: { cpu: 250m, memory: 512Mi }

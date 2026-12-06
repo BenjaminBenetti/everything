@@ -160,6 +160,7 @@ for (const layout of layouts)
           "                command:",
           "                - /opt/keycloak/bin/provision-app-client.sh",
           "                - --admin-api-scope",
+          "                - --app-api-scope",
           "                - --post-start",
           "",
         ].join("\n"),
