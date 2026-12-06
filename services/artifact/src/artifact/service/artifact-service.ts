@@ -20,6 +20,7 @@ import {
   AppMustBeStoppedError,
   SourceNotFoundError,
 } from "../error/artifact-errors.js";
+import type { AppRetirement, Retirement } from "../interface/app-retirement.js";
 import type { ArtifactRepository } from "../interface/artifact-repository.js";
 import type { Artifact } from "../model/artifact.js";
 import {
@@ -61,6 +62,7 @@ export class ArtifactService {
     private readonly cleanup: {
       readonly builds: Pick<BuildService, "cancel">;
       readonly workloads: Pick<WorkloadReconciler, "withdraw" | "remove">;
+      readonly retirement: AppRetirement;
     },
     private readonly lookup: ArtifactLookup,
     private readonly lock: ArtifactLock,
@@ -149,8 +151,11 @@ export class ArtifactService {
     await this.lock.run(id, async () => {
       const artifact = await this.lookup.resolve(ownerId, id);
       if (requireStopped && artifact.running) throw new AppMustBeStoppedError();
-      const retired = await this.retire(artifact, actor);
-      let started = retired !== artifact;
+      const { artifact: retired, started: retiring } = await this.retire(
+        artifact,
+        actor,
+      );
+      let started = retiring;
       try {
         await this.cleanup.workloads.withdraw(retired);
         started = true;
@@ -170,29 +175,28 @@ export class ArtifactService {
   }
 
   /**
-   * Stop and unpublish a dynamic app whose live deployment has Everything API access, keeping its
-   * release number and every record its cleanup needs; return the record to delete. Any other app is
-   * returned unchanged.
+   * Begin a dynamic app's deletion in one durable step: stop and unpublish it if its live deployment
+   * has Everything API access, keeping its release number and every record its cleanup needs, and
+   * record its deletion once the installation has adopted scoped app clients; return the record to
+   * delete. A static app is returned unchanged.
    */
   private async retire(
     artifact: Artifact,
     actor: ArtifactAuthor,
-  ): Promise<Artifact> {
-    if (artifact.kind !== "dynamic" || artifact.liveDeployment === null)
-      return artifact;
-    const scope = { ownerId: artifact.ownerId, artifactId: artifact.id };
-    const live = await this.deployments.findByRelease(
-      scope,
-      artifact.liveDeployment,
+  ): Promise<Retirement> {
+    if (artifact.kind !== "dynamic") return { artifact, started: false };
+    const live =
+      artifact.liveDeployment === null
+        ? undefined
+        : await this.deployments.findByRelease(
+            { ownerId: artifact.ownerId, artifactId: artifact.id },
+            artifact.liveDeployment,
+          );
+    return this.cleanup.retirement.retire(
+      artifact,
+      !!live?.capabilities.includes("everything-api"),
+      actor,
     );
-    if (!live?.capabilities.includes("everything-api")) return artifact;
-    const retired = await this.artifacts.update(
-      { ownerId: artifact.ownerId },
-      artifact.id,
-      { running: false, liveDeployment: null, updatedBy: actor },
-    );
-    if (!retired) throw new Error("The app changed while it was being deleted");
-    return retired;
   }
 
   /** Return the files of a revision or build; by default, of the live release or newest build. */

@@ -4,6 +4,7 @@ import {
   IsNull,
   Not,
   type DataSource,
+  type EntityManager,
   type FindOptionsWhere,
 } from "typeorm";
 import { everythingAppClientId } from "@everything/artifact-contracts/everything-api";
@@ -123,23 +124,9 @@ export class PostgresAppApiClientBindingRepository
   /** Mark the app's generation as being deleted, or record a deletion for an app without one. */
   async markDeleting(scope: WithinArtifactScope): Promise<void> {
     const where = this.scopeWhere(scope);
-    await serializableTransaction(this.orm.manager, async (manager) => {
-      const repository = manager.getRepository(AppApiClientBindingEntity);
-      const { affected } = await repository.update(where, {
-        state: "deleting",
-      });
-      if (affected) return;
-      await repository.insert({
-        ...where,
-        id: randomUUID(),
-        createdAt: new Date().toISOString(),
-        clientId: everythingAppClientId(where.artifactId),
-        keycloakId: null,
-        subject: null,
-        generation: 1,
-        state: "deleting",
-      });
-    });
+    await serializableTransaction(this.orm.manager, (manager) =>
+      recordDeletion(manager, where),
+    );
   }
 
   /** Delete a revoked generation; a deletion record stays until its app is deleted. */
@@ -169,4 +156,33 @@ export class PostgresAppApiClientBindingRepository
   protected toEntity(record: AppApiClientBinding): AppApiClientBinding {
     return record;
   }
+}
+
+/**
+ * Within the caller's transaction, mark the app's generation as being deleted, or record a deletion
+ * for an app without one. The caller has checked that the table exists.
+ */
+export async function recordDeletion(
+  manager: EntityManager,
+  { ownerId, artifactId }: WithinArtifactScope,
+): Promise<void> {
+  if (!ownerId || !artifactId)
+    throw new Error("App API client operations require an owner and an app");
+  const repository = manager.getRepository(AppApiClientBindingEntity);
+  const { affected } = await repository.update(
+    { ownerId, artifactId },
+    { state: "deleting" },
+  );
+  if (affected) return;
+  await repository.insert({
+    ownerId,
+    artifactId,
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    clientId: everythingAppClientId(artifactId),
+    keycloakId: null,
+    subject: null,
+    generation: 1,
+    state: "deleting",
+  });
 }

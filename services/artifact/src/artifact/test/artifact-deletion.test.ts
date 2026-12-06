@@ -17,6 +17,7 @@ import {
   MemoryArtifacts,
   MemoryBuilds,
   MemoryDeployments,
+  MemoryRetirement,
   MemoryRevisions,
 } from "./artifact-fixture.js";
 
@@ -28,6 +29,7 @@ function fixture() {
   const failing = new Set<string>();
   const lock = new ArtifactLock();
   const lookup = new ArtifactLookup(artifacts);
+  const retirement = new MemoryRetirement(artifacts);
   /** Record the step with the app's stored state at that moment, then fail if asked to. */
   async function step(name: string, id: string) {
     const stored = await artifacts.getById({ ownerId: owner }, id);
@@ -50,6 +52,7 @@ function fixture() {
         withdraw: (app) => step("withdraw", app.id),
         remove: (app) => step("remove", app.id),
       },
+      retirement,
     },
     lookup,
     lock,
@@ -95,6 +98,7 @@ function fixture() {
     failing,
     reconciled,
     deployed,
+    retirement,
   };
 }
 
@@ -187,4 +191,38 @@ test("a later failure in an ordinary deletion says it is incomplete, and only ap
     );
   }
   assert.equal(f.steps.filter(({ step }) => step === "remove").length, 3);
+});
+
+test("once scoped app clients are adopted, a deletion records itself as it retires the app, so any later failure leaves it incomplete", async () => {
+  const f = fixture();
+  f.retirement.adopted = true;
+  // An app without Everything API access keeps its live release, but its deletion is recorded.
+  const plain = await f.deployed("plain", []);
+  f.failing.add("withdraw");
+  await assert.rejects(f.service.delete(owner, plain.id, grace), {
+    code: "APP_DELETION_INCOMPLETE",
+  });
+  assert.deepEqual(f.retirement.deletions, [plain.id]);
+  const stored = await f.artifacts.getById({ ownerId: owner }, plain.id);
+  assert.deepEqual([stored?.running, stored?.liveDeployment], [true, 3]);
+  // A retirement that fails changes nothing and reports its own failure.
+  f.failing.clear();
+  f.steps.length = 0;
+  f.retirement.failing = true;
+  const api = await f.deployed("api", ["everything-api"]);
+  await assert.rejects(f.service.delete(owner, api.id, grace), {
+    message: "retirement failed",
+  });
+  assert.deepEqual(f.steps, []);
+  const untouched = await f.artifacts.getById({ ownerId: owner }, api.id);
+  assert.deepEqual([untouched?.running, untouched?.liveDeployment], [true, 3]);
+  // Deleting again finishes both.
+  f.retirement.failing = false;
+  for (const app of [plain, api]) {
+    await f.service.delete(owner, app.id, grace);
+    assert.equal(
+      await f.artifacts.getById({ ownerId: owner }, app.id),
+      undefined,
+    );
+  }
 });

@@ -138,6 +138,16 @@ export class EverythingApiCapability implements CapabilityProvider {
   }
 
   /**
+   * Refuse to run an app being deleted, whether or not its live release enables the Everything API:
+   * its deletion record stays until deleting it again finishes. An installation that hasn't adopted
+   * scoped clients has no deletion records.
+   */
+  async admit(owner: CapabilityOwner): Promise<void> {
+    if ((await this.binding(owner))?.state === "deleting")
+      throw new AppApiClientDeletingError();
+  }
+
+  /**
    * Delete the client so it can no longer obtain access tokens. A scoped client stops being accepted
    * before its deletion is attempted. A revoked binding is forgotten once its client is gone; a
    * deletion record stays, and so does the mapped-client cleanup of an app that never had a scoped one.

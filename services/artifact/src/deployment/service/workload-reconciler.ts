@@ -87,6 +87,11 @@ export class WorkloadReconciler {
       await this.orchestrator.stop(artifact.id);
       return;
     }
+    // An app being deleted never runs again, whatever its record or release says, and whether or not
+    // that release enables the Everything API; deleting it again finishes the deletion.
+    await this.stoppingIfDeleting(artifact, () =>
+      this.capabilities.admit(artifact),
+    );
     let databaseFingerprint: string | null = null;
     if (deployment.database) {
       const password =
@@ -101,19 +106,10 @@ export class WorkloadReconciler {
         .digest("hex")
         .slice(0, 16);
     }
-    let capabilities;
-    try {
-      capabilities = await this.capabilities.reconcile(
-        artifact,
-        deployment.capabilities,
-      );
-    } catch (error) {
-      // An app whose deletion withdrew its Everything API client never runs again, whatever its
-      // record says; deleting it again finishes the deletion.
-      if (error instanceof AppApiClientDeletingError)
-        await this.orchestrator.stop(artifact.id);
-      throw error;
-    }
+    // A deletion that began meanwhile is refused the same way.
+    const capabilities = await this.stoppingIfDeleting(artifact, () =>
+      this.capabilities.reconcile(artifact, deployment.capabilities),
+    );
     await this.orchestrator.apply({
       artifactId: artifact.id,
       slug: artifact.slug,
@@ -135,6 +131,20 @@ export class WorkloadReconciler {
         version,
       })),
     });
+  }
+
+  /** Run `work`; if it finds the app being deleted, stop the app's workload before refusing. */
+  private async stoppingIfDeleting<T>(
+    artifact: Artifact,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof AppApiClientDeletingError)
+        await this.orchestrator.stop(artifact.id);
+      throw error;
+    }
   }
 
   /**

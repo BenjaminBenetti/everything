@@ -19,6 +19,7 @@ import { ArtifactLookup } from "../../artifact/service/artifact-lookup.js";
 import { ArtifactService } from "../../artifact/service/artifact-service.js";
 import {
   MemoryArtifacts,
+  MemoryRetirement,
   MemoryBuilds,
   MemoryDeployments,
   MemoryRevisions,
@@ -106,6 +107,7 @@ async function application(
       {
         builds: { cancel: async () => {} },
         workloads: { withdraw: async () => {}, remove: async () => {} },
+        retirement: new MemoryRetirement(artifacts),
       },
       lookup,
       lock,

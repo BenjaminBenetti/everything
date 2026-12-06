@@ -71,6 +71,11 @@ export class ProvisionedArtifactCapabilities implements ArtifactCapabilities {
     for (const provider of this.providers) await provider.withdraw?.(owner);
   }
 
+  /** Ask every provider, enabled or not, whether the app may run. */
+  async admit(owner: CapabilityOwner): Promise<void> {
+    for (const provider of this.providers) await provider.admit?.(owner);
+  }
+
   // ===========================================
   // Cleanup
   // ===========================================

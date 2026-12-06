@@ -9,6 +9,7 @@ import {
   grace,
   owner,
   MemoryArtifacts,
+  MemoryRetirement,
   MemoryBuilds,
   MemoryDeployments,
   MemoryRevisions,
@@ -26,6 +27,7 @@ test("summaries expose only public capability flags from the owner's current dep
     {
       builds: { cancel: async () => {} },
       workloads: { withdraw: async () => {}, remove: async () => {} },
+      retirement: new MemoryRetirement(artifacts),
     },
     new ArtifactLookup(artifacts),
     new ArtifactLock(),

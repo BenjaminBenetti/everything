@@ -97,6 +97,7 @@ async function world() {
         return { secretNames: [], fingerprint: null };
       },
       withdraw: async () => {},
+      admit: async () => {},
       remove: async () => {
         if (faults.capabilities) throw new Error("Keycloak is unavailable");
       },

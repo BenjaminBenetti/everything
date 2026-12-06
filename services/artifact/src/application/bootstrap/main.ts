@@ -38,6 +38,7 @@ import { createArtifactDataDatabase } from "../../database/factory/artifact-data
 import { KubernetesWorkloads } from "../../deployment/adapter/kubernetes-workloads.js";
 import { PostgresDeploymentRepository } from "../../deployment/repository/postgres-deployment-repository.js";
 import { DeploymentService } from "../../deployment/service/deployment-service.js";
+import { PostgresAppRetirement } from "../../deployment/repository/postgres-app-retirement.js";
 import { PostgresReleaseStore } from "../../deployment/repository/postgres-release-store.js";
 import { WorkloadReconciler } from "../../deployment/service/workload-reconciler.js";
 import { createArtifactDatabase } from "../../persistence/factory/artifact-database.js";
@@ -206,7 +207,11 @@ async function main(): Promise<void> {
     buildRepository,
     deploymentRepository,
     orchestrator,
-    { builds, workloads: reconciler },
+    {
+      builds,
+      workloads: reconciler,
+      retirement: new PostgresAppRetirement(database),
+    },
     lookup,
     lock,
     { artifact: config.artifactOrigin, publicApps: config.publicAppsOrigin },
