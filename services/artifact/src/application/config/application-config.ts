@@ -1,5 +1,6 @@
 import path from "node:path";
 import envSchema from "env-schema";
+import { everythingAppAudience } from "@everything/artifact-contracts/everything-api";
 import { cookieHost, hostCookieHost } from "@everything/security/cookie-host";
 import {
   environmentSchema,
@@ -84,6 +85,12 @@ export function loadApplicationConfig(
     env: false,
     data: environment,
   });
+  // Scoped app clients' audience is Everything's API for apps, never this service's own, as
+  // Everything also requires of its OIDC_AUDIENCE.
+  if (settings.OIDC_AUDIENCE === everythingAppAudience)
+    throw new Error(
+      `OIDC_AUDIENCE must differ from the app client audience ${everythingAppAudience}`,
+    );
   const viewerHostnames = {
     artifact: hostnamesOf(
       settings.ARTIFACT_ORIGIN,
@@ -127,7 +134,9 @@ export function loadApplicationConfig(
       clientId: settings.APP_PROVISIONER_CLIENT_ID,
       clientSecret: settings.APP_PROVISIONER_CLIENT_SECRET,
       everythingClientId: settings.EVERYTHING_SERVICE_CLIENT_ID,
-      everythingSupportUrl: `${settings.EVERYTHING_API_URL}/internal/app-clients`,
+      everythingSupportUrl:
+        settings.EVERYTHING_APP_CLIENT_SUPPORT_URL ??
+        `${settings.EVERYTHING_API_URL}/internal/app-clients`,
       backupSupportUrl: settings.KEYCLOAK_PROTOCOL_URL.replace(
         /\/protocol\/openid-connect$/,
         "/everything-backup/capabilities",

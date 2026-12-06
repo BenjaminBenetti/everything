@@ -52,6 +52,14 @@ export const environmentSchema = Type.Object({
   OIDC_JWKS_URL: required,
   OIDC_AUDIENCE: required,
   EVERYTHING_API_URL: Type.String({ pattern: "^https?://[^/]+$" }),
+  /**
+   * Where Everything says which scoped app client protocol it accepts; by default under
+   * EVERYTHING_API_URL. With backups enabled, Everything's saved-state host, which keeps answering
+   * while a restore holds the ordinary process stopped.
+   */
+  EVERYTHING_APP_CLIENT_SUPPORT_URL: Type.Optional(
+    Type.String({ pattern: "^https?://[^/]+/internal/app-clients$" }),
+  ),
   EVERYTHING_API_AUDIENCE: required,
   KEYCLOAK_ADMIN_URL: Type.String({
     pattern: "^https?://[^/]+/auth/admin/realms/[^/]+$",

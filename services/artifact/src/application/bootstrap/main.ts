@@ -230,13 +230,7 @@ async function main(): Promise<void> {
       config.cluster.artifactNamespace,
       config.cluster.buildNamespace,
       async () => new Set((await rows()).map((a: { id: string }) => a.id)),
-      async (prior) => {
-        const current = await artifactRepository.list({ kind: "dynamic" });
-        const ids = new Set(current.map((a) => a.id));
-        for (const p of prior)
-          if (!ids.has(p.app)) await orchestrator.stop(p.app);
-        for (const a of current) await reconciler.reconcile(a);
-      },
+      (prior) => reconciler.resume(prior),
       async (id) => disk!.disks.cleanReaders(id),
     );
     const fence = new AppWriterGate("/backup-app-maintenance/private", writers);

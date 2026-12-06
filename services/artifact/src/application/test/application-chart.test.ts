@@ -141,6 +141,66 @@ test("the chart gives public apps a cookie host of their own, locally and on rem
   }
 });
 
+test("with backups enabled, the artifact service asks Everything's saved-state host which scoped client protocol it accepts", async () => {
+  for (const files of layouts) {
+    const plain = loadApplicationConfig(
+      environment(container(await render(files), "artifact")),
+    );
+    assert.equal(
+      plain.appApi.everythingSupportUrl,
+      `${plain.appApi.apiUrl}/internal/app-clients`,
+    );
+    const manifests = await render(files, [
+      "backup.operatorSubject=synthetic-chart-operator",
+    ]);
+    const config = loadApplicationConfig(
+      environment(container(manifests, "artifact")),
+    );
+    assert.equal(
+      config.appApi.everythingSupportUrl,
+      "http://backup-settings.everything.svc.cluster.local:8084/internal/app-clients",
+    );
+    // Everything's enrolled container is the saved-state host on that Service's port, which answers
+    // while a restore holds the ordinary process stopped.
+    const everything = container(manifests, "everything") as Container & {
+      args?: string[];
+    };
+    assert.deepEqual(everything.args, [
+      "node",
+      "build/backup/bootstrap/saved-state-host.js",
+    ]);
+    assert.ok(
+      everything.ports.some(
+        (port) =>
+          port.name === "backup-settings" && port.containerPort === 8084,
+      ),
+    );
+    const service = find(manifests, "Service", "backup-settings").spec as {
+      ports: { port: number; targetPort: string | number }[];
+    };
+    assert.deepEqual(
+      service.ports.map(({ port, targetPort }) => [port, targetPort]),
+      [[8084, "backup-settings"]],
+    );
+    // No Ingress routes the internal path, and the saved-state host's Ingress routes only Settings.
+    const routes = manifests
+      .filter((manifest) => manifest.kind === "Ingress")
+      .flatMap((manifest) => (manifest.spec!.rules as Rule[]) ?? [])
+      .flatMap((rule) => rule.http.paths) as unknown as {
+      path: string;
+      backend: { service: { name: string } };
+    }[];
+    assert.ok(routes.length > 0);
+    assert.ok(routes.every(({ path }) => !path.startsWith("/internal")));
+    assert.deepEqual(
+      routes
+        .filter(({ backend }) => backend.service.name === "backup-settings")
+        .map(({ path }) => path),
+      ["/v1/settings/backup"],
+    );
+  }
+});
+
 test("the artifact service refuses a public apps hostname shared with the artifact host or the application", async () => {
   for (const hostname of ["localhost", "LOCALHOST.", "Localhost"]) {
     const manifests = await render(

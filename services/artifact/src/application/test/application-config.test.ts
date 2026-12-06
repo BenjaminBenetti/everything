@@ -87,6 +87,51 @@ test("scoped app clients' callers and readiness checks come from fixed deploymen
     );
 });
 
+test("with backups enabled, the scoped client protocol is asked of Everything's saved-state host", () => {
+  const saved =
+    "http://backup-settings.everything.svc.cluster.local:8084/internal/app-clients";
+  const { appApi } = loadApplicationConfig({
+    ...environment(),
+    EVERYTHING_APP_CLIENT_SUPPORT_URL: saved,
+  });
+  assert.equal(appApi.everythingSupportUrl, saved);
+  // Only that one fixed path, on a host of its own.
+  for (const value of [
+    "",
+    "backup-settings:8084/internal/app-clients",
+    "http://backup-settings:8084/internal/app-clients/",
+    "http://backup-settings:8084/v1/settings/backup",
+    "http://backup-settings:8084/internal/app-clients?x=1",
+    "http://backup-settings:8084/a/internal/app-clients",
+  ])
+    assert.throws(
+      () =>
+        loadApplicationConfig({
+          ...environment(),
+          EVERYTHING_APP_CLIENT_SUPPORT_URL: value,
+        }),
+      value,
+    );
+});
+
+test("this service's own audience can't be the scoped app clients' audience", () => {
+  assert.throws(
+    () =>
+      loadApplicationConfig({
+        ...environment(),
+        OIDC_AUDIENCE: "everything-app-api",
+      }),
+    /OIDC_AUDIENCE must differ from the app client audience everything-app-api/,
+  );
+  // The stock audience, and one that merely contains the reserved name, are accepted.
+  for (const audience of ["everything-artifact", "everything-app-api-other"])
+    assert.equal(
+      loadApplicationConfig({ ...environment(), OIDC_AUDIENCE: audience })
+        .audience,
+      audience,
+    );
+});
+
 test("rejects invalid deployment input", () => {
   for (const override of [
     { ARTIFACT_ORIGIN: "https://artifacts.test/path" },
