@@ -9,6 +9,7 @@ import { createArtifactDataDatabase } from "../../database/factory/artifact-data
 import { AppDatabases } from "../adapter/app-databases.js";
 import { isAbsolute } from "node:path";
 import { releaseCatalog } from "../adapter/release-catalog.js";
+import { serveAppClientReservations } from "../adapter/app-client-reservations.js";
 import { PeerReleaseCommitment } from "../adapter/peer-release-commitment.js";
 import { serveCatalogOwner } from "@everything/persistence/backup-owner";
 import { createArtifactDatabase } from "../../persistence/factory/artifact-database.js";
@@ -67,6 +68,12 @@ async function main() {
       process.env.BACKUP_OWNERS ?? "/run/backup-owners",
       process.env.BACKUP_STAGING ?? "/backup/jobs",
     );
+    // The realm owner checks each scoped app client against its reservation here, read-only.
+    if (process.env.BACKUP_APP_CLIENT_RESERVATIONS)
+      await serveAppClientReservations(
+        db,
+        process.env.BACKUP_APP_CLIENT_RESERVATIONS,
+      );
     if (process.env.BACKUP_SECRET_PEER) {
       const token = process.env.BACKUP_CREDENTIAL_TOKEN,
         secret = process.env.BACKUP_CREDENTIAL_KEY;

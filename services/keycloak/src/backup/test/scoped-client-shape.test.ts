@@ -185,7 +185,7 @@ test("the created shape is the create request's scopes and Keycloak's service_ac
 test("the provider accepts only the two shapes, not any subset of their scopes", () => {
   const recognize = between(
     provider,
-    /private void requireGeneratedScoped\(/,
+    /private String requireGeneratedScoped\(/,
     "\n  }\n",
   );
   assert.match(
@@ -193,4 +193,25 @@ test("the provider accepts only the two shapes, not any subset of their scopes",
     /scopes\.keySet\(\)\.equals\(CREATED_SCOPES\)\s*\|\|\s*scopes\.keySet\(\)\.equals\(LINKED_SCOPES\)/,
   );
   assert.doesNotMatch(provider, /containsAll\(c\.getClientScopes/);
+});
+
+test("a replace removes only scoped clients the backup owner's plan names, each with its checked app and owner", () => {
+  const replace = between(
+    provider,
+    /private void replace\(Snapshot old, Snapshot next, List<Planned> plan\)/,
+    "\n  }\n",
+  );
+  const check = replace.search(
+    /require\(p != null && p\.app\(\)\.equals\(s\.app\(\)\) && p\.owner\(\)\.equals\(s\.owner\(\)\)\)/,
+  );
+  const removal = replace.indexOf("manager.removeClient(realm, scoped)");
+  assert.ok(check > 0 && removal > check, "the plan is checked before removal");
+  // A replace without a plan has an empty one, which refuses while any scoped client exists.
+  assert.match(provider, /if \(r\.remove\(\) != null\) plan = r\.remove\(\);/);
+  // The local inventory is its own resource, never part of a snapshot.
+  assert.match(provider, /@Path\("scoped"\)/);
+  assert.match(
+    provider,
+    /public record Snapshot\(int format, List<Person> users, List<App> apps\) \{\}/,
+  );
 });

@@ -27,6 +27,9 @@ import org.keycloak.util.JsonSerialization;
  * deletes the destination's scoped clients, and the artifact service gives the apps new ones. A
  * scoped client is recognized only as exactly what the artifact service creates, at one of the two
  * points it can stop at; any other client refuses the transfer, and is never left out or deleted.
+ * Shape alone isn't enough: the backup owner reads the scoped clients with their local IDs from the
+ * scoped resource, checks each against the artifact service's own reservation of it, and a replace
+ * deletes only the scoped clients the owner's plan names, exactly as recorded.
  */
 @jakarta.ws.rs.ext.Provider
 @Produces(MediaType.APPLICATION_JSON)
@@ -102,10 +105,10 @@ public final class RealmBackup {
   private final KeycloakSession session;
   private final RealmModel realm;
   /**
-   * Internal IDs of the scoped app clients the last current() recognized, which a replace removes
-   * once it has read and checked the realm again.
+   * The scoped app clients the last current() recognized, by internal ID, which a replace removes
+   * once it has read and checked the realm again and found each in the owner's plan.
    */
-  private final List<String> scopedClients = new ArrayList<>();
+  private final List<Scoped> scopedClients = new ArrayList<>();
 
   public RealmBackup(KeycloakSession session) {
     this.session = session;
@@ -132,6 +135,18 @@ public final class RealmBackup {
   public record App(String id, String owner) {}
 
   public record Snapshot(int format, List<Person> users, List<App> apps) {}
+
+  /**
+   * A recognized scoped app client as this installation holds it: its internal ID, app, owner, and
+   * which of the two generated shapes it has, `created` or `linked`. Local only, never in a snapshot.
+   */
+  public record Scoped(String id, String app, String owner, String shape) {}
+
+  /** A scoped app client the backup owner checked against its reservation and plans to remove. */
+  public record Planned(String id, String app, String owner) {}
+
+  /** A replace: the incoming snapshot and the owner's plan of local scoped clients to remove. */
+  public record Replacement(int format, List<Person> users, List<App> apps, List<Planned> remove) {}
 
   private static void require(boolean ok) {
     if (!ok) throw new IllegalArgumentException();
@@ -212,6 +227,25 @@ public final class RealmBackup {
     }
   }
 
+  /**
+   * The recognized scoped app clients with their local IDs, sorted, for the backup owner to check
+   * against the installation's reservations before any is left out of a snapshot or removed. Fixed:
+   * no request body, selector, or other realm; the same token as the transfer verbs.
+   */
+  @POST
+  @Path("scoped")
+  public Response scoped(@HeaderParam("Authorization") String token) {
+    authorize(token);
+    try {
+      current();
+      List<Scoped> clients = new ArrayList<>(scopedClients);
+      clients.sort(java.util.Comparator.comparing(Scoped::id));
+      return response(Map.of("clients", clients));
+    } catch (Exception e) {
+      return refuse(e);
+    }
+  }
+
   @POST
   @Path("check")
   public Response check(@HeaderParam("Authorization") String token, InputStream stream) {
@@ -229,11 +263,19 @@ public final class RealmBackup {
     try {
       byte[] bytes = stream.readNBytes(MAX_BYTES + 1);
       require(bytes.length <= MAX_BYTES);
-      Snapshot next = JSON.readValue(bytes, Snapshot.class);
+      Snapshot next;
+      List<Planned> plan = List.of();
+      if (apply) {
+        // A replace without a plan removes no scoped client, so it refuses while any exists.
+        Replacement r = JSON.readValue(bytes, Replacement.class);
+        next = new Snapshot(r.format(), r.users(), r.apps());
+        if (r.remove() != null) plan = r.remove();
+        require(plan.size() <= MAX_CLIENTS);
+      } else next = JSON.readValue(bytes, Snapshot.class);
       Snapshot old = current();
       validate(next);
       checkCollisions(old, next);
-      if (apply) replace(old, next);
+      if (apply) replace(old, next, plan);
       return response(Map.of());
     } catch (Exception e) {
       return refuse(e);
@@ -316,8 +358,7 @@ public final class RealmBackup {
               && c.getRedirectUris().isEmpty()
               && c.getWebOrigins().isEmpty());
       if (c.getProtocolMappersStream().findAny().isEmpty()) {
-        requireGeneratedScoped(c, a);
-        scopedClients.add(c.getId());
+        scopedClients.add(new Scoped(c.getId(), a.id, a.owner, requireGeneratedScoped(c, a)));
         continue;
       }
       require(c.getProtocolMappersStream().count() == 3);
@@ -366,7 +407,7 @@ public final class RealmBackup {
    * optional scope or role scope; and the service account Keycloak creates with it. Anything else
    * is refused, never left out or removed.
    */
-  private void requireGeneratedScoped(ClientModel c, App a) {
+  private String requireGeneratedScoped(ClientModel c, App a) {
     text(a.owner, 255);
     require(
         a.owner != null
@@ -408,8 +449,9 @@ public final class RealmBackup {
             && c.getClientScopes(false).isEmpty()
             && c.getScopeMappingsStream().findAny().isEmpty());
     requireScopedServiceAccount(c);
-    // This recognizes a shape, not who made it. A check that this installation's artifact service
-    // reserved this client would be added here, before the client is accepted as scoped.
+    // This recognizes a shape, not who made it: the backup owner checks each against the artifact
+    // service's reservation of it before any is left out or removed.
+    return scopes.keySet().equals(LINKED_SCOPES) ? "linked" : "created";
   }
 
   /** A scoped client's service account, as Keycloak creates it: only the realm's default role. */
@@ -593,11 +635,26 @@ public final class RealmBackup {
    * The only per-installation exceptions are its designated operator and installation clients.
    * Incoming owners retain their actual subject IDs; locally minted app clients use fixed claims.
    */
-  private void replace(Snapshot old, Snapshot next) throws Exception {
+  private void replace(Snapshot old, Snapshot next, List<Planned> plan) throws Exception {
     // Read and check the destination again before deleting anything: every client still has a
     // recognized shape, and what is removed is exactly what was reviewed.
-    Set<String> reviewed = Set.copyOf(scopedClients);
-    require(current().equals(old) && Set.copyOf(scopedClients).equals(reviewed));
+    List<Scoped> reviewed = List.copyOf(scopedClients);
+    require(current().equals(old) && scopedClients.equals(reviewed));
+    // Every scoped client here must be in the owner's plan, with the app and owner the owner checked
+    // against its reservation; nothing else is removed. A planned client already gone was removed by
+    // an earlier attempt of the same replace.
+    Map<String, Planned> planned = new HashMap<>();
+    for (Planned p : plan)
+      require(
+          p != null
+              && uuid(p.id())
+              && uuid(p.app())
+              && p.owner() != null
+              && planned.put(p.id(), p) == null);
+    for (Scoped s : scopedClients) {
+      Planned p = planned.get(s.id());
+      require(p != null && p.app().equals(s.app()) && p.owner().equals(s.owner()));
+    }
     String operator = System.getenv("BACKUP_OPERATOR_SUBJECT");
     Set<String> ids = new HashSet<>(), apps = new HashSet<>();
     next.users.forEach(u -> ids.add(u.id));
@@ -605,8 +662,8 @@ public final class RealmBackup {
     var manager = new ClientManager(new org.keycloak.services.managers.RealmManager(session));
     // Scoped clients are never in a snapshot: the artifact service gives restored apps new ones.
     // Removed first, with their service accounts, so a restored mapped client can take an app's ID.
-    for (String id : List.copyOf(scopedClients)) {
-      ClientModel scoped = realm.getClientById(id);
+    for (Scoped s : List.copyOf(scopedClients)) {
+      ClientModel scoped = realm.getClientById(s.id());
       require(scoped != null && manager.removeClient(realm, scoped));
     }
     for (App a : old.apps)

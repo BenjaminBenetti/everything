@@ -1,4 +1,5 @@
 import { RealmOwner, RealmPeer, realmKey } from "../adapter/realm-owner.js";
+import { ReservationPeer } from "../adapter/app-client-reservations.js";
 import { FleetControl } from "../adapter/fleet-control.js";
 import { FleetOwner } from "../adapter/fleet-owner.js";
 import { isAbsolute } from "node:path";
@@ -64,6 +65,11 @@ async function main() {
         process.env.BACKUP_REALM_TOKEN,
       );
       const local = realmKey(installationKey, false);
+      // The artifact service's backup owner answers which scoped app clients this installation
+      // reserved; without it, any scoped client in the realm refuses the transfer.
+      const reservations = process.env.BACKUP_APP_CLIENT_RESERVATIONS
+        ? new ReservationPeer(process.env.BACKUP_APP_CLIENT_RESERVATIONS)
+        : undefined;
       await serveCatalogOwner(
         {
           store: "realm",
@@ -77,6 +83,7 @@ async function main() {
               process.env.BACKUP_REALM_JOURNAL ?? "/backup/realm-decisions",
               local,
               key ? realmKey(key, true) : undefined,
+              reservations,
             ),
         },
         process.env.BACKUP_OWNERS ?? "/run/backup-owners",

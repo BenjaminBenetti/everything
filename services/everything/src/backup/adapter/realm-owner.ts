@@ -5,6 +5,10 @@ import { mkdir, open, readdir, rename, unlink } from "node:fs/promises";
 import type { OwnerTransfer } from "@everything/persistence/backup-owner";
 import { records } from "@everything/persistence/backup-records";
 import { SessionCipher } from "@everything/security/session-cipher";
+import type {
+  ReservationInventory,
+  ReservationSource,
+} from "./app-client-reservations.js";
 const maxBytes = 4 << 20;
 interface Realm {
   format: 1;
@@ -23,6 +27,101 @@ function shape(value: unknown): asserts value is Realm {
   )
     throw new Error("Unsupported realm inventory.");
 }
+/** A scoped app client the realm holds, with its local Keycloak ID. Never in a snapshot or archive. */
+export interface ScopedClient {
+  id: string;
+  app: string;
+  owner: string;
+  shape: "created" | "linked";
+}
+/** A scoped app client checked against its reservation, which a replace may remove. Local only. */
+export interface PlannedRemoval {
+  id: string;
+  app: string;
+  owner: string;
+}
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** The provider's scoped client inventory, checked exactly: sorted, unique, bounded. */
+function scopedClients(value: unknown): ScopedClient[] {
+  const doc = value as { clients?: unknown };
+  if (
+    typeof doc !== "object" ||
+    doc === null ||
+    Object.keys(doc).join() !== "clients" ||
+    !Array.isArray(doc.clients) ||
+    doc.clients.length > 1024
+  )
+    throw new Error("Unsupported realm inventory.");
+  let last = "";
+  for (const c of doc.clients as ScopedClient[])
+    if (
+      typeof c !== "object" ||
+      c === null ||
+      Object.keys(c).sort().join() !== "app,id,owner,shape" ||
+      typeof c.id !== "string" ||
+      !uuid.test(c.id) ||
+      c.id <= last ||
+      typeof c.app !== "string" ||
+      !uuid.test(c.app) ||
+      typeof c.owner !== "string" ||
+      !c.owner.trim() ||
+      c.owner.length > 255 ||
+      (c.shape !== "created" && c.shape !== "linked")
+    )
+      throw new Error("Unsupported realm inventory.");
+    else last = c.id;
+  return doc.clients as ScopedClient[];
+}
+/**
+ * Check every scoped client the realm holds against this installation's own reservations: one with
+ * the client's Keycloak ID, for the same app and owner, in a state that can have a client in that
+ * shape. A pending, revoked, or deleting reservation may have a client just created or already
+ * linked; an active one only a linked client. Return the plan of what a replace may remove. Any
+ * other client, such as a lookalike, a stale or untracked ID, or one under another owner, refuses,
+ * so nothing is left out of a snapshot or deleted without its reservation.
+ */
+export function planScopedClients(
+  clients: readonly ScopedClient[],
+  inventory: ReservationInventory,
+): PlannedRemoval[] {
+  const reserved = new Map(
+    inventory.reservations
+      .filter((r) => r.keycloakId !== null)
+      .map((r) => [r.keycloakId, r]),
+  );
+  return clients.map((c) => {
+    const r = reserved.get(c.id);
+    if (
+      !inventory.adopted ||
+      !r ||
+      r.appId !== c.app ||
+      r.ownerId !== c.owner ||
+      (r.state === "active" && c.shape !== "linked")
+    )
+      throw new Error(
+        "The identity store has an app client this installation didn't reserve.",
+      );
+    return { id: c.id, app: c.app, owner: c.owner };
+  });
+}
+/** A plan as saved in the local journal, checked exactly. */
+function plannedRemovals(value: unknown): PlannedRemoval[] {
+  if (!Array.isArray(value) || value.length > 1024)
+    throw new Error("Invalid identity projection.");
+  for (const p of value as PlannedRemoval[])
+    if (
+      typeof p !== "object" ||
+      p === null ||
+      Object.keys(p).sort().join() !== "app,id,owner" ||
+      !uuid.test(p.id) ||
+      !uuid.test(p.app) ||
+      typeof p.owner !== "string"
+    )
+      throw new Error("Invalid identity projection.");
+  return value as PlannedRemoval[];
+}
+const removals = (clients: readonly ScopedClient[]): PlannedRemoval[] =>
+  clients.map(({ id, app, owner }) => ({ id, app, owner }));
 export function realmKey(text: string, portable: boolean) {
   const raw = Buffer.from(text, portable ? "base64url" : "base64");
   if (
@@ -55,7 +154,10 @@ export class RealmPeer {
     private readonly endpoint: string,
     private readonly token: string,
   ) {}
-  async call(verb: "snapshot" | "check" | "replace", doc?: Realm) {
+  async call(
+    verb: "snapshot" | "scoped" | "check" | "replace",
+    doc?: Realm | (Realm & { remove: PlannedRemoval[] }),
+  ) {
     const response = await fetch(this.endpoint + "/" + verb, {
       method: "POST",
       redirect: "error",
@@ -91,6 +193,10 @@ export class RealmPeer {
     const doc: unknown = await this.call("snapshot");
     shape(doc);
     return doc;
+  }
+  /** The realm's scoped app clients with their local IDs, for checking against reservations. */
+  async scoped() {
+    return scopedClients(await this.call("scoped"));
   }
 }
 /**
@@ -180,6 +286,49 @@ async function readEnvelope(path: string, cipher: SessionCipher) {
     await file.close();
   }
 }
+/** A staged decision: the incoming realm and the local plan of scoped clients its replace removes. */
+async function readDecision(path: string, cipher: SessionCipher) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const st = await file.stat();
+    if (!st.isFile() || st.size > 6 << 20)
+      throw new Error("Invalid identity projection.");
+    const entry = JSON.parse(await cipher.open(await file.readFile("utf8")));
+    // A decision staged before plans were recorded carries none: its replace removes no scoped
+    // client, so it refuses while one exists.
+    if (entry?.format === 1) {
+      shape(entry);
+      return { doc: entry as Realm, plan: [] as PlannedRemoval[] };
+    }
+    if (
+      entry?.format !== 2 ||
+      Object.keys(entry).sort().join() !== "doc,format,plan"
+    )
+      throw new Error("Invalid identity projection.");
+    shape(entry.doc);
+    return { doc: entry.doc as Realm, plan: plannedRemovals(entry.plan) };
+  } finally {
+    await file.close();
+  }
+}
+/** The plan a transaction's inspection kept for its stage. */
+async function readPreflight(path: string, cipher: SessionCipher) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const st = await file.stat();
+    if (!st.isFile() || st.size > 1 << 20)
+      throw new Error("Invalid identity projection.");
+    const entry = JSON.parse(await cipher.open(await file.readFile("utf8")));
+    if (
+      typeof entry?.id !== "string" ||
+      Object.keys(entry).sort().join() !== "id,plan"
+    )
+      throw new Error("Invalid identity projection.");
+    return { id: entry.id as string, plan: plannedRemovals(entry.plan) };
+  } finally {
+    await file.close();
+  }
+}
 async function save(path: string, data: string) {
   const f = await open(path, "wx", 0o600);
   try {
@@ -205,12 +354,45 @@ export class RealmOwner implements OwnerTransfer {
     private readonly journal: string,
     private readonly local: SessionCipher,
     private readonly portable?: SessionCipher,
+    private readonly reservations?: ReservationSource,
   ) {}
-  async inspect() {
+  /** The installation's reservations; without their source, none, so any scoped client refuses. */
+  private async inventory(): Promise<ReservationInventory> {
+    return this.reservations
+      ? this.reservations.inventory()
+      : { adopted: false, reservations: [] };
+  }
+  /** Check the realm's scoped clients against the reservations as they are now. */
+  private async plan() {
+    return planScopedClients(await this.peer.scoped(), await this.inventory());
+  }
+  /**
+   * The coordinator inspects every owner under its hold before any of them stages, so before the
+   * app catalog's replacement locks its reservations. A transaction's inspection checks the
+   * destination's scoped clients against them here and keeps that plan locally for its stage.
+   */
+  async inspect(id?: string) {
     const doc = await this.peer.snapshot(),
       bytes = JSON.stringify(doc);
+    const plan = await this.plan();
+    if (id !== undefined) {
+      if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("Invalid activation.");
+      await mkdir(this.journal, { recursive: true, mode: 0o700 });
+      const path = join(this.journal, "preflight");
+      await unlink(path + ".tmp").catch(() => undefined);
+      await save(
+        path + ".tmp",
+        await this.local.seal(JSON.stringify({ id, plan })),
+      );
+      await rename(path + ".tmp", path);
+      await sync(this.journal);
+    }
     return {
-      revision: createHash("sha256").update(bytes).digest("hex"),
+      revision: createHash("sha256")
+        .update(bytes)
+        .update("\n")
+        .update(JSON.stringify(plan))
+        .digest("hex"),
       totals: {
         files: doc.users.length + doc.apps.length,
         directories: 1,
@@ -220,7 +402,14 @@ export class RealmOwner implements OwnerTransfer {
   }
   async capture(dir: string) {
     if (!this.portable) throw new Error("Missing recovery key.");
+    // Every scoped client the snapshot leaves out must be one this installation reserved, and the
+    // realm's scoped clients must be the same before and after it is read.
+    const before = await this.peer.scoped();
     const doc = await this.peer.snapshot();
+    const after = await this.peer.scoped();
+    if (JSON.stringify(before) !== JSON.stringify(after))
+      throw new Error("The local identity store changed during capture.");
+    planScopedClients(after, await this.inventory());
     await boundOwners(dir, doc);
     await mkdir(dir, { mode: 0o700 });
     await save(
@@ -234,25 +423,51 @@ export class RealmOwner implements OwnerTransfer {
     const doc = await readEnvelope(join(dir, "subjects"), this.portable);
     await boundOwners(dir, doc);
     await this.peer.call("check", doc);
-    if ("id" in decision) {
-      await mkdir(this.journal, { recursive: true, mode: 0o700 });
-      const path = join(this.journal, decision.id);
-      await save(path + ".tmp", await this.local.seal(JSON.stringify(doc)));
-      await rename(path + ".tmp", path);
-      await sync(this.journal);
+    if (!("id" in decision)) {
+      // Review: the destination's scoped clients must all be reserved, as a replace requires.
+      await this.plan();
+      return undefined;
     }
+    // The plan this transaction's inspection checked, before the app catalog staged; the realm's
+    // scoped clients must still be exactly those.
+    const preflight = await readPreflight(
+      join(this.journal, "preflight"),
+      this.local,
+    );
+    if (preflight.id !== decision.id)
+      throw new Error("The local identity store was not inspected.");
+    if (
+      JSON.stringify(removals(await this.peer.scoped())) !==
+      JSON.stringify(preflight.plan)
+    )
+      throw new Error("The local identity store changed after inspection.");
+    await mkdir(this.journal, { recursive: true, mode: 0o700 });
+    const path = join(this.journal, decision.id);
+    await save(
+      path + ".tmp",
+      await this.local.seal(
+        JSON.stringify({ format: 2, doc, plan: preflight.plan }),
+      ),
+    );
+    await rename(path + ".tmp", path);
+    await sync(this.journal);
     return undefined;
   }
   async resolve(id: string, commit: boolean) {
     const path = join(this.journal, id);
-    let doc;
+    let decision;
     try {
-      doc = await readEnvelope(path, this.local);
+      decision = await readDecision(path, this.local);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
       throw e;
     }
-    if (commit) await this.peer.call("replace", doc);
+    // The replace removes only the planned scoped clients, so a retry repeats the same decision.
+    if (commit)
+      await this.peer.call("replace", {
+        ...decision.doc,
+        remove: decision.plan,
+      });
     await unlink(path);
     await sync(this.journal);
   }

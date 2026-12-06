@@ -115,6 +115,8 @@ async function preview(projection: Projection) {
       );
     const checked: unknown[] = [];
     const peer = {
+      // No scoped client in this realm, so there is nothing to check against reservations.
+      scoped: async () => [],
       call: async (verb: string, body: unknown) => {
         assert.equal(verb, "check");
         checked.push(body);

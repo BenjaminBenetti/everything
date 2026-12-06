@@ -201,6 +201,75 @@ test("with backups enabled, the artifact service asks Everything's saved-state h
   }
 });
 
+test("with backups enabled, only the two backup owners share the app client reservation socket, and without backups nothing does", async () => {
+  const socket = "/run/app-client-reservations/private/reservations.sock";
+  /** Every container and init container of every pod template, with its mounts and environment. */
+  const containers = (manifests: Manifest[]) =>
+    manifests.flatMap((manifest) => {
+      const template = (
+        manifest.spec as
+          | {
+              template?: {
+                spec?: {
+                  containers?: unknown[];
+                  initContainers?: unknown[];
+                  volumes?: { name: string }[];
+                };
+              };
+            }
+          | undefined
+      )?.template?.spec;
+      return [
+        ...(template?.containers ?? []),
+        ...(template?.initContainers ?? []),
+      ].map((value) => ({
+        workload: manifest.metadata.name,
+        ...(value as {
+          name: string;
+          env?: { name: string; value?: string }[];
+          volumeMounts?: { name: string; mountPath: string }[];
+        }),
+      }));
+    });
+  for (const files of layouts) {
+    const off = containers(await render(files));
+    assert.ok(
+      off.every(
+        (c) =>
+          !c.env?.some((e) => e.name === "BACKUP_APP_CLIENT_RESERVATIONS") &&
+          !c.volumeMounts?.some((m) => m.name === "backup-app-clients"),
+      ),
+    );
+    const on = containers(
+      await render(files, ["backup.operatorSubject=synthetic-chart-operator"]),
+    );
+    const sharing = on.filter(
+      (c) =>
+        c.env?.some((e) => e.name === "BACKUP_APP_CLIENT_RESERVATIONS") ||
+        c.volumeMounts?.some((m) => m.name === "backup-app-clients"),
+    );
+    assert.deepEqual(sharing.map((c) => [c.workload, c.name]).sort(), [
+      ["everything", "backup-app-catalog"],
+      ["everything", "backup-workspace-catalog"],
+    ]);
+    for (const c of sharing) {
+      assert.equal(
+        c.env!.find((e) => e.name === "BACKUP_APP_CLIENT_RESERVATIONS")!.value,
+        socket,
+      );
+      assert.deepEqual(
+        c.volumeMounts!.filter((m) => m.name === "backup-app-clients"),
+        [
+          {
+            name: "backup-app-clients",
+            mountPath: "/run/app-client-reservations",
+          },
+        ],
+      );
+    }
+  }
+});
+
 test("the artifact service refuses a public apps hostname shared with the artifact host or the application", async () => {
   for (const hostname of ["localhost", "LOCALHOST.", "Localhost"]) {
     const manifests = await render(
