@@ -77,12 +77,6 @@
   border: 0;
   border-top: 1px solid var(--border-default);
 }
-.chat-markdown img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  border-radius: 8px;
-}
 .chat-markdown .footnotes {
   margin-top: 20px;
   padding-top: 12px;
@@ -160,10 +154,31 @@
   outline-offset: 2px;
 }
 
-/* Workspace references and remote Markdown images fit the conversation on small screens. */
+/* ===========================================
+   Message images
+   =========================================== */
+/* Workspace references and remote images keep their own shape and are never enlarged; they fit the
+   message's width and half of the history's visible height. */
 .chat-markdown img {
+  display: block;
+  width: auto;
   max-width: 100%;
   height: auto;
+  max-height: var(--chat-image-max-height);
+  border-radius: 8px;
+}
+.chat-image-button {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: zoom-in;
+}
+.chat-image-button:focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
 }
 .chat-markdown-image-unavailable {
   color: var(--text-secondary);
