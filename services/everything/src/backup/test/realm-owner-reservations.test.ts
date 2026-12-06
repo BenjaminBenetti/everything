@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +21,7 @@ import {
   planScopedClients,
   RealmOwner,
   realmKey,
+  type PlannedRemoval,
   type RealmPeer,
   type ScopedClient,
 } from "../adapter/realm-owner.js";
@@ -181,7 +190,10 @@ test("the reservation inventory is read exactly", () => {
 });
 
 /** A realm peer over scoped clients the test controls, recording what it is asked. */
-function realm(initial: ScopedClient[]) {
+function realm(
+  initial: ScopedClient[],
+  doc: object = { format: 1, users: [{ id: "owner" }], apps: [] },
+) {
   const state = {
     clients: initial,
     during: undefined as ScopedClient[] | undefined,
@@ -192,7 +204,7 @@ function realm(initial: ScopedClient[]) {
     snapshot: async () => {
       calls.push({ verb: "snapshot" });
       if (state.during) state.clients = state.during;
-      return { format: 1, users: [{ id: "owner" }], apps: [] };
+      return structuredClone(doc);
     },
     scoped: async () => {
       calls.push({ verb: "scoped" });
@@ -260,8 +272,11 @@ test("capture leaves out only reserved scoped clients, never writes their local 
 });
 
 /** Stage the realm the way the coordinator lays it out, from a capture of a source realm. */
-async function archive(context: { after: (f: () => Promise<void>) => void }) {
-  const source = await site(realm([]).peer, () => adopted(), context);
+async function archive(
+  context: { after: (f: () => Promise<void>) => void },
+  doc?: object,
+) {
+  const source = await site(realm([], doc).peer, () => adopted(), context);
   await source.owner.capture(source.realmDir);
   return source.realmDir;
 }
@@ -333,8 +348,70 @@ test("a decision staged before plans were recorded replaces with an empty plan, 
     { mode: 0o600 },
   );
   await s.owner.resolve(id, true);
-  assert.deepEqual(r.calls.at(-1), {
-    verb: "replace",
-    body: { ...doc, remove: [] },
+  assert.deepEqual(r.calls.at(-1), { verb: "replace", body: doc });
+});
+
+const limit = 4 << 20;
+/** One user's realm, padded so the replace that removes `plan` is exactly `size` bytes. */
+function padded(plan: readonly PlannedRemoval[], size: number) {
+  const realm = (pad: string) => ({
+    format: 1,
+    users: [{ id: "owner", pad }],
+    apps: [],
   });
+  const wire = (doc: object) =>
+    Buffer.byteLength(
+      JSON.stringify(plan.length ? { ...doc, remove: plan } : doc),
+    );
+  return realm("x".repeat(size - wire(realm(""))));
+}
+
+test("a realm that fits alone but not with the app clients its restore removes refuses at review and staging, before the vote; one at the limit commits", async (context) => {
+  const clients = [client(idA, appA, "created"), client(idB, appB)];
+  const inventory = adopted(
+    reservation(idA, appA, "pending"),
+    reservation(idB, appB, "active"),
+  );
+  const plan = clients.map(({ id, app, owner }) => ({ id, app, owner }));
+  // One byte over the provider's limit with the plan, though well under it alone.
+  const over = padded(plan, limit + 1);
+  assert.ok(Buffer.byteLength(JSON.stringify(over)) < limit);
+  const overDir = await archive(context, over);
+  const r = realm(clients);
+  const s = await site(r.peer, () => inventory, context);
+  await assert.rejects(
+    s.owner.stage(overDir, { validate: true }),
+    /exceed the 4 MiB limit/,
+  );
+  const refused = randomBytes(16).toString("hex");
+  await s.owner.inspect(refused);
+  await assert.rejects(
+    s.owner.stage(overDir, { id: refused }),
+    /exceed the 4 MiB limit/,
+  );
+  // No decision was saved, so there is nothing to vote for or commit.
+  assert.deepEqual(await readdir(s.journal), ["preflight"]);
+  await s.owner.resolve(refused, true);
+  assert.equal(r.calls.filter((c) => c.verb === "replace").length, 0);
+  // Without scoped clients to remove, the same realm restores: the replace sends it alone.
+  const empty = realm([]);
+  const e = await site(empty.peer, () => adopted(), context);
+  await e.owner.stage(overDir, { validate: true });
+  const alone = randomBytes(16).toString("hex");
+  await e.owner.inspect(alone);
+  await e.owner.stage(overDir, { id: alone });
+  await e.owner.resolve(alone, true);
+  assert.deepEqual(empty.calls.at(-1)!.body, over);
+  // Exactly at the limit: reviewed, staged, reread from the journal, and committed as that request.
+  const atDir = await archive(context, padded(plan, limit));
+  await s.owner.stage(atDir, { validate: true });
+  const id = randomBytes(16).toString("hex");
+  await s.owner.inspect(id);
+  await s.owner.stage(atDir, { id });
+  assert.ok((await stat(join(s.journal, id))).size <= 6 << 20);
+  await s.owner.resolve(id, true);
+  const sent = r.calls.filter((c) => c.verb === "replace");
+  assert.equal(sent.length, 1);
+  assert.equal(Buffer.byteLength(JSON.stringify(sent[0]!.body)), limit);
+  assert.deepEqual((sent[0]!.body as { remove: unknown }).remove, plan);
 });

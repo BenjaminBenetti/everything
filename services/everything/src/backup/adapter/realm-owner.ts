@@ -9,7 +9,11 @@ import type {
   ReservationInventory,
   ReservationSource,
 } from "./app-client-reservations.js";
+/** The provider's limit on a request and response body. */
 const maxBytes = 4 << 20;
+/** What the local journal rereads: a sealed stage decision, and a sealed inspection plan. */
+const decisionBytes = 6 << 20,
+  preflightBytes = 1 << 20;
 interface Realm {
   format: 1;
   users: { id: string }[];
@@ -122,6 +126,20 @@ function plannedRemovals(value: unknown): PlannedRemoval[] {
 }
 const removals = (clients: readonly ScopedClient[]): PlannedRemoval[] =>
   clients.map(({ id, app, owner }) => ({ id, app, owner }));
+/**
+ * The exact request a replace sends: the incoming realm and the plan of scoped clients it removes.
+ * Review and staging check its size before voting, so a realm that fits alone can't pass review and
+ * then fail only at the commit, which every retry would repeat.
+ */
+function replacement(doc: Realm, plan: readonly PlannedRemoval[]) {
+  // Without a plan, the realm alone, as before plans: the provider then removes no scoped client.
+  const body = plan.length ? { ...doc, remove: plan } : doc;
+  if (Buffer.byteLength(JSON.stringify(body)) > maxBytes)
+    throw new Error(
+      "The realm and the app clients its restore removes exceed the 4 MiB limit.",
+    );
+  return body;
+}
 export function realmKey(text: string, portable: boolean) {
   const raw = Buffer.from(text, portable ? "base64url" : "base64");
   if (
@@ -156,8 +174,11 @@ export class RealmPeer {
   ) {}
   async call(
     verb: "snapshot" | "scoped" | "check" | "replace",
-    doc?: Realm | (Realm & { remove: PlannedRemoval[] }),
+    doc?: Realm | (Realm & { remove: readonly PlannedRemoval[] }),
   ) {
+    const body = doc ? JSON.stringify(doc) : undefined;
+    if (body !== undefined && Buffer.byteLength(body) > maxBytes)
+      throw new Error("The realm exceeds the 4 MiB limit.");
     const response = await fetch(this.endpoint + "/" + verb, {
       method: "POST",
       redirect: "error",
@@ -166,7 +187,7 @@ export class RealmPeer {
         authorization: "Bearer " + this.token,
         "content-type": "application/json",
       },
-      ...(doc ? { body: JSON.stringify(doc) } : {}),
+      ...(body !== undefined ? { body } : {}),
     });
     if (response.status !== 200 || !response.body) {
       await response.body?.cancel();
@@ -291,7 +312,7 @@ async function readDecision(path: string, cipher: SessionCipher) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const st = await file.stat();
-    if (!st.isFile() || st.size > 6 << 20)
+    if (!st.isFile() || st.size > decisionBytes)
       throw new Error("Invalid identity projection.");
     const entry = JSON.parse(await cipher.open(await file.readFile("utf8")));
     // A decision staged before plans were recorded carries none: its replace removes no scoped
@@ -316,7 +337,7 @@ async function readPreflight(path: string, cipher: SessionCipher) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const st = await file.stat();
-    if (!st.isFile() || st.size > 1 << 20)
+    if (!st.isFile() || st.size > preflightBytes)
       throw new Error("Invalid identity projection.");
     const entry = JSON.parse(await cipher.open(await file.readFile("utf8")));
     if (
@@ -380,10 +401,10 @@ export class RealmOwner implements OwnerTransfer {
       await mkdir(this.journal, { recursive: true, mode: 0o700 });
       const path = join(this.journal, "preflight");
       await unlink(path + ".tmp").catch(() => undefined);
-      await save(
-        path + ".tmp",
-        await this.local.seal(JSON.stringify({ id, plan })),
-      );
+      const sealed = await this.local.seal(JSON.stringify({ id, plan }));
+      if (Buffer.byteLength(sealed) > preflightBytes)
+        throw new Error("The local identity store has too many app clients.");
+      await save(path + ".tmp", sealed);
       await rename(path + ".tmp", path);
       await sync(this.journal);
     }
@@ -424,8 +445,9 @@ export class RealmOwner implements OwnerTransfer {
     await boundOwners(dir, doc);
     await this.peer.call("check", doc);
     if (!("id" in decision)) {
-      // Review: the destination's scoped clients must all be reserved, as a replace requires.
-      await this.plan();
+      // Review: the destination's scoped clients must all be reserved, as a replace requires, and
+      // the replace that removes them must fit the provider's limit.
+      replacement(doc, await this.plan());
       return undefined;
     }
     // The plan this transaction's inspection checked, before the app catalog staged; the realm's
@@ -441,14 +463,17 @@ export class RealmOwner implements OwnerTransfer {
       JSON.stringify(preflight.plan)
     )
       throw new Error("The local identity store changed after inspection.");
+    // Before voting: the commit's exact request fits the provider's limit, and the decision fits
+    // what the journal rereads, so neither can fail only after the commit is decided.
+    replacement(doc, preflight.plan);
+    const sealed = await this.local.seal(
+      JSON.stringify({ format: 2, doc, plan: preflight.plan }),
+    );
+    if (Buffer.byteLength(sealed) > decisionBytes)
+      throw new Error("Invalid identity projection.");
     await mkdir(this.journal, { recursive: true, mode: 0o700 });
     const path = join(this.journal, decision.id);
-    await save(
-      path + ".tmp",
-      await this.local.seal(
-        JSON.stringify({ format: 2, doc, plan: preflight.plan }),
-      ),
-    );
+    await save(path + ".tmp", sealed);
     await rename(path + ".tmp", path);
     await sync(this.journal);
     return undefined;
@@ -464,10 +489,7 @@ export class RealmOwner implements OwnerTransfer {
     }
     // The replace removes only the planned scoped clients, so a retry repeats the same decision.
     if (commit)
-      await this.peer.call("replace", {
-        ...decision.doc,
-        remove: decision.plan,
-      });
+      await this.peer.call("replace", replacement(decision.doc, decision.plan));
     await unlink(path);
     await sync(this.journal);
   }
