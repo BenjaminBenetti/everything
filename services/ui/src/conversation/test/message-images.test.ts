@@ -49,6 +49,51 @@ test("an image the message made a link keeps following that link instead of open
   assert.equal(viewerControls(unsafe), 1);
 });
 
+/** The images in each row of back-to-back images, by alt text. */
+const rows = (html: string) =>
+  [...html.matchAll(/<div class="chat-markdown-images">(.*?)<\/div>/g)].map(
+    ([, row]) => [...row!.matchAll(/alt="([^"]*)"/g)].map(([, alt]) => alt),
+  );
+
+test("back-to-back images share a row whether separated by blank lines, line breaks, or spaces", () => {
+  const html = markdown(
+    "Here are the charts.\n\n![One](plots/1.png)\n\n![Two](plots/2.png)\n![Three](plots/3.png) ![Four](https://example.test/4.png)\n\nThat is all.",
+  );
+  assert.deepEqual(rows(html), [["One", "Two", "Three", "Four"]]);
+  assert.equal(viewerControls(html), 4);
+  assert.match(
+    html,
+    /^<div class="chat-markdown"><p>Here are the charts.<\/p>\s*<div class="chat-markdown-images">/,
+  );
+  assert.match(html, /<\/div>\s*<p>That is all.<\/p><\/div>$/);
+  assert.ok(!html.includes("<br"));
+});
+
+test("text between images splits rows, and a lone image keeps its own line at full size", () => {
+  assert.deepEqual(rows(markdown("![Solo](plots/solo.png)")), []);
+  const html = markdown(
+    "![A](plots/a.png)\n\n![B](plots/b.png)\n\nBetween\n\n![C](plots/c.png)\n\n- ![D](plots/d.png)\n  ![E](plots/e.png)\n\n> ![F](plots/f.png) caption ![G](plots/g.png)",
+  );
+  assert.deepEqual(rows(html), [
+    ["A", "B"],
+    ["D", "E"],
+  ]);
+  assert.match(html, /<p>Between<\/p>\s*<p><button[^>]*><img [^>]*alt="C"/);
+  assert.match(html, /<blockquote>\s*<p><button[^>]*><img [^>]*alt="F"/);
+});
+
+test("a linked image in a row keeps following its link", () => {
+  const html = markdown(
+    "[![Report](plots/report.png)](https://example.test/report)\n\n![Chart](plots/chart.png)",
+  );
+  assert.deepEqual(rows(html), [["Report", "Chart"]]);
+  assert.equal(viewerControls(html), 1);
+  assert.match(
+    html,
+    /<div class="chat-markdown-images"><a href="https:\/\/example.test\/report" target="_blank" rel="noopener noreferrer"><img [^>]*alt="Report"/,
+  );
+});
+
 test("unavailable images, plain paths, links, code, and raw HTML never become viewer controls", () => {
   const html = markdown(
     '![Missing](../secret.png)\n\nplots/plain.png\n\n[Download](plots/link.png)\n\n`![Inline](plots/code.png)`\n\n<img src="plots/html.png">',

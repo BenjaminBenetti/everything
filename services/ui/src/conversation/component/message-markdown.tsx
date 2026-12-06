@@ -11,10 +11,11 @@ import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 
+import { remarkImageRows } from "../model/image-rows.js";
 import { workspaceImageReference } from "../model/workspace-image-reference.js";
 import { ImageViewerButton } from "./image-viewer.js";
 
-const plugins = [remarkGfm, remarkBreaks];
+const plugins = [remarkGfm, remarkBreaks, remarkImageRows];
 
 /** Whether content renders inside a Markdown link, whose click must keep following that link. */
 const InsideLink = createContext(false);
