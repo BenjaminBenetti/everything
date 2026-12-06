@@ -180,6 +180,22 @@
   outline: 2px solid var(--border-active);
   outline-offset: 2px;
 }
+/* Back-to-back images fill a row across the message before wrapping to the next. Each previews
+   within a sent image's bounds, so several fit side by side, and opens full size in the viewer. */
+.chat-markdown-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+/* The cap sits on each item, the viewer button or link, which sizes to its image. */
+.chat-markdown-images > * {
+  max-width: min(100%, 260px);
+}
+.chat-markdown-images img {
+  max-height: min(220px, var(--chat-image-max-height));
+}
 .chat-markdown-image-unavailable {
   color: var(--text-secondary);
 }
