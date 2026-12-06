@@ -2,6 +2,8 @@ import type {
   ApiKeyProviderId,
   ProviderAuthorization,
   ProviderConnection,
+  ProviderDeviceAuthorization,
+  ProviderDeviceCompletion,
   ProviderDisconnection,
   ProviderId,
   SaveProviderInput,
@@ -27,4 +29,8 @@ export interface ProviderConnections {
   authorize(): Promise<ProviderAuthorization>;
   /** Complete ChatGPT sign-in using the returned callback address. */
   complete(callback: string): Promise<ProviderConnection>;
+  /** Start a Grok sign-in and receive the code to approve on x.ai. */
+  authorizeGrok(): Promise<ProviderDeviceAuthorization>;
+  /** Ask whether the Grok code was approved; an approval returns the checked connection. */
+  completeGrok(): Promise<ProviderDeviceCompletion>;
 }

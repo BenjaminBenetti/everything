@@ -8,6 +8,7 @@ import {
   verificationFailure,
 } from "../error/provider-errors.js";
 import { xaiApiAddress } from "../model/xai-api.js";
+import { bearerToken } from "../model/bearer-token.js";
 import { providerFetch } from "./provider-fetch.js";
 import { xaiTextOutput } from "./advertised-text-output.js";
 
@@ -16,29 +17,65 @@ import { xaiTextOutput } from "./advertised-text-output.js";
 const checkTokenLimit = 2048;
 const checkTimeoutMs = 30_000;
 
-/** Verify an xAI API key with a real Grok answer over the Responses API teammates use. */
+/** The connections served by the xAI API: an API key, or a signed-in Grok plan. */
+export type XaiProviderId = "xai" | "grok";
+
+/** How a check describes each connection's credential and what the owner can change. */
+const guidance: Readonly<
+  Record<
+    XaiProviderId,
+    {
+      readonly rejected: (status: number) => string;
+      readonly noModels: string;
+      readonly retry: string;
+      readonly slow: string;
+    }
+  >
+> = {
+  xai: {
+    rejected: (status) =>
+      `xAI rejected this API key (HTTP ${status}). Check the key, or create a new one in the xAI Console.`,
+    noModels:
+      "No Grok text models are available for this API key. Check the key's model access in the xAI Console.",
+    retry: "Try again, or choose another model under Advanced settings.",
+    slow: "Try again shortly, or choose a faster model under Advanced settings.",
+  },
+  grok: {
+    rejected: (status) =>
+      `xAI rejected this Grok sign-in (HTTP ${status}). Sign in again, and check that your SuperGrok or X Premium plan is active.`,
+    noModels:
+      "No Grok text models are available with this sign-in. Check that your SuperGrok or X Premium plan is active.",
+    retry: "Try again shortly.",
+    slow: "Try again shortly.",
+  },
+};
+
+/** Verify an xAI API key or Grok sign-in with a real Grok answer over the Responses API teammates use. */
 export class XaiConnectionVerifier implements ConnectionVerifier {
   // ===========================================
   // Construction
   // ===========================================
 
-  /** Allow transport substitution in tests while keeping the key confined to the xAI API. */
-  constructor(private readonly fetcher: typeof fetch = fetch) {}
+  /** Allow transport substitution in tests while keeping the credential confined to the xAI API. */
+  constructor(
+    private readonly provider: XaiProviderId = "xai",
+    private readonly fetcher: typeof fetch = fetch,
+  ) {}
 
   // ===========================================
   // Verification
   // ===========================================
 
   /**
-   * Check the model the owner supplied or last verified, or else the first model the key's
-   * language-model list offers that writes text. Listing first reports a rejected key as one, since
-   * a failed check can't say whether its key or its request was refused. A model's name is never
-   * read as a sign of its size or cost.
+   * Check the model the owner supplied or last verified, or else the first model the credential's
+   * language-model list offers that writes text. Listing first reports a rejected credential as
+   * one, since a failed check can't say whether its credential or its request was refused. A
+   * model's name is never read as a sign of its size or cost.
    */
   async verify({ credential, model }: VerificationInput): Promise<string> {
     try {
       const client = new OpenAI({
-        apiKey: credential.apiKey ?? "",
+        apiKey: bearerToken(this.provider, credential),
         baseURL: xaiApiAddress,
         maxRetries: 0,
         timeout: checkTimeoutMs,
@@ -47,9 +84,7 @@ export class XaiConnectionVerifier implements ConnectionVerifier {
       const listed = await this.textModels(client);
       model ??= listed[0] ?? null;
       if (!model)
-        throw new ProviderVerificationError(
-          "No Grok text models are available for this API key. Check the key's model access in the xAI Console.",
-        );
+        throw new ProviderVerificationError(guidance[this.provider].noModels);
       const result = await client.responses.create({
         model,
         input: [{ role: "user", content: "Reply with OK." }],
@@ -61,7 +96,7 @@ export class XaiConnectionVerifier implements ConnectionVerifier {
     } catch (error) {
       if (error instanceof OpenAI.APIConnectionTimeoutError)
         throw new ProviderVerificationError(
-          `xAI did not answer within ${checkTimeoutMs / 1000} seconds. Try again shortly, or choose a faster model under Advanced settings.`,
+          `xAI did not answer within ${checkTimeoutMs / 1000} seconds. ${guidance[this.provider].slow}`,
         );
       if (error instanceof OpenAI.APIConnectionError)
         throw new ProviderVerificationError(
@@ -76,9 +111,9 @@ export class XaiConnectionVerifier implements ConnectionVerifier {
   // ===========================================
 
   /**
-   * The IDs of the key's language models that the list doesn't describe as unable to write text.
-   * xAI answers an incorrect API key with HTTP 400 as well as 401, so either one here, where the
-   * request carries nothing but the key, means the key was rejected.
+   * The IDs of the credential's language models that the list doesn't describe as unable to write
+   * text. xAI answers an incorrect API key with HTTP 400 as well as 401, so either one here, where
+   * the request carries nothing but the credential, means the credential was rejected.
    */
   private async textModels(client: OpenAI): Promise<string[]> {
     let listed: unknown;
@@ -90,7 +125,7 @@ export class XaiConnectionVerifier implements ConnectionVerifier {
       const status = (error as { status?: unknown } | null)?.status;
       if (status === 400 || status === 401)
         throw new ProviderVerificationError(
-          `xAI rejected this API key (HTTP ${status}). Check the key, or create a new one in the xAI Console.`,
+          guidance[this.provider].rejected(status),
         );
       throw error;
     }
@@ -121,14 +156,14 @@ export class XaiConnectionVerifier implements ConnectionVerifier {
       return;
     if (truncated)
       throw new ProviderVerificationError(
-        `The model was still reasoning when it reached the check's limit of ${checkTokenLimit} tokens. Try again, or choose another model under Advanced settings.`,
+        `The model was still reasoning when it reached the check's limit of ${checkTokenLimit} tokens. ${guidance[this.provider].retry}`,
       );
     if (result?.status === "incomplete")
       throw new ProviderVerificationError(
         "The model stopped before answering the connection test. Check its content settings or try another model.",
       );
     throw new ProviderVerificationError(
-      "xAI did not return a text answer to the connection test. Try again, or choose another model under Advanced settings.",
+      `xAI did not return a text answer to the connection test. ${guidance[this.provider].retry}`,
     );
   }
 }

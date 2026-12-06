@@ -96,6 +96,30 @@ export class ProviderAuthorizationError extends ApplicationError {
   }
 }
 
+/** The owner declined a device sign-in on the provider's site. */
+export class ProviderSignInDeclinedError extends ApplicationError {
+  /** Let the owner start again when ready. */
+  constructor() {
+    super(
+      400,
+      "PROVIDER_SIGN_IN_DECLINED",
+      "Grok sign-in was declined. You can try again when ready.",
+    );
+  }
+}
+
+/** A device sign-in code expired before it was approved. */
+export class ProviderSignInExpiredError extends ApplicationError {
+  /** Ask for a new code. */
+  constructor() {
+    super(
+      400,
+      "PROVIDER_SIGN_IN_EXPIRED",
+      "This sign-in code expired. Get a new code to try again.",
+    );
+  }
+}
+
 /** Normalize upstream failures without returning their potentially sensitive bodies. */
 export function verificationFailure(error: unknown): ProviderVerificationError {
   if (error instanceof ProviderVerificationError) return error;

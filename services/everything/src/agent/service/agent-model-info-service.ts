@@ -49,7 +49,11 @@ export class AgentModelInfoService implements AgentModelInfoReader {
     try {
       const selected = await this.models.select(ownerId, agent.inference);
       return {
-        selected: this.resolution.effective(agent.inference.provider, selected),
+        selected: this.resolution.effective(
+          agent.inference.provider,
+          selected,
+          agent.inference.contextLimit,
+        ),
         applied,
         selectionError: false,
       };

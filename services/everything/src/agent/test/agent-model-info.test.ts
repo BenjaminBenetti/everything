@@ -88,6 +88,21 @@ test("model-info is owner-scoped, sanitized, and keeps selected and applied reso
     applied,
     "reading current discovery never changes pinned runtime state",
   );
+  // A saved context limit lowers the selected window, and is reported over HTTP.
+  inference = { ...inference!, contextLimit: 8192 };
+  const limited = await app.inject(`/agents/${agentId}/model-info`);
+  assert.equal(limited.json().selected.contextWindow, 8192);
+  assert.equal(limited.json().selected.contextSource, "provider");
+  assert.equal(limited.json().selected.contextLimit, 8192);
+  inference = { ...inference, contextLimit: 200_000 };
+  const unlimited = await service.read("owner", agentId);
+  assert.equal(
+    unlimited.selected?.contextWindow,
+    16384,
+    "a limit above the model's window leaves the window as reported",
+  );
+  const { contextLimit: _limit, ...unlimitedInference } = inference;
+  inference = unlimitedInference;
   // A model list that can't be loaded says nothing about the saved model.
   failure = new ProviderModelsError();
   const unreachable = await app.inject(`/agents/${agentId}/model-info`);

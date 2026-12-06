@@ -139,6 +139,32 @@
 .connection-return .field {
   margin-top: 10px;
 }
+.connection-code {
+  margin-top: 18px;
+}
+.connection-code p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.connection-user-code {
+  display: block;
+  margin: 12px 0 2px;
+  color: var(--text-primary);
+  font-family:
+    ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 22px;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+.connection-code .connection-actions {
+  margin: 12px 0 10px;
+}
+.connection-code .button svg {
+  width: 13px;
+  height: 13px;
+}
 .connection-usage {
   display: inline-flex;
   align-items: center;

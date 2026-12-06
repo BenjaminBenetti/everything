@@ -50,7 +50,7 @@ export function ConversationTeammateCard({
             <dt>Effort</dt>
             <dd>{effortLabels[agent.inference.effort]}</dd>
           </div>
-          <ContextRow tokens={context} />
+          <ContextRow tokens={context} limit={agent.inference.contextLimit} />
         </dl>
       ) : (
         <p className="chat-teammate-setup">

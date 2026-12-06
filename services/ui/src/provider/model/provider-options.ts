@@ -6,12 +6,16 @@ export const providerOptions = {
     title: "ChatGPT",
     description: "Use your ChatGPT plan with Everything.",
   },
+  grok: {
+    title: "Grok",
+    description: "Use your SuperGrok or X Premium plan with Everything.",
+  },
   anthropic: {
     title: "Claude",
     description: "Connect with an Anthropic API key.",
   },
   xai: {
-    title: "Grok",
+    title: "Grok API",
     description: "Connect with an xAI API key.",
   },
   "openai-compatible": {

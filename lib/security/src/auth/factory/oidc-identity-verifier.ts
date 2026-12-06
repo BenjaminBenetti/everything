@@ -4,10 +4,14 @@ import type { OidcIdentityVerifier } from "../interface/oidc-identity-verifier.j
 export type { OidcIdentityVerifier } from "../interface/oidc-identity-verifier.js";
 export type { OidcIdentity } from "../model/oidc-identity.js";
 
-/** Configure a trusted issuer at the composition root; token claims never select a key server. */
+/**
+ * Configure a trusted issuer at the composition root; token claims never select a key server or a
+ * signing algorithm. Pass the algorithms the issuer's discovery document lists.
+ */
 export function createOidcIdentityVerifier(
   issuer: string,
   jwksUrl: string,
+  algorithms: readonly string[] = ["RS256"],
 ): OidcIdentityVerifier {
   const keys = createRemoteJWKSet(new URL(jwksUrl), {
     timeoutDuration: 10_000,
@@ -18,7 +22,7 @@ export function createOidcIdentityVerifier(
       const { payload } = await jwtVerify(token, keys, {
         issuer,
         audience,
-        algorithms: ["RS256"],
+        algorithms: [...algorithms],
         requiredClaims: ["sub", "exp", "iat"],
       });
       if (!payload.sub || (nonce !== undefined && payload.nonce !== nonce))

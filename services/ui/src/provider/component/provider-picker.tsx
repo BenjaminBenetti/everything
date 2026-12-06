@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ChevronRight, KeyRound, Server } from "lucide-react";
+import { ChevronRight, KeyRound, LogIn, Server } from "lucide-react";
 import type {
   ProviderConnection,
   ProviderId,
@@ -26,7 +26,11 @@ export function ProviderPicker({
       {connections.map((connection) => {
         const { title, description } = providerOptions[connection.provider];
         const Icon =
-          connection.provider === "openai-compatible" ? Server : KeyRound;
+          connection.provider === "openai-compatible"
+            ? Server
+            : connection.provider === "grok"
+              ? LogIn
+              : KeyRound;
         return (
           <button
             key={connection.provider}

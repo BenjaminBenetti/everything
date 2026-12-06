@@ -11,7 +11,10 @@ export function contextTokens(value: unknown): value is number {
   );
 }
 
-/** A pinned budget is applicable only to the provider/model displayed in this card. */
+/**
+ * A pinned budget is applicable only to the provider/model displayed in this card, within the
+ * context limit it was resolved with; a runtime built before the limit changed shows the selection.
+ */
 export function matchingContext(
   info: AgentModelInfo,
   selection: InferenceSelection,
@@ -20,6 +23,7 @@ export function matchingContext(
     if (
       model?.provider === selection.provider &&
       model.model === selection.model &&
+      model.contextLimit === selection.contextLimit &&
       contextTokens(model.contextWindow)
     )
       return model.contextWindow;

@@ -28,10 +28,19 @@ export const effortSources = ["provider", "catalog", "unknown"] as const;
 export type EffortSource = (typeof effortSources)[number];
 
 /**
- * Provenance of the context budget actually used by the runtime: the provider's model list, or a
- * planning fallback that is not a provider limit. `catalog` is no longer produced.
+ * Provenance of a model's own context window: the provider's model list, or a planning fallback
+ * that is not a provider limit. `catalog` is no longer produced.
  */
 export type ContextSource = "provider" | "catalog" | "fallback";
+
+/**
+ * Bounds of the context limit an owner can set below a model's own window. The minimum leaves a
+ * teammate's instructions and tools room to work and to compact; the maximum bounds untrusted input.
+ */
+export const contextLimitBounds = {
+  minimum: 64_000,
+  maximum: 100_000_000,
+} as const;
 
 /**
  * Provenance of image support; unknown never grants permission to send pixels. Only `provider` and
@@ -43,8 +52,12 @@ export type ImageSource = "provider" | "documentation" | "catalog" | "unknown";
 export interface EffectiveModel {
   readonly provider: ProviderId;
   readonly model: string;
+  /** The context the runtime works within: the model's own window, or the owner's lower limit. */
   readonly contextWindow: number;
+  /** Where the model's own window came from, whether or not a limit lowers it. */
   readonly contextSource: ContextSource;
+  /** The owner's context limit, when one is set, even where the model's window is already lower. */
+  readonly contextLimit?: number;
   /** Null means unconfirmed, rather than a provider-declared lack of support. */
   readonly imageInput: boolean | null;
   readonly imageSource: ImageSource;
@@ -57,6 +70,11 @@ export interface InferenceSelection {
   readonly effort: InferenceEffort;
   /** Requested serving speed; selections saved before speeds existed omit it and mean standard. */
   readonly speed?: InferenceSpeed;
+  /**
+   * The most context the teammate works within before compacting, to spend fewer tokens per
+   * request. Omitted means the model's own window; a limit at or above that window changes nothing.
+   */
+  readonly contextLimit?: number;
 }
 
 /** Safe model metadata; available efforts and speeds depend on the selected model. */
@@ -72,6 +90,10 @@ export interface ProviderModel {
    * offers them for this model.
    */
   readonly speeds: readonly InferenceSpeed[];
+  /** The model's own context window, before any limit an owner sets. */
+  readonly contextWindow: number;
+  /** Where `contextWindow` was learned; a fallback is an estimate, not a provider limit. */
+  readonly contextSource: ContextSource;
 }
 
 /** A successful connection remains usable until a check fails or it is disconnected. */

@@ -13,9 +13,21 @@ export interface InferenceDraft {
   readonly model: string;
   readonly effort: InferenceEffort | "";
   readonly speed: InferenceSpeed;
+  /** The owner's context limit in tokens; omitted means the model's full window. */
+  readonly contextLimit?: number;
 }
 
-/** A saved selection as an editable draft; selections saved before speeds existed request standard. */
+/** The draft's context limit as a spread, so the full window leaves the field out. */
+function limitOf(draft: { readonly contextLimit?: number }) {
+  return draft.contextLimit !== undefined
+    ? { contextLimit: draft.contextLimit }
+    : {};
+}
+
+/**
+ * A saved selection as an editable draft; selections saved before speeds existed request standard,
+ * and a selection without a context limit uses the model's full window.
+ */
 export function inferenceDraft(
   saved: InferenceSelection | null | undefined,
 ): InferenceDraft {
@@ -25,16 +37,41 @@ export function inferenceDraft(
         model: saved.model,
         effort: saved.effort,
         speed: saved.speed ?? "standard",
+        ...limitOf(saved),
       }
     : { provider: "", model: "", effort: "", speed: "standard" };
 }
 
-/** Changing providers clears every dependent setting instead of silently retaining an invalid choice. */
-export function withProvider(provider: ProviderId | ""): InferenceDraft {
-  return { provider, model: "", effort: "", speed: "standard" };
+/**
+ * Changing providers clears every dependent setting instead of silently retaining an invalid choice.
+ * The context limit is the owner's spending choice rather than the model's, so it stays.
+ */
+export function withProvider(
+  draft: InferenceDraft,
+  provider: ProviderId | "",
+): InferenceDraft {
+  return {
+    provider,
+    model: "",
+    effort: "",
+    speed: "standard",
+    ...limitOf(draft),
+  };
 }
 
-/** A different model starts at its supported default effort at standard speed, so no paid speed carries over. */
+/** Set the owner's context limit, or clear it with null to use the model's full window. */
+export function withContextLimit(
+  draft: InferenceDraft,
+  limit: number | null,
+): InferenceDraft {
+  const { contextLimit: _previous, ...rest } = draft;
+  return limit === null ? rest : { ...rest, contextLimit: limit };
+}
+
+/**
+ * A different model starts at its supported default effort at standard speed, so no paid speed
+ * carries over; the context limit stays, as it does across providers.
+ */
 export function withModel(
   draft: InferenceDraft,
   id: string,
@@ -146,19 +183,27 @@ export function isChangedDraft(
     draft.provider !== current.provider ||
     draft.model !== current.model ||
     draft.effort !== current.effort ||
-    draft.speed !== current.speed
+    draft.speed !== current.speed ||
+    draft.contextLimit !== current.contextLimit
   );
 }
 
 /**
  * The complete selection to save, or undefined while a choice is still missing. Standard is sent
- * as no speed, which the API reads the same way and which an API from before speeds existed accepts.
+ * as no speed, which the API reads the same way and which an API from before speeds existed accepts,
+ * and the full window is sent as no context limit.
  */
 export function draftSelection(
   draft: InferenceDraft,
 ): InferenceSelection | undefined {
   const { provider, model, effort, speed } = draft;
   return provider && model && effort
-    ? { provider, model, effort, ...(speed !== "standard" ? { speed } : {}) }
+    ? {
+        provider,
+        model,
+        effort,
+        ...(speed !== "standard" ? { speed } : {}),
+        ...limitOf(draft),
+      }
     : undefined;
 }

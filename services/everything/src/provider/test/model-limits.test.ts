@@ -245,6 +245,101 @@ test("reported limits set the runtime context and response room", async () => {
   );
 });
 
+test("an owner's context limit lowers the window Pi works within, for every provider, and never raises it", async () => {
+  const capabilities = new PiModelCapabilities();
+  for (const provider of [
+    "chatgpt",
+    "grok",
+    "anthropic",
+    "xai",
+    "openai-compatible",
+  ] as const) {
+    const limited = capabilities.resolve(
+      provider,
+      "model-fixture",
+      "",
+      { contextWindow: 400_000, maxOutputTokens: 128_000 },
+      100_000,
+    );
+    assert.equal(limited.contextWindow, 100_000, provider);
+    assert.equal(limited.maxTokens, 100_000, "a reply fits the lower window");
+    assert.deepEqual(
+      [
+        limited.resolution.contextWindow,
+        limited.resolution.contextSource,
+        limited.resolution.contextLimit,
+      ],
+      [100_000, "provider", 100_000],
+    );
+    // A reply keeps the room the model's own window gives it.
+    const unreportedOutput = capabilities.resolve(
+      provider,
+      "model-fixture",
+      "",
+      { contextWindow: 400_000 },
+      100_000,
+    );
+    assert.equal(unreportedOutput.maxTokens, 32768);
+  }
+  const higher = capabilities.resolve(
+    "anthropic",
+    "model-fixture",
+    "",
+    { contextWindow: 200_000, maxOutputTokens: 64_000 },
+    500_000,
+  );
+  assert.deepEqual(
+    [higher.contextWindow, higher.maxTokens, higher.resolution.contextLimit],
+    [200_000, 64_000, 500_000],
+    "a limit above the model's window changes nothing but is still reported",
+  );
+  const estimated = capabilities.resolve(
+    "openai-compatible",
+    "local",
+    "",
+    {},
+    64_000,
+  );
+  assert.deepEqual(
+    [estimated.contextWindow, estimated.resolution.contextSource],
+    [64_000, "fallback"],
+    "a limit also lowers the planning fallback",
+  );
+  const unlimited = capabilities.resolve("chatgpt", "model-fixture", "", {
+    contextWindow: 400_000,
+  });
+  assert.equal(unlimited.contextWindow, 400_000);
+  assert.equal("contextLimit" in unlimited.resolution, false);
+  for (const value of invalidLimits)
+    assert.equal(
+      capabilities.resolve(
+        "chatgpt",
+        "model-fixture",
+        "",
+        { contextWindow: 400_000 },
+        value as number,
+      ).contextWindow,
+      400_000,
+      String(value),
+    );
+  assert.deepEqual(
+    capabilities.effective(
+      "grok",
+      { id: "grok-fixture", name: "grok-fixture", contextWindow: 256_000 },
+      128_000,
+    ),
+    {
+      provider: "grok",
+      model: "grok-fixture",
+      contextWindow: 128_000,
+      contextSource: "provider",
+      contextLimit: 128_000,
+      imageInput: null,
+      imageSource: "unknown",
+    },
+  );
+});
+
 test("provider limits decide, and a well-known model ID with none gets the same fallback as a new one", async () => {
   const capabilities = new PiModelCapabilities();
   const unreported = ["gpt-4", "gpt-next-opaque"].map((id) =>
@@ -370,6 +465,8 @@ test("selection returns reported limits while the public catalog keeps only safe
   );
   const [listed] = await service.list("owner", "openai-compatible");
   assert.deepEqual(Object.keys(listed!).sort(), [
+    "contextSource",
+    "contextWindow",
     "defaultEffort",
     "effortSource",
     "efforts",
@@ -377,6 +474,9 @@ test("selection returns reported limits while the public catalog keeps only safe
     "name",
     "speeds",
   ]);
+  // The catalog gives the model's own window, so an owner can choose a lower limit.
+  assert.equal(listed!.contextWindow, 262144);
+  assert.equal(listed!.contextSource, "provider");
   const selected = await service.select("owner", {
     provider: "openai-compatible",
     model: "local",

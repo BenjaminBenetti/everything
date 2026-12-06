@@ -32,6 +32,7 @@ import {
 } from "./advertised-text-output.js";
 import { modelTokenLimit } from "../model/model-token-limit.js";
 import { xaiApiAddress } from "../model/xai-api.js";
+import { bearerToken } from "../model/bearer-token.js";
 
 /** Discover account-specific catalogs through each configured provider's own endpoint. */
 export class HttpModelDiscovery implements ProviderModelDiscovery {
@@ -54,8 +55,8 @@ export class HttpModelDiscovery implements ProviderModelDiscovery {
     const models =
       provider === "anthropic"
         ? await this.anthropic(connection)
-        : provider === "xai"
-          ? await this.xai(connection)
+        : provider === "xai" || provider === "grok"
+          ? await this.xai(provider, connection)
           : await this.openai(provider, connection);
     return [
       ...new Map(
@@ -102,18 +103,21 @@ export class HttpModelDiscovery implements ProviderModelDiscovery {
   }
 
   /**
-   * xAI's language-model list holds the API key's chat models, with their modalities and effort
-   * levels; its general model list adds each model's context. Contexts are optional, so a failed
-   * general list leaves them unknown rather than failing discovery.
+   * xAI's language-model list holds the chat models an API key or Grok sign-in can use, with their
+   * modalities and effort levels; its general model list adds each model's context. Contexts are
+   * optional, so a failed general list leaves them unknown rather than failing discovery.
    */
-  private async xai({
-    credential,
-  }: VerificationInput): Promise<DiscoveredModel[]> {
+  private async xai(
+    provider: "xai" | "grok",
+    { credential }: VerificationInput,
+  ): Promise<DiscoveredModel[]> {
     const read = async (path: string): Promise<unknown> => {
       const response = await providerFetch(this.fetcher)(
         `${xaiApiAddress}${path}`,
         {
-          headers: { authorization: `Bearer ${credential.apiKey}` },
+          headers: {
+            authorization: `Bearer ${bearerToken(provider, credential)}`,
+          },
           signal: AbortSignal.timeout(30_000),
         },
       );
@@ -156,11 +160,10 @@ export class HttpModelDiscovery implements ProviderModelDiscovery {
    * only their verified model.
    */
   private async openai(
-    provider: Exclude<ProviderId, "anthropic" | "xai">,
+    provider: Exclude<ProviderId, "anthropic" | "xai" | "grok">,
     { credential, baseUrl, model }: VerificationInput,
   ): Promise<DiscoveredModel[]> {
-    const token =
-      provider === "chatgpt" ? credential.accessToken : credential.apiKey;
+    const token = bearerToken(provider, credential);
     const address =
       provider === "chatgpt" ? "https://api.openai.com/v1" : baseUrl!;
     const response = await providerFetch(this.fetcher)(`${address}/models`, {

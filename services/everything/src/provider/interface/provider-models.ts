@@ -63,7 +63,11 @@ export interface ModelMetadata extends ModelLimits {
 
 /** Resolve public budgets and capability provenance through the runtime's own rules. */
 export interface ModelResolution {
-  effective(provider: ProviderId, model: DiscoveredModel): EffectiveModel;
+  effective(
+    provider: ProviderId,
+    model: DiscoveredModel,
+    contextLimit?: number,
+  ): EffectiveModel;
 }
 
 /** Provider-advertised model identity, limits, and effort support, independent of runtime implementation. */

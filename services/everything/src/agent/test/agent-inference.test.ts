@@ -101,6 +101,21 @@ test("create and edit round-trip validated inference atomically, preserve histor
   assert.deepEqual(updated.json().inference, changed);
   assert.equal(updated.json().id, id);
   assert.equal(updated.json().createdAt, created.json().createdAt);
+  // A context limit is part of the selection, so it saves and clears with it.
+  const limited = { ...changed, contextLimit: 128_000 };
+  const withLimit = await app.inject({
+    method: "PATCH",
+    url: `/agents/${id}`,
+    payload: { inference: limited },
+  });
+  assert.equal(withLimit.statusCode, 200);
+  assert.deepEqual(withLimit.json().inference, limited);
+  const cleared = await app.inject({
+    method: "PATCH",
+    url: `/agents/${id}`,
+    payload: { inference: changed },
+  });
+  assert.deepEqual(cleared.json().inference, changed);
   await app.inject({
     method: "PATCH",
     url: `/agents/${id}`,
@@ -120,6 +135,13 @@ test("create and edit round-trip validated inference atomically, preserve histor
     { provider: "chatgpt", model: "available", effort: "bad" },
     { provider: "chatgpt", model: " ", effort: "high" },
     { provider: "chatgpt", model: "x".repeat(201), effort: "high" },
+    { ...changed, contextLimit: 63_999 },
+    { ...changed, contextLimit: 0 },
+    { ...changed, contextLimit: -128_000 },
+    { ...changed, contextLimit: 128_000.5 },
+    { ...changed, contextLimit: "128000" },
+    { ...changed, contextLimit: null },
+    { ...changed, contextLimit: 100_000_001 },
     { ...changed, ownerId: "someone-else" },
     null,
   ]) {
