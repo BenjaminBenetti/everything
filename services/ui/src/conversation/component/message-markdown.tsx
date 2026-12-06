@@ -1,11 +1,23 @@
-import { memo, useId, useMemo, useState, type ComponentProps } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useId,
+  useMemo,
+  useState,
+  type ComponentProps,
+} from "react";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 
 import { workspaceImageReference } from "../model/workspace-image-reference.js";
+import { ImageViewerButton } from "./image-viewer.js";
 
 const plugins = [remarkGfm, remarkBreaks];
+
+/** Whether content renders inside a Markdown link, whose click must keep following that link. */
+const InsideLink = createContext(false);
 
 // ===========================================
 // Message content and navigation
@@ -52,7 +64,10 @@ function MarkdownCodeBlock({
   return <pre {...props} tabIndex={0} aria-label="Code block" />;
 }
 
-/** Load Markdown images without sending the conversation URL as a referrer. */
+/**
+ * Load Markdown images without sending the conversation URL as a referrer. A loaded image opens in
+ * the full-screen viewer, unless the message made it a link.
+ */
 function MarkdownImage({
   node: _node,
   src,
@@ -60,13 +75,14 @@ function MarkdownImage({
   ...props
 }: ComponentProps<"img"> & ExtraProps) {
   const [missing, setMissing] = useState(false);
+  const linked = useContext(InsideLink);
   if (!src || missing)
     return (
       <span className="chat-markdown-image-unavailable">
         {alt ? `${alt} (image unavailable)` : "Image unavailable"}
       </span>
     );
-  return (
+  const image = (
     <img
       {...props}
       src={src}
@@ -76,6 +92,12 @@ function MarkdownImage({
       decoding="async"
       referrerPolicy="no-referrer"
     />
+  );
+  if (linked) return image;
+  return (
+    <ImageViewerButton image={{ src, alt: alt ?? "", title: alt || "Image" }}>
+      {image}
+    </ImageViewerButton>
   );
 }
 
@@ -97,14 +119,16 @@ function MessageMarkdownContent({
       /** Scope the parser's footnote accessibility label to this message. */
       a({ node: _node, "aria-describedby": describedBy, ...props }) {
         return (
-          <MarkdownLink
-            {...props}
-            aria-describedby={
-              describedBy === "footnote-label"
-                ? `${id}-footnote-label`
-                : describedBy
-            }
-          />
+          <InsideLink.Provider value={Boolean(props.href)}>
+            <MarkdownLink
+              {...props}
+              aria-describedby={
+                describedBy === "footnote-label"
+                  ? `${id}-footnote-label`
+                  : describedBy
+              }
+            />
+          </InsideLink.Provider>
         );
       },
       /** Keep repeated footnote sections from sharing the same document ID. */
