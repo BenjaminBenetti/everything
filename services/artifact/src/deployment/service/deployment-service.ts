@@ -127,6 +127,9 @@ export class DeploymentService {
           revokeApiKey:
             !!live?.capabilities.includes("api-key") &&
             !settings.capabilities.includes("api-key"),
+          // A scoped client stops being accepted with the release that turns the API off. Its
+          // deletion follows in reconciliation, and turning the API on again gives a new client.
+          revokeAppApiClient: !settings.capabilities.includes("everything-api"),
           deployment: {
             ...settings,
             release,

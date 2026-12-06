@@ -12,6 +12,8 @@ export interface ReleaseCommit {
   readonly grants: GrantChange | undefined;
   /** Whether the release turns the API key capability off, which revokes the app's key. */
   readonly revokeApiKey: boolean;
+  /** Whether the release leaves the Everything API off, which revokes the app's scoped client. */
+  readonly revokeAppApiClient: boolean;
   readonly deployment: NewDeployment;
   /** The app's new live release and settings. */
   readonly changes: ArtifactChanges;

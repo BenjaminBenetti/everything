@@ -1,6 +1,7 @@
 import { DataSource } from "typeorm";
 import { ArtifactEntity } from "../../artifact/schema/artifact-entity.js";
 import { AppApiKeyEntity } from "../../capability/schema/app-api-key-entity.js";
+import { AppApiClientBindingEntity } from "../../capability/schema/app-api-client-binding-entity.js";
 import { BuildEntity } from "../../image/schema/build-entity.js";
 import { DeploymentEntity } from "../../deployment/schema/deployment-entity.js";
 import { RevisionEntity } from "../../revision/schema/revision-entity.js";
@@ -62,6 +63,9 @@ export function createArtifactDatabase(
       ViewSessionEntity,
       ViewPassEntity,
       AppApiKeyEntity,
+      // Its table exists only once the service adopts scoped app clients; its migration is deferred
+      // (AppApiClientBindings1796515200000) and deliberately not listed below.
+      AppApiClientBindingEntity,
       CredentialBindingEntity,
       CredentialRecordEntity,
       CredentialGenerationEntity,

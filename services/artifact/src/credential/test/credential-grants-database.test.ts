@@ -372,6 +372,7 @@ test(
     await releases.commit(scope, {
       grants: undefined,
       revokeApiKey: false,
+      revokeAppApiClient: false,
       deployment: deployment(1, { TOKEN: "ordinary" }),
       changes: {
         release: 1,
@@ -390,6 +391,7 @@ test(
           expectedGeneration: 0,
         },
         revokeApiKey: true,
+        revokeAppApiClient: false,
         deployment: deployment(1, {}),
         changes: {
           release: 2,
@@ -419,6 +421,7 @@ test(
     const updated = await releases.commit(scope, {
       grants: { bindings: [grant(token, "TOKEN", 1)], expectedGeneration: 0 },
       revokeApiKey: true,
+      revokeAppApiClient: false,
       deployment: deployment(2, {}),
       changes: {
         release: 2,

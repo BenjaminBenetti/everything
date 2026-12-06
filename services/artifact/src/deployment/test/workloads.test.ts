@@ -257,6 +257,7 @@ test("reconciling runs the live deployment by digest, reusing the stored databas
     },
     "localhost:30500",
     {
+      withdraw: async () => {},
       /** Capture app ownership and the stored capability request. */
       reconcile: async (owner, enabled) => {
         capabilityCalls.push([owner.id, owner.ownerId, enabled]);
@@ -312,6 +313,7 @@ test("background reconciliation rechecks existence under the shared lock before 
     {
       reconcile: async () => assert.fail("no credentials"),
       remove: async () => {},
+      withdraw: async () => {},
     },
     new ArtifactLock(),
     new MemoryCredentialGrants(),

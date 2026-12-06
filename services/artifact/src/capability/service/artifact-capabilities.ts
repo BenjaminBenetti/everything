@@ -24,7 +24,10 @@ export class ProvisionedArtifactCapabilities implements ArtifactCapabilities {
   // Operations
   // ===========================================
 
-  /** Reconcile every provider, hashing environment changes so restored credentials roll the pod. */
+  /**
+   * Reconcile every provider, hashing environment changes so restored credentials roll the pod. A
+   * provider's credentials are accepted only once their Secret is written, before the workload runs.
+   */
   async reconcile(
     owner: CapabilityOwner,
     enabled: readonly ArtifactCapability[],
@@ -43,6 +46,7 @@ export class ProvisionedArtifactCapabilities implements ArtifactCapabilities {
       secretNames.push(
         await this.secrets.write(owner.id, provider.name, values),
       );
+      await provider.activate?.(owner);
       fingerprint.update(
         JSON.stringify([
           provider.name,
@@ -60,6 +64,11 @@ export class ProvisionedArtifactCapabilities implements ArtifactCapabilities {
   async remove(owner: CapabilityOwner): Promise<void> {
     for (const provider of this.providers)
       await this.removeProvider(owner, provider);
+  }
+
+  /** Stop accepting every provider's credentials before a deletion's fallible cleanup. */
+  async withdraw(owner: CapabilityOwner): Promise<void> {
+    for (const provider of this.providers) await provider.withdraw?.(owner);
   }
 
   // ===========================================

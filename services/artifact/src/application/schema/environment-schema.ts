@@ -61,6 +61,15 @@ export const environmentSchema = Type.Object({
   }),
   APP_PROVISIONER_CLIENT_ID: required,
   APP_PROVISIONER_CLIENT_SECRET: required,
+  /**
+   * Keycloak client through which Everything calls this service; only its tokens may resolve which
+   * app and owner a scoped app client acts for.
+   */
+  EVERYTHING_SERVICE_CLIENT_ID: required,
+  /** The upgrader, which says whether this release is committed, for new scoped app clients. */
+  UPGRADER_URL: Type.String({ pattern: "^https?://[^/]+$" }),
+  /** This service's account token for the upgrader's audience, projected and refreshed by Kubernetes. */
+  UPGRADER_TOKEN_FILE: Type.String({ pattern: "^/" }),
   DATABASE_URL: Type.String({ pattern: "^postgres(?:ql)?://" }),
   DATABASE_PASSWORD: required,
   ARTIFACT_DATA_DATABASE: required,

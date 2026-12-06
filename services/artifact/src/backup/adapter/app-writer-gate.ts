@@ -132,6 +132,8 @@ export class AppWriterGate {
       if (
         internal &&
         (pattern.startsWith("/internal/backup/v1/") ||
+          // Read-only: scoped app clients keep working like mapped ones while storage is held.
+          pattern === "/internal/v1/app-clients/resolution" ||
           pattern === "/health/live" ||
           pattern === "/health/ready")
       )

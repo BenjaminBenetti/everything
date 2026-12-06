@@ -29,7 +29,7 @@ function fixture() {
     { runtimes: async () => new Map() },
     {
       builds: { cancel: async () => {} },
-      workloads: { remove: async () => {} },
+      workloads: { withdraw: async () => {}, remove: async () => {} },
     },
     lookup,
     new ArtifactLock(),

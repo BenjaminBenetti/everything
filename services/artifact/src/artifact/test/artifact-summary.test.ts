@@ -25,7 +25,7 @@ test("summaries expose only public capability flags from the owner's current dep
     { runtimes: async () => new Map() },
     {
       builds: { cancel: async () => {} },
-      workloads: { remove: async () => {} },
+      workloads: { withdraw: async () => {}, remove: async () => {} },
     },
     new ArtifactLookup(artifacts),
     new ArtifactLock(),

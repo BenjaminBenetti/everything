@@ -154,6 +154,15 @@ export class WorkloadReconciler {
   }
 
   /**
+   * Stop accepting the app's capability credentials before anything about its deletion can fail, so
+   * a deletion that fails part way stays revoked instead of being set up again by reconciliation.
+   */
+  async withdraw(artifact: Artifact): Promise<void> {
+    if (artifact.kind !== "dynamic") return;
+    await this.capabilities.withdraw(artifact);
+  }
+
+  /**
    * Stop the app's processes and delete its credential copies first, then revoke API clients and
    * keys and delete its Kubernetes objects, disk, role, and schema. A failure in a later step can't
    * leave a process holding credentials.

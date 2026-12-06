@@ -37,6 +37,14 @@ export interface ApplicationConfig {
     readonly protocolUrl: string;
     readonly clientId: string;
     readonly clientSecret: string;
+    /** Everything's own service client, the only caller that may resolve scoped app clients. */
+    readonly everythingClientId: string;
+    /** Where Everything says which scoped app client protocol it runs; not routed by any Ingress. */
+    readonly everythingSupportUrl: string;
+    /** Where Keycloak's backup provider says the same, for this realm only. */
+    readonly backupSupportUrl: string;
+    /** The upgrader's release readiness, asked with this service's projected token. */
+    readonly upgrader: { readonly url: string; readonly tokenFile: string };
   };
   readonly databaseUrl: string;
   readonly databasePassword: string;
@@ -118,6 +126,16 @@ export function loadApplicationConfig(
       protocolUrl: settings.KEYCLOAK_PROTOCOL_URL,
       clientId: settings.APP_PROVISIONER_CLIENT_ID,
       clientSecret: settings.APP_PROVISIONER_CLIENT_SECRET,
+      everythingClientId: settings.EVERYTHING_SERVICE_CLIENT_ID,
+      everythingSupportUrl: `${settings.EVERYTHING_API_URL}/internal/app-clients`,
+      backupSupportUrl: settings.KEYCLOAK_PROTOCOL_URL.replace(
+        /\/protocol\/openid-connect$/,
+        "/everything-backup/capabilities",
+      ),
+      upgrader: {
+        url: settings.UPGRADER_URL,
+        tokenFile: settings.UPGRADER_TOKEN_FILE,
+      },
     },
     databaseUrl: settings.DATABASE_URL,
     databasePassword: settings.DATABASE_PASSWORD,

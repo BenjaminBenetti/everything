@@ -8,6 +8,12 @@ import type { FastifyInstance } from "fastify";
 import { createKeycloakTokenVerifier } from "@everything/security/keycloak";
 import { KeycloakClientCredentials } from "@everything/security/client-credentials";
 import { KeycloakAppApiClients } from "../../capability/adapter/keycloak-app-api-clients.js";
+import { HttpScopedClientReader } from "../../capability/adapter/http-scoped-client-reader.js";
+import { UpgraderReleaseCommitment } from "../../capability/adapter/upgrader-release-commitment.js";
+import { onlyClient } from "../../capability/handler/resolver-caller.js";
+import { PostgresAppApiClientBindingRepository } from "../../capability/repository/postgres-app-api-client-binding-repository.js";
+import { PostgresAppClientResolutions } from "../../capability/repository/postgres-app-client-resolutions.js";
+import { AppApiActivation } from "../../capability/service/app-api-activation.js";
 import { KubernetesCapabilitySecrets } from "../../capability/adapter/kubernetes-capability-secrets.js";
 import { PostgresAppApiKeyRepository } from "../../capability/repository/postgres-app-api-key-repository.js";
 import { ApiKeyCapability } from "../../capability/service/api-key-capability.js";
@@ -111,6 +117,27 @@ async function main(): Promise<void> {
     pullSecret: config.registry.pullSecret,
     storageClassName: config.cluster.storageClassName,
   });
+  const appApiClients = new KeycloakAppApiClients(
+    new KeycloakClientCredentials({
+      protocolUrl: config.appApi.protocolUrl,
+      publicOrigin: config.publicOrigin,
+      clientId: config.appApi.clientId,
+      clientSecret: config.appApi.clientSecret,
+    }),
+    {
+      adminUrl: config.appApi.adminUrl,
+      audience: config.appApi.audience,
+    },
+  );
+  const releaseCommitment = new UpgraderReleaseCommitment(
+    config.appApi.upgrader,
+  );
+  const appApiActivation = new AppApiActivation(
+    database,
+    releaseCommitment,
+    new HttpScopedClientReader(config.appApi.everythingSupportUrl),
+    new HttpScopedClientReader(config.appApi.backupSupportUrl),
+  );
   const reconciler = new WorkloadReconciler(
     artifactRepository,
     deploymentRepository,
@@ -120,18 +147,9 @@ async function main(): Promise<void> {
     new ProvisionedArtifactCapabilities(
       [
         new EverythingApiCapability(
-          new KeycloakAppApiClients(
-            new KeycloakClientCredentials({
-              protocolUrl: config.appApi.protocolUrl,
-              publicOrigin: config.publicOrigin,
-              clientId: config.appApi.clientId,
-              clientSecret: config.appApi.clientSecret,
-            }),
-            {
-              adminUrl: config.appApi.adminUrl,
-              audience: config.appApi.audience,
-            },
-          ),
+          appApiClients,
+          new PostgresAppApiClientBindingRepository(database),
+          appApiActivation,
           {
             apiUrl: config.appApi.apiUrl,
             tokenUrl: `${config.appApi.protocolUrl}/token`,
@@ -242,6 +260,23 @@ async function main(): Promise<void> {
     throw new Error("Incomplete app disk backup configuration.");
   const internal = await createInternalApplication({
     ...(disk ? { backupDisks: disk } : {}),
+    ...(credentialToken
+      ? {
+          backupAdoption: {
+            token: credentialToken,
+            release: releaseCommitment,
+          },
+        }
+      : {}),
+    appClients: {
+      verifier: createKeycloakTokenVerifier({
+        jwksUrl: config.jwksUrl,
+        issuer: config.issuer,
+        audience: config.audience,
+        resolveIdentity: onlyClient(config.appApi.everythingClientId),
+      }),
+      resolutions: new PostgresAppClientResolutions(database, config.issuer),
+    },
     ...(credentialKey && credentialToken
       ? {
           backupCredentials: {

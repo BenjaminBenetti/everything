@@ -59,7 +59,7 @@ export class ArtifactService {
     private readonly orchestrator: Pick<WorkloadOrchestrator, "runtimes">,
     private readonly cleanup: {
       readonly builds: Pick<BuildService, "cancel">;
-      readonly workloads: Pick<WorkloadReconciler, "remove">;
+      readonly workloads: Pick<WorkloadReconciler, "withdraw" | "remove">;
     },
     private readonly lookup: ArtifactLookup,
     private readonly lock: ArtifactLock,
@@ -140,6 +140,7 @@ export class ArtifactService {
     await this.lock.run(id, async () => {
       const artifact = await this.lookup.resolve(ownerId, id);
       if (requireStopped && artifact.running) throw new AppMustBeStoppedError();
+      await this.cleanup.workloads.withdraw(artifact);
       await this.cleanup.builds.cancel(ownerId, id);
       await this.cleanup.workloads.remove(artifact);
       await this.artifacts.delete({ ownerId }, id);

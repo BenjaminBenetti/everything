@@ -9,6 +9,7 @@ import { createArtifactDataDatabase } from "../../database/factory/artifact-data
 import { AppDatabases } from "../adapter/app-databases.js";
 import { isAbsolute } from "node:path";
 import { releaseCatalog } from "../adapter/release-catalog.js";
+import { PeerReleaseCommitment } from "../adapter/peer-release-commitment.js";
 import { serveCatalogOwner } from "@everything/persistence/backup-owner";
 import { createArtifactDatabase } from "../../persistence/factory/artifact-database.js";
 
@@ -52,8 +53,17 @@ async function main() {
       process.env.BACKUP_OWNERS ?? "/run/backup-owners",
       process.env.BACKUP_STAGING ?? "/backup/jobs",
     );
+    const peerToken = process.env.BACKUP_CREDENTIAL_TOKEN;
+    const commitment =
+      process.env.BACKUP_SECRET_PEER && peerToken
+        ? new PeerReleaseCommitment(process.env.BACKUP_SECRET_PEER, peerToken)
+        : undefined;
     await serveCatalogOwner(
-      { store: "artifacts", db, catalog: () => releaseCatalog(db, true) },
+      {
+        store: "artifacts",
+        db,
+        catalog: () => releaseCatalog(db, true, commitment),
+      },
       process.env.BACKUP_OWNERS ?? "/run/backup-owners",
       process.env.BACKUP_STAGING ?? "/backup/jobs",
     );

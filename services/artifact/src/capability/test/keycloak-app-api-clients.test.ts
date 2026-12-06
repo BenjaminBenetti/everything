@@ -5,6 +5,11 @@ import {
   everythingAppClientId,
 } from "@everything/artifact-contracts/everything-api";
 import { KeycloakAppApiClients } from "../adapter/keycloak-app-api-clients.js";
+import {
+  AppApiClientChangedError,
+  AppApiClientConflictError,
+  AppApiProviderRefusedError,
+} from "../error/app-api-client-errors.js";
 
 const appId = "6f1c1f6e-8c7e-4c4b-9a43-2d8b8f7c8f11";
 
@@ -21,10 +26,40 @@ interface StoredMapper {
 interface FixtureOptions {
   /** Keycloak 26.8.2: only realm administrators may create or change mappers. */
   readonly restricted?: boolean;
-  /** Another provisioner creates the client first, so this one's create gets 409. */
-  readonly concurrent?: boolean;
   /** An update that omits the mappers deletes them, unlike Keycloak. */
   readonly updateDropsMappers?: boolean;
+}
+
+/** The mappers an earlier version of Everything created for a client, before Keycloak 26.8.2. */
+function legacyMappers(owner: string): StoredMapper[] {
+  return [
+    {
+      name: "Everything API audience",
+      protocol: "openid-connect",
+      protocolMapper: "oidc-audience-mapper",
+      config: {
+        "included.custom.audience": "everything-api",
+        "access.token.claim": "true",
+        "id.token.claim": "false",
+      },
+    },
+    ...[
+      [everythingAppClaims.app, appId],
+      [everythingAppClaims.owner, owner],
+    ].map(([name, value]) => ({
+      name: name!,
+      protocol: "openid-connect",
+      protocolMapper: "oidc-hardcoded-claim-mapper",
+      config: {
+        "claim.name": name!,
+        "claim.value": value!,
+        "jsonType.label": "String",
+        "access.token.claim": "true",
+        "id.token.claim": "false",
+        "userinfo.token.claim": "false",
+      },
+    })),
+  ];
 }
 
 /**
@@ -34,7 +69,6 @@ interface FixtureOptions {
  */
 function fixture(options: FixtureOptions = {}) {
   let stored: Record<string, unknown> | undefined;
-  let generation = 0;
   const calls: string[] = [];
   const bodies: Record<string, unknown>[] = [];
   /** Store mappers the way Keycloak does. */
@@ -47,14 +81,6 @@ function fixture(options: FixtureOptions = {}) {
         ...mapper.config,
       },
     }));
-  const create = (body: Record<string, unknown>) => {
-    stored = {
-      ...body,
-      id: "client-uuid",
-      protocolMappers: store((body.protocolMappers as StoredMapper[]) ?? []),
-    };
-    generation++;
-  };
   /** Accept only management-authenticated calls and implement the admin resource contract. */
   const fetcher = (async (input, init) => {
     assert.equal(
@@ -64,19 +90,17 @@ function fixture(options: FixtureOptions = {}) {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
     calls.push(`${method} ${url.pathname}`);
-    if (method === "GET" && url.search)
-      return Response.json(stored ? [stored] : []);
+    if (method === "GET" && url.search) {
+      assert.equal(url.searchParams.get("search"), "false");
+      return Response.json(
+        stored && stored.clientId === url.searchParams.get("clientId")
+          ? [stored]
+          : [],
+      );
+    }
     if (method === "POST") {
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      bodies.push(body);
-      if (options.restricted && body.protocolMappers)
-        return new Response(null, { status: 403 });
-      if (options.concurrent) {
-        create(body);
-        return new Response(null, { status: 409 });
-      }
-      create(body);
-      return new Response(null, { status: 201 });
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(null, { status: options.restricted ? 403 : 201 });
     }
     if (method === "PUT") {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -96,7 +120,7 @@ function fixture(options: FixtureOptions = {}) {
       return new Response(null, { status: 204 });
     }
     if (url.pathname.endsWith("/client-secret"))
-      return Response.json({ value: `app-secret-${generation}` });
+      return Response.json({ value: "app-secret-1" });
     if (method === "GET" && url.pathname.endsWith("/clients/client-uuid"))
       return stored
         ? Response.json(stored)
@@ -122,11 +146,19 @@ function fixture(options: FixtureOptions = {}) {
     stored: () => stored,
     /** A client an earlier version created, before Keycloak restricted mappers. */
     provisioned: (owner: string) => {
-      const legacy = fixture();
-      return legacy.clients.ensure(appId, owner).then(() => {
-        stored = structuredClone(legacy.stored());
-        generation = 1;
-      });
+      stored = {
+        id: "client-uuid",
+        clientId: everythingAppClientId(appId),
+        serviceAccountsEnabled: true,
+        fullScopeAllowed: false,
+        attributes: {
+          [everythingAppClaims.app]: appId,
+          [everythingAppClaims.owner]: owner,
+          "access.token.lifespan": "300",
+          "client_credentials.use_refresh_token": "false",
+        },
+        protocolMappers: store(legacyMappers(owner)),
+      };
     },
   };
 }
@@ -138,103 +170,41 @@ function sensitive(calls: readonly string[]): string[] {
   );
 }
 
-test("provisioning is idempotent, keeps app credentials stable, and restricts tokens to the API audience", async () => {
-  const f = fixture();
-  const first = await f.clients.ensure(appId, "owner");
-  assert.deepEqual(first, {
-    clientId: everythingAppClientId(appId),
-    clientSecret: "app-secret-1",
-  });
-  assert.deepEqual(await f.clients.ensure(appId, "owner"), first);
-  assert.equal(f.calls.filter((call) => call.startsWith("POST ")).length, 1);
-  const definition = f.stored()!;
-  assert.equal(definition.serviceAccountsEnabled, true);
-  for (const flag of [
-    "publicClient",
-    "standardFlowEnabled",
-    "implicitFlowEnabled",
-    "directAccessGrantsEnabled",
-    "fullScopeAllowed",
-  ])
-    assert.equal(definition[flag], false);
-  assert.deepEqual(definition.optionalClientScopes, []);
-  assert.equal(definition.secret, undefined);
-  const mappers = definition.protocolMappers as {
-    protocolMapper: string;
-    config: Record<string, string>;
-  }[];
-  assert.equal(
-    mappers.find((mapper) => mapper.protocolMapper === "oidc-audience-mapper")
-      ?.config["included.custom.audience"],
-    "everything-api",
-  );
-  for (const [claim, value] of [
-    [everythingAppClaims.owner, "owner"],
-    [everythingAppClaims.app, appId],
-  ]) {
-    const mapper = mappers.find(
-      (mapper) => mapper.config["claim.name"] === claim,
-    )!;
-    assert.equal(mapper.config["claim.value"], value);
-    assert.equal(mapper.config["access.token.claim"], "true");
+test("an app without a mapped client gets none: there is no longer a way to create one", async () => {
+  for (const restricted of [false, true]) {
+    const f = fixture({ restricted });
+    assert.equal(await f.clients.repairMapped(appId, "owner"), undefined);
+    assert.deepEqual(sensitive(f.calls), []);
+    assert.equal(f.bodies.length, 0);
+    assert.equal(f.stored(), undefined);
   }
-  await f.clients.remove(appId);
-  await f.clients.remove(appId);
-  assert.equal(f.calls.filter((call) => call.startsWith("DELETE ")).length, 1);
-  assert.notEqual(
-    (await f.clients.ensure(appId, "owner")).clientSecret,
-    first.clientSecret,
-  );
-});
-
-test("existing client ownership cannot be changed or adopted", async () => {
-  const f = fixture();
-  await f.clients.ensure(appId, "owner");
-  const writes = f.calls.filter((call) => call.startsWith("PUT ")).length;
-  await assert.rejects(f.clients.ensure(appId, "other-owner"));
-  assert.equal(
-    f.calls.filter((call) => call.startsWith("PUT ")).length,
-    writes,
-  );
-  f.stored()!.attributes = {};
-  await assert.rejects(f.clients.remove(appId));
-  await assert.rejects(f.clients.ensure(appId, "owner"));
-  assert.equal(
-    f.calls.some((call) => call.startsWith("DELETE ")),
-    false,
-  );
-});
-
-test("provider failures never expose credentials from response bodies", async () => {
-  const clients = new KeycloakAppApiClients(
-    { token: async () => "management-secret" },
-    {
-      adminUrl: "http://keycloak/auth/admin/realms/everything",
-      audience: "everything-api",
-    },
-    async () => Response.json({ secret: "sensitive-value" }, { status: 403 }),
-  );
-  await assert.rejects(clients.ensure(appId, "owner"), {
-    message: "The identity provider refused app client provisioning (403)",
-  });
 });
 
 test("an existing client is repaired without sending its mappers, which Keycloak 26.8.2 lets only realm administrators change", async () => {
   const f = fixture({ restricted: true });
-  await f.provisioned("owner");
+  f.provisioned("owner");
   const before = structuredClone(f.stored()!.protocolMappers);
-  const first = await f.clients.ensure(appId, "owner");
+  const first = await f.clients.repairMapped(appId, "owner");
   assert.deepEqual(first, {
     clientId: everythingAppClientId(appId),
     clientSecret: "app-secret-1",
   });
-  assert.deepEqual(await f.clients.ensure(appId, "owner"), first);
+  assert.deepEqual(await f.clients.repairMapped(appId, "owner"), first);
   // Only updates without mappers, so the stored mappers, IDs included, are exactly as they were.
   assert.equal(f.bodies.length, 2);
   for (const body of f.bodies) {
     assert.equal(Object.hasOwn(body, "protocolMappers"), false);
     assert.equal(body.serviceAccountsEnabled, true);
     assert.equal(body.fullScopeAllowed, false);
+    for (const flag of [
+      "publicClient",
+      "standardFlowEnabled",
+      "implicitFlowEnabled",
+      "directAccessGrantsEnabled",
+    ])
+      assert.equal(body[flag], false);
+    assert.deepEqual(body.optionalClientScopes, []);
+    assert.equal(body.secret, undefined);
     assert.deepEqual(body.attributes, {
       [everythingAppClaims.app]: appId,
       [everythingAppClaims.owner]: "owner",
@@ -251,31 +221,81 @@ test("an existing client is repaired without sending its mappers, which Keycloak
     "GET /auth/admin/realms/everything/clients/client-uuid",
     "GET /auth/admin/realms/everything/clients/client-uuid/client-secret",
   ]);
-  await assert.rejects(f.clients.ensure(appId, "other-owner"), {
-    message: "The app client does not belong to this app and owner",
-  });
+  assert.equal(
+    f.calls.some((call) => call.startsWith("POST ")),
+    false,
+  );
 });
 
-test("a new client still needs Keycloak's permission to create its mappers", async () => {
+test("existing client ownership cannot be changed or adopted", async () => {
   const f = fixture({ restricted: true });
-  await assert.rejects(f.clients.ensure(appId, "owner"), {
-    message: "The identity provider refused app client provisioning (403)",
-  });
-  assert.equal(f.stored(), undefined);
-  assert.deepEqual(sensitive(f.calls), [
-    "POST /auth/admin/realms/everything/clients",
-  ]);
+  f.provisioned("owner");
+  await assert.rejects(
+    f.clients.repairMapped(appId, "other-owner"),
+    AppApiClientConflictError,
+  );
+  assert.deepEqual(sensitive(f.calls), []);
+  f.stored()!.attributes = {};
+  await assert.rejects(
+    f.clients.removeMapped(appId),
+    AppApiClientConflictError,
+  );
+  await assert.rejects(
+    f.clients.repairMapped(appId, "owner"),
+    AppApiClientConflictError,
+  );
+  assert.deepEqual(sensitive(f.calls), []);
+  await assert.rejects(f.clients.repairMapped(appId, " "));
 });
 
-test("a client another provisioner created at the same time is repaired like any other", async () => {
-  const f = fixture({ concurrent: true });
-  const client = await f.clients.ensure(appId, "owner");
-  assert.equal(client.clientSecret, "app-secret-1");
+test("removal deletes only the app's own client and is idempotent", async () => {
+  const f = fixture({ restricted: true });
+  f.provisioned("owner");
+  await f.clients.removeMapped(appId);
+  await f.clients.removeMapped(appId);
   assert.deepEqual(sensitive(f.calls), [
-    "POST /auth/admin/realms/everything/clients",
-    "PUT /auth/admin/realms/everything/clients/client-uuid",
-    "GET /auth/admin/realms/everything/clients/client-uuid/client-secret",
+    "DELETE /auth/admin/realms/everything/clients/client-uuid",
   ]);
+  assert.equal(await f.clients.repairMapped(appId, "owner"), undefined);
+});
+
+test("provider failures never expose credentials from response bodies", async () => {
+  const clients = new KeycloakAppApiClients(
+    { token: async () => "management-secret" },
+    {
+      adminUrl: "http://keycloak/auth/admin/realms/everything",
+      audience: "everything-api",
+    },
+    async () => Response.json({ secret: "sensitive-value" }, { status: 403 }),
+  );
+  for (const attempt of [
+    () => clients.repairMapped(appId, "owner"),
+    () => clients.removeMapped(appId),
+  ]) {
+    const error = await attempt().catch((caught: unknown) => caught);
+    assert.ok(error instanceof AppApiProviderRefusedError);
+    assert.equal(error.providerStatus, 403);
+    assert.equal(error.status, 502);
+    assert.equal(error.code, "APP_API_PROVIDER_REFUSED");
+    assert.doesNotMatch(
+      `${error.message} ${JSON.stringify(error)}`,
+      /sensitive-value|management-secret/,
+    );
+  }
+});
+
+test("concurrent repairs of the same client agree and never send mappers", async () => {
+  const f = fixture({ restricted: true });
+  f.provisioned("owner");
+  const [a, b] = await Promise.all([
+    f.clients.repairMapped(appId, "owner"),
+    f.clients.repairMapped(appId, "owner"),
+  ]);
+  assert.deepEqual(a, b);
+  assert.equal(
+    f.bodies.some((body) => Object.hasOwn(body, "protocolMappers")),
+    false,
+  );
 });
 
 test("a client whose mappers changed is refused before any change or secret", async () => {
@@ -351,12 +371,12 @@ test("a client whose mappers changed is refused before any change or secret", as
   ];
   for (const [change, apply] of changes) {
     const f = fixture({ restricted: true });
-    await f.provisioned("owner");
+    f.provisioned("owner");
     apply(f.stored()!.protocolMappers as Mappers);
     const drifted = structuredClone(f.stored());
     await assert.rejects(
-      f.clients.ensure(appId, "owner"),
-      { message: "The app client's token claims do not match this app" },
+      f.clients.repairMapped(appId, "owner"),
+      AppApiClientChangedError,
       change,
     );
     assert.deepEqual(sensitive(f.calls), [], change);
@@ -366,19 +386,20 @@ test("a client whose mappers changed is refused before any change or secret", as
 
 test("Keycloak's own stored defaults are accepted, and an update that loses the mappers keeps the secret", async () => {
   const f = fixture({ restricted: true });
-  await f.provisioned("owner");
+  f.provisioned("owner");
   for (const mapper of f.stored()!.protocolMappers as StoredMapper[])
     mapper.config["introspection.token.claim"] = "true";
   assert.equal(
-    (await f.clients.ensure(appId, "owner")).clientSecret,
+    (await f.clients.repairMapped(appId, "owner"))?.clientSecret,
     "app-secret-1",
   );
 
   const dropping = fixture({ updateDropsMappers: true });
-  await dropping.provisioned("owner");
-  await assert.rejects(dropping.clients.ensure(appId, "owner"), {
-    message: "The app client's token claims do not match this app",
-  });
+  dropping.provisioned("owner");
+  await assert.rejects(
+    dropping.clients.repairMapped(appId, "owner"),
+    AppApiClientChangedError,
+  );
   assert.equal(
     dropping.calls.some((call) => call.endsWith("/client-secret")),
     false,

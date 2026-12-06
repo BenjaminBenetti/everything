@@ -1,0 +1,646 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, readdir, rm, writeFile, open } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { DataSource } from "typeorm";
+import {
+  records as recordFile,
+  writeRecord,
+} from "@everything/persistence/backup-records";
+import { releaseCatalog } from "../adapter/release-catalog.js";
+import { PostgresAppApiClientBindingRepository } from "../../capability/repository/postgres-app-api-client-binding-repository.js";
+import {
+  AppApiClientAdoptionRefused,
+  appApiClientMigrationName,
+} from "../../capability/schema/app-api-client-layout.js";
+import { AppApiActivation } from "../../capability/service/app-api-activation.js";
+import {
+  Answer,
+  migratedDatabase,
+  skip,
+} from "../../capability/test/database-fixture.js";
+
+/** The files every archive of the previous release has, and only those. */
+const baseFiles = [
+  "app_api_keys.rows",
+  "app_credential_bindings.rows",
+  "app_credential_generations.rows",
+  "artifact_builds.rows",
+  "artifact_deployments.rows",
+  "artifact_revisions.rows",
+  "artifacts.rows",
+  "catalog",
+  "credential_records.rows",
+];
+
+/** The previous release's tables, in its catalog's order. */
+const baseTables = [
+  "artifacts",
+  "artifact_revisions",
+  "artifact_builds",
+  "artifact_deployments",
+  "app_api_keys",
+  "credential_records",
+  "app_credential_generations",
+  "app_credential_bindings",
+];
+
+/** A private directory for archives, removed after the test. */
+async function workspace(context: {
+  after: (cleanup: () => Promise<void>) => void;
+}) {
+  const directory = await mkdtemp(join(tmpdir(), "app-api-catalog-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  let next = 0;
+  return () => join(directory, `archive-${next++}`);
+}
+
+/** An operator's disposable source or stage database, as the offline catalog requires. */
+const operatorName = (role: "source" | "stage") =>
+  `backup_${role}_${randomBytes(16).toString("hex")}`;
+
+/** Adopt the table as the service does on a first grant, with every check passing. */
+async function adopt(source: DataSource) {
+  await new AppApiActivation(
+    source,
+    new Answer(true),
+    new Answer(true),
+    new Answer(true),
+  ).requireIssuance();
+}
+
+/** Whether the table and its record exist, and the migration names in the order recorded. */
+async function layout(source: DataSource) {
+  const [row] = (await source.query(
+    `SELECT to_regclass('public.app_api_client_bindings') IS NOT NULL AS present,
+      (SELECT count(*)::int FROM public.artifact_migrations WHERE name = $1) AS recorded`,
+    [appApiClientMigrationName],
+  )) as { present: boolean; recorded: number }[];
+  const migrations = (
+    (await source.query(
+      "SELECT name FROM public.artifact_migrations ORDER BY id",
+    )) as { name: string }[]
+  ).map((m) => m.name);
+  return { ...row!, migrations };
+}
+
+/** The bindings of a database, by app, without IDs that differ by design. */
+async function bindingRows(source: DataSource) {
+  return (await source.query(
+    "SELECT artifact_id, owner_id, client_id, keycloak_id, subject, generation, state FROM app_api_client_bindings ORDER BY artifact_id",
+  )) as {
+    artifact_id: string;
+    owner_id: string;
+    client_id: string;
+    keycloak_id: string | null;
+    subject: string | null;
+    generation: number;
+    state: string;
+  }[];
+}
+
+/** The catalog header of an archive. */
+async function header(directory: string) {
+  for await (const record of recordFile(join(directory, "catalog")))
+    return record;
+  assert.fail("no header");
+}
+
+/** Restore an archive into the release database through the coordinator's two phases. */
+async function restore(
+  destination: DataSource,
+  directory: string,
+  committed: boolean | undefined,
+  decide: "commit" | "abort" = "commit",
+) {
+  const catalog = releaseCatalog(
+    destination,
+    true,
+    committed === undefined ? undefined : new Answer(committed),
+  );
+  const id = randomBytes(16).toString("hex");
+  const vote = await catalog.stage(directory, { id });
+  await catalog.resolve(id, decide === "commit", vote);
+}
+
+/** Preview an archive against the release database, which must change nothing. */
+async function preview(destination: DataSource, directory: string) {
+  await releaseCatalog(destination, true, new Answer(false)).stage(directory, {
+    validate: true,
+  });
+}
+
+/**
+ * A source installation that adopted scoped clients: a running app with an active client, a stopped
+ * app with a pending one, a revoked one, an app being deleted after its client was, and one being
+ * deleted that never had one; plus a mapped-client app with no binding.
+ */
+async function adoptedSource(context: Parameters<typeof migratedDatabase>[0]) {
+  const { source, records } = await migratedDatabase(
+    context,
+    operatorName("source"),
+  );
+  await adopt(source);
+  const bindings = new PostgresAppApiClientBindingRepository(source);
+  const running = await records.app();
+  await records.deploy(running, 1, ["everything-api"]);
+  const runningId = randomUUID();
+  await bindings.reserve(running, runningId);
+  await bindings.pin(running, 1, "subject-running");
+  await bindings.activate(running, 1);
+  const stopped = await records.app();
+  await records.deploy(stopped, 1, ["everything-api"], { running: false });
+  await bindings.reserve(stopped, randomUUID());
+  await bindings.pin(stopped, 1, "subject-stopped");
+  const revoked = await records.app();
+  await records.deploy(revoked, 1, ["everything-api"]);
+  await bindings.reserve(revoked, randomUUID());
+  await bindings.revoke(revoked);
+  const deleting = await records.app();
+  await records.deploy(deleting, 1, ["everything-api"]);
+  await bindings.reserve(deleting, randomUUID());
+  await bindings.pin(deleting, 1, "subject-deleting");
+  await bindings.activate(deleting, 1);
+  await bindings.markDeleting(deleting);
+  const neverHad = await records.app();
+  await bindings.markDeleting(neverHad);
+  const mapped = await records.app();
+  await records.deploy(mapped, 1, ["everything-api"]);
+  return {
+    source,
+    apps: { running, stopped, revoked, deleting, neverHad, mapped },
+    runningId,
+  };
+}
+
+test(
+  "an installation that never adopted the table captures exactly the previous release's archive",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const { source, records } = await migratedDatabase(
+      context,
+      operatorName("source"),
+    );
+    const app = await records.app();
+    await records.deploy(app, 1, ["everything-api"]);
+    const out = next();
+    await releaseCatalog(source, false).capture(out);
+    assert.deepEqual((await readdir(out)).sort(), baseFiles);
+    // The header the previous release wrote, built here from the database alone.
+    const columns = async (table: string) =>
+      (
+        (await source.query(
+          "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=$1",
+          [table],
+        )) as { column_name: string }[]
+      )
+        .map((c) => c.column_name)
+        .filter(
+          (c) => !(table === "artifact_builds" && c === "source_token_hash"),
+        )
+        .sort();
+    const expected = JSON.stringify({
+      version: 1,
+      schema: await Promise.all(
+        baseTables.map(async (table) => ({
+          table,
+          columns: await columns(table),
+        })),
+      ),
+      migrations: (await layout(source)).migrations,
+    });
+    assert.equal(await header(out), expected);
+    assert.doesNotMatch(
+      expected,
+      /app_api_client_bindings|AppApiClientBindings/,
+    );
+    // The fingerprint covers the same header and tables.
+    assert.match(
+      (await releaseCatalog(source, false).inspect()).revision,
+      /^[0-9a-f]{64}$/,
+    );
+  },
+);
+
+test(
+  "an adopted installation's archive carries intent only: fresh reserved IDs, no subjects, nothing revoked",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const { source, apps, runningId } = await adoptedSource(context);
+    const out = next();
+    await releaseCatalog(source, false).capture(out);
+    assert.deepEqual(
+      (await readdir(out)).sort(),
+      [...baseFiles, "app_api_client_bindings.rows"].sort(),
+    );
+    const parsed = JSON.parse(await header(out)) as {
+      schema: { table: string }[];
+      migrations: string[];
+    };
+    assert.deepEqual(
+      parsed.schema.map((s) => s.table),
+      [...baseTables, "app_api_client_bindings"],
+    );
+    assert.equal(parsed.migrations.at(-1), appApiClientMigrationName);
+    const archived: Record<string, unknown>[] = [];
+    for await (const record of recordFile(
+      join(out, "app_api_client_bindings.rows"),
+    ))
+      archived.push(JSON.parse(record) as Record<string, unknown>);
+    const byApp = new Map(archived.map((row) => [row.artifact_id, row]));
+    assert.equal(byApp.size, 4);
+    assert.equal(byApp.has(apps.revoked.artifactId), false);
+    assert.equal(byApp.has(apps.mapped.artifactId), false);
+    for (const app of [apps.running, apps.stopped]) {
+      const row = byApp.get(app.artifactId)!;
+      assert.equal(row.state, "pending");
+      assert.equal(row.subject, null);
+      assert.match(String(row.keycloak_id), /^[0-9a-f-]{36}$/);
+    }
+    assert.notEqual(byApp.get(apps.running.artifactId)!.keycloak_id, runningId);
+    for (const app of [apps.deleting, apps.neverHad]) {
+      const row = byApp.get(app.artifactId)!;
+      assert.deepEqual(
+        [row.state, row.keycloak_id, row.subject],
+        ["deleting", null, null],
+      );
+    }
+    assert.doesNotMatch(
+      JSON.stringify(archived),
+      /subject-running|subject-stopped|subject-deleting/,
+    );
+  },
+);
+
+/** A previous-release archive of one app with the Everything API. */
+async function previousArchive(
+  context: Parameters<typeof migratedDatabase>[0],
+  next: () => string,
+) {
+  const old = await migratedDatabase(context, operatorName("source"));
+  const app = await old.records.app();
+  await old.records.deploy(app, 1, ["everything-api"]);
+  const archive = next();
+  await releaseCatalog(old.source, false).capture(archive);
+  return { app, archive };
+}
+
+test(
+  "a previous-release archive restores into an installation that never adopted the table, which still hasn't",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const { app, archive } = await previousArchive(context, next);
+    const fresh = await migratedDatabase(context, "artifact");
+    const before = await layout(fresh.source);
+    await preview(fresh.source, archive);
+    await restore(fresh.source, archive, false);
+    assert.deepEqual(await layout(fresh.source), before);
+    assert.equal(
+      (await fresh.source.query("SELECT id FROM artifacts"))[0].id,
+      app.artifactId,
+    );
+  },
+);
+
+test(
+  "a previous-release archive restores into an adopted installation, replacing its bindings",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const { archive } = await previousArchive(context, next);
+    const adopted = await migratedDatabase(context, "artifact");
+    await adopt(adopted.source);
+    const own = await adopted.records.app();
+    const bindings = new PostgresAppApiClientBindingRepository(adopted.source);
+    await bindings.reserve(own, randomUUID());
+    await bindings.pin(own, 1, "destination-subject");
+    await bindings.activate(own, 1);
+    await preview(adopted.source, archive);
+    assert.equal((await bindingRows(adopted.source)).length, 1);
+    await restore(adopted.source, archive, false);
+    assert.deepEqual(await bindingRows(adopted.source), []);
+    const after = await layout(adopted.source);
+    assert.deepEqual([after.present, after.recorded], [true, 1]);
+  },
+);
+
+test(
+  "an adopted archive previews without change, and restores into an empty fresh installation only once its release is committed",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const adopted = await adoptedSource(context);
+    const { apps } = adopted;
+    const archivePath = next();
+    await releaseCatalog(adopted.source, false).capture(archivePath);
+    const destination = await migratedDatabase(context, "artifact");
+    const before = await layout(destination.source);
+    assert.equal(before.present, false);
+    const count = async () =>
+      Number(
+        (await destination.source.query("SELECT count(*) FROM artifacts"))[0]
+          .count,
+      );
+    const prepared = async () =>
+      (
+        await destination.source.query(
+          "SELECT count(*)::int AS n FROM pg_prepared_xacts WHERE database = current_database()",
+        )
+      )[0].n as number;
+
+    // Preview reads it in transaction-local copies and changes nothing.
+    await preview(destination.source, archivePath);
+    assert.deepEqual(await layout(destination.source), before);
+    assert.equal(await count(), 0);
+
+    // Before the release is committed, or with no way to ask, the restore adopts nothing.
+    for (const committed of [false, undefined]) {
+      await assert.rejects(
+        restore(destination.source, archivePath, committed),
+        AppApiClientAdoptionRefused,
+      );
+      assert.deepEqual(await layout(destination.source), before);
+      assert.equal(await count(), 0);
+      assert.equal(await prepared(), 0);
+    }
+
+    // An aborted restore leaves it unadopted.
+    await restore(destination.source, archivePath, true, "abort");
+    assert.deepEqual(await layout(destination.source), before);
+    assert.equal(await count(), 0);
+
+    // A committed release adopts it in the restore's own transaction.
+    await restore(destination.source, archivePath, true);
+    const after = await layout(destination.source);
+    assert.deepEqual([after.present, after.recorded], [true, 1]);
+    assert.deepEqual(after.migrations.slice(0, -1), before.migrations);
+    assert.equal(await count(), 6);
+    const restored = new Map(
+      (await bindingRows(destination.source)).map((row) => [
+        row.artifact_id,
+        row,
+      ]),
+    );
+    assert.equal(restored.size, 4);
+    for (const app of [apps.running, apps.stopped]) {
+      const row = restored.get(app.artifactId)!;
+      assert.equal(row.state, "pending");
+      assert.equal(row.subject, null);
+      assert.ok(row.keycloak_id);
+    }
+    for (const app of [apps.deleting, apps.neverHad])
+      assert.deepEqual(
+        [
+          restored.get(app.artifactId)!.state,
+          restored.get(app.artifactId)!.keycloak_id,
+        ],
+        ["deleting", null],
+      );
+    // The stopped app stays stopped, with its pending grant to complete on its next start.
+    const [stopped] = await destination.source.query(
+      "SELECT running FROM artifacts WHERE id = $1",
+      [apps.stopped.artifactId],
+    );
+    assert.equal(stopped.running, false);
+    // The service sees an adopted installation and resolves nothing until it provisions anew.
+    const activation = new AppApiActivation(
+      destination.source,
+      new Answer(false),
+      new Answer(true),
+      new Answer(true),
+    );
+    assert.equal(await activation.activated(), true);
+
+    // The restored installation exports again, and that export restores into another fresh database.
+    const again = next();
+    await releaseCatalog(destination.source, true).capture(again);
+    assert.deepEqual(
+      (await readdir(again)).sort(),
+      [...baseFiles, "app_api_client_bindings.rows"].sort(),
+    );
+    const restoredIds = new Set(
+      [...restored.values()].map((row) => row.keycloak_id),
+    );
+    const stage = await migratedDatabase(context, operatorName("stage"));
+    await releaseCatalog(stage.source, false).stage(again);
+    const staged = await bindingRows(stage.source);
+    assert.equal(staged.length, 4);
+    for (const row of staged)
+      assert.equal(
+        row.keycloak_id === null || !restoredIds.has(row.keycloak_id),
+        true,
+        "every stage reserves new IDs",
+      );
+    const stagedLayout = await layout(stage.source);
+    assert.deepEqual([stagedLayout.present, stagedLayout.recorded], [true, 1]);
+  },
+);
+test(
+  "an adopted archive restores into an adopted installation with fresh reserved IDs",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const adopted = await adoptedSource(context);
+    const out = next();
+    await releaseCatalog(adopted.source, false).capture(out);
+    const archived = new Map<unknown, unknown>();
+    for await (const record of recordFile(
+      join(out, "app_api_client_bindings.rows"),
+    )) {
+      const row = JSON.parse(record) as Record<string, unknown>;
+      archived.set(row.artifact_id, row.keycloak_id);
+    }
+    const destination = await migratedDatabase(context, "artifact");
+    await adopt(destination.source);
+    await preview(destination.source, out);
+    assert.deepEqual(await bindingRows(destination.source), []);
+    // The release need not be asked: nothing is adopted.
+    await restore(destination.source, out, false);
+    const rows = await bindingRows(destination.source);
+    assert.equal(rows.length, 4);
+    for (const row of rows) {
+      if (row.state === "deleting") assert.equal(row.keycloak_id, null);
+      else {
+        assert.equal(row.state, "pending");
+        assert.notEqual(row.keycloak_id, archived.get(row.artifact_id));
+      }
+      assert.equal(row.subject, null);
+    }
+  },
+);
+
+test(
+  "storage outside the two layouts, and archives that don't match them, still need review",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    // A recorded migration without its table, and a table without its record.
+    const recordOnly = await migratedDatabase(context, operatorName("source"));
+    await recordOnly.source.query(
+      `INSERT INTO artifact_migrations ("timestamp", name) VALUES (1796515200000, $1)`,
+      [appApiClientMigrationName],
+    );
+    await assert.rejects(
+      releaseCatalog(recordOnly.source, false).capture(next()),
+      /Unsupported database migrations/,
+    );
+    // The service refuses it too, and never adopts over it.
+    const refusing = new AppApiActivation(
+      recordOnly.source,
+      new Answer(true),
+      new Answer(true),
+      new Answer(true),
+    );
+    await assert.rejects(refusing.activated(), /needs review/);
+    await assert.rejects(refusing.requireIssuance(), /needs review/);
+    assert.equal((await layout(recordOnly.source)).present, false);
+    const tableOnly = await migratedDatabase(context, operatorName("source"));
+    await adopt(tableOnly.source);
+    await tableOnly.source.query(
+      "DELETE FROM artifact_migrations WHERE name = $1",
+      [appApiClientMigrationName],
+    );
+    await assert.rejects(
+      releaseCatalog(tableOnly.source, false).capture(next()),
+      /Unsupported database migrations/,
+    );
+    // Any other table.
+    const extra = await migratedDatabase(context, operatorName("source"));
+    await adopt(extra.source);
+    await extra.source.query("CREATE TABLE public.surprise (id uuid)");
+    await assert.rejects(
+      releaseCatalog(extra.source, false).capture(next()),
+      /Database storage needs review/,
+    );
+
+    // An archive's header must be one of the two layouts this release knows.
+    const adopted = await adoptedSource(context);
+    const out = next();
+    await releaseCatalog(adopted.source, false).capture(out);
+    const destination = await migratedDatabase(context, "artifact");
+    const tampered = next();
+    await rm(tampered, { recursive: true, force: true });
+    const { cp } = await import("node:fs/promises");
+    await cp(out, tampered, { recursive: true });
+    const head = JSON.parse(await header(out)) as { migrations: string[] };
+    head.migrations.push("SomethingNewer1899999999999");
+    const rest: string[] = [];
+    let first = true;
+    for await (const record of recordFile(join(out, "catalog"))) {
+      if (!first) rest.push(record);
+      first = false;
+    }
+    await rm(join(tampered, "catalog"));
+    const file = await open(join(tampered, "catalog"), "wx", 0o600);
+    await writeRecord(file, JSON.stringify(head));
+    for (const record of rest) await writeRecord(file, record);
+    await file.close();
+    await assert.rejects(preview(destination.source, tampered), {
+      message: "Incompatible database catalog.",
+    });
+    // Bindings in a previous-release archive, or an unknown file, are not recognized.
+    const extraFile = next();
+    await cp(out, extraFile, { recursive: true });
+    await writeFile(join(extraFile, "surprise.rows"), "");
+    await assert.rejects(preview(destination.source, extraFile), {
+      message: "Unrecognized catalog contents.",
+    });
+    assert.equal((await layout(destination.source)).present, false);
+  },
+);
+
+test(
+  "the preview's transaction-local table has exactly the migration's columns, keys, and checks",
+  { skip },
+  async (context) => {
+    const { source } = await migratedDatabase(context, operatorName("stage"));
+    await adopt(source);
+    const { appApiClientLayout } =
+      await import("../../capability/schema/app-api-client-layout.js");
+    const runner = source.createQueryRunner();
+    await runner.connect();
+    context.after(() => runner.release());
+    await runner.startTransaction();
+    try {
+      await runner.query(
+        "CREATE TEMP TABLE artifacts (LIKE public.artifacts INCLUDING ALL) ON COMMIT DROP",
+      );
+      await appApiClientLayout().preview(runner);
+      /** Columns and constraint definitions of the table in a schema, comparable across schemas. */
+      const shape = async (schema: string) => {
+        const relation = `${schema}.app_api_client_bindings`;
+        const columns = await runner.query(
+          `SELECT attname AS name, format_type(atttypid, atttypmod) AS type, attnotnull AS required,
+             pg_get_expr(d.adbin, d.adrelid) AS default
+           FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+           WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY attname`,
+          [relation],
+        );
+        const constraints = (
+          (await runner.query(
+            `SELECT contype AS kind, pg_get_constraintdef(oid) AS definition
+             FROM pg_constraint WHERE conrelid = $1::regclass`,
+            [relation],
+          )) as { kind: string; definition: string }[]
+        )
+          .map(
+            ({ kind, definition }) =>
+              // The copy refers to the copy of `artifacts`, by design.
+              `${kind} ${definition.replace(/(pg_temp(_\d+)?|public)\./g, "")}`,
+          )
+          .sort();
+        return { columns, constraints };
+      };
+      const [temp] = await runner.query(
+        "SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema()",
+      );
+      assert.deepEqual(await shape(temp.nspname), await shape("public"));
+    } finally {
+      await runner.rollbackTransaction();
+    }
+  },
+);
+
+test(
+  "a preview refuses an adopted archive whose binding names an app it doesn't have",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const adopted = await adoptedSource(context);
+    const out = next();
+    await releaseCatalog(adopted.source, false).capture(out);
+    const { cp } = await import("node:fs/promises");
+    const broken = next();
+    await cp(out, broken, { recursive: true });
+    const rows: string[] = [];
+    for await (const record of recordFile(
+      join(out, "app_api_client_bindings.rows"),
+    ))
+      rows.push(record);
+    const orphan = randomUUID();
+    const first = JSON.parse(rows[0]!) as Record<string, unknown>;
+    rows[0] = JSON.stringify({
+      ...first,
+      artifact_id: orphan,
+      client_id: `everything-app-${orphan}`,
+    });
+    await rm(join(broken, "app_api_client_bindings.rows"));
+    const file = await open(
+      join(broken, "app_api_client_bindings.rows"),
+      "wx",
+      0o600,
+    );
+    for (const row of rows) await writeRecord(file, row);
+    await file.close();
+    const destination = await migratedDatabase(context, "artifact");
+    await assert.rejects(preview(destination.source, broken), /foreign key/);
+    assert.equal((await layout(destination.source)).present, false);
+    // The intact archive previews.
+    await preview(destination.source, out);
+  },
+);

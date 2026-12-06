@@ -20,6 +20,9 @@ function environment(): NodeJS.ProcessEnv {
       "http://keycloak:8080/auth/realms/everything/protocol/openid-connect",
     APP_PROVISIONER_CLIENT_ID: "everything-app-provisioner",
     APP_PROVISIONER_CLIENT_SECRET: "test-only",
+    EVERYTHING_SERVICE_CLIENT_ID: "everything-service",
+    UPGRADER_URL: "http://upgrader.everything.svc.cluster.local:8080",
+    UPGRADER_TOKEN_FILE: "/var/run/secrets/upgrader/token",
     DATABASE_URL: "postgresql://artifact@postgres:5432/artifact",
     DATABASE_PASSWORD: "test-only",
     ARTIFACT_DATA_DATABASE: "artifact_data",
@@ -52,6 +55,36 @@ test("defaults the two ports and splits the artifact database address", () => {
     port: 5433,
   });
   assert.equal(config.cluster.storageClassName, "");
+});
+
+test("scoped app clients' callers and readiness checks come from fixed deployment settings", () => {
+  const { appApi } = loadApplicationConfig(environment());
+  assert.equal(appApi.everythingClientId, "everything-service");
+  assert.equal(
+    appApi.everythingSupportUrl,
+    "http://everything.everything.svc.cluster.local:8080/internal/app-clients",
+  );
+  assert.equal(
+    appApi.backupSupportUrl,
+    "http://keycloak:8080/auth/realms/everything/everything-backup/capabilities",
+  );
+  assert.deepEqual(appApi.upgrader, {
+    url: "http://upgrader.everything.svc.cluster.local:8080",
+    tokenFile: "/var/run/secrets/upgrader/token",
+  });
+  for (const override of [
+    { EVERYTHING_SERVICE_CLIENT_ID: undefined },
+    { EVERYTHING_SERVICE_CLIENT_ID: "" },
+    { UPGRADER_URL: undefined },
+    { UPGRADER_URL: "http://upgrader:8080/path" },
+    { UPGRADER_URL: "upgrader:8080" },
+    { UPGRADER_TOKEN_FILE: undefined },
+    { UPGRADER_TOKEN_FILE: "relative/token" },
+  ])
+    assert.throws(
+      () => loadApplicationConfig({ ...environment(), ...override }),
+      JSON.stringify(override),
+    );
 });
 
 test("rejects invalid deployment input", () => {

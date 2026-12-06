@@ -834,6 +834,9 @@ services:
       APP_PROVISIONER_CLIENT_SECRET:
         secretName: app-provisioner-auth
         key: client-secret
+      # Only tokens Keycloak issued to Everything's own service client may resolve which app and owner
+      # a scoped app client acts for.
+      EVERYTHING_SERVICE_CLIENT_ID: everything-artifact-client
       DATABASE_URL: postgresql://artifact@postgres:5432/artifact
       DATABASE_PASSWORD:
         secretName: "{{ .Values.global.databaseCredentialsSecret }}"

@@ -6,6 +6,12 @@ import {
   namedSecretController,
   type SecretEndpoint,
 } from "../../backup/controller/named-secret-controller.js";
+import {
+  appApiAdoptionController,
+  type AdoptionEndpoint,
+} from "../../backup/controller/app-api-adoption-controller.js";
+import { appClientResolutionController } from "../../capability/controller/app-client-resolution-controller.js";
+import type { AppClientResolutions } from "../../capability/interface/app-api-client-binding-repository.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { errorHandler } from "@everything/errors/fastify";
 import { requireAuthentication } from "@everything/security/fastify";
@@ -47,6 +53,16 @@ export interface InternalDependencies {
   readonly verifier: TokenVerifier;
   readonly backupCredentials?: SecretEndpoint;
   readonly backupDisks?: DiskEndpoint;
+  /** Whether a restore may adopt the app API client table; served to the backup identity only. */
+  readonly backupAdoption?: AdoptionEndpoint;
+  /**
+   * Resolution of scoped app clients' tokens, served only to Everything's own service client: its
+   * verifier checks the token's signed authorized party, besides the usual issuer and audience.
+   */
+  readonly appClients: {
+    readonly verifier: TokenVerifier;
+    readonly resolutions: AppClientResolutions;
+  };
   readonly artifacts: ArtifactService;
   readonly lifecycle: ArtifactLifecycleService;
   readonly visibility: ArtifactVisibilityService;
@@ -106,10 +122,28 @@ export async function createInternalApplication(
     await app.register(async (scope) => namedSecretController(scope, backup), {
       prefix: "/internal/backup/v1/credentials",
     });
+  const adoption = dependencies.backupAdoption;
+  if (adoption)
+    await app.register(
+      async (scope) => appApiAdoptionController(scope, adoption),
+      {
+        prefix: "/internal/backup/v1/app-api",
+      },
+    );
   await healthController(app, dependencies.readiness);
   await app.register(
     async (scope) =>
       buildSourceController(scope, dependencies.builds, dependencies.content),
+    { prefix: "/internal/v1" },
+  );
+  await app.register(
+    async (scope) => {
+      requireAuthentication(scope, dependencies.appClients.verifier);
+      await appClientResolutionController(
+        scope,
+        dependencies.appClients.resolutions,
+      );
+    },
     { prefix: "/internal/v1" },
   );
   await app.register(
