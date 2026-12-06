@@ -130,7 +130,11 @@ test("rendered owner profiles and ordinary registry, realm and telemetry routes"
       ),
     ];
     assert.ok(listeners.every(Number.isInteger), listeners.join(","));
-    assert.equal(new Set(listeners).size, listeners.length, listeners.join(","));
+    assert.equal(
+      new Set(listeners).size,
+      listeners.length,
+      listeners.join(","),
+    );
     assert.equal(env(realm.containers[0], "KC_HTTP_PORT"), "8082");
     assert.equal(env(realm.containers[0], "KC_HTTP_HOST"), "127.0.0.1");
     assert.equal(
