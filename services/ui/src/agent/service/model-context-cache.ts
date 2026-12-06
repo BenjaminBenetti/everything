@@ -27,6 +27,7 @@ interface Entry {
   model: string;
   effort: string;
   speed: string;
+  contextLimit: number | null;
   connection: string;
   revision: string;
   tokens: number | null;
@@ -116,6 +117,7 @@ export class ModelContextCache {
       entry.model !== selection.model ||
       entry.effort !== selection.effort ||
       entry.speed !== (selection.speed ?? "standard") ||
+      entry.contextLimit !== (selection.contextLimit ?? null) ||
       entry.connection !== connection
     ) {
       entry = {
@@ -124,6 +126,7 @@ export class ModelContextCache {
         model: selection.model,
         effort: selection.effort,
         speed: selection.speed ?? "standard",
+        contextLimit: selection.contextLimit ?? null,
         connection,
         revision: this.revision(),
         tokens: null,
@@ -322,11 +325,16 @@ function shortString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 200;
 }
 
-/** Reconstruct known fields only; untrusted storage never supplies arbitrary response data. */
+/**
+ * Reconstruct known fields only; untrusted storage never supplies arbitrary response data. Entries
+ * saved before context limits existed have none, which means the model's own window.
+ */
 function validEntry(value: unknown): Entry | undefined {
   if (!value || typeof value !== "object") return undefined;
   const e = value as Entry;
+  const contextLimit = e.contextLimit ?? null;
   if (
+    (contextLimit !== null && !contextTokens(contextLimit)) ||
     !shortString(e.agentId) ||
     !shortString(e.model) ||
     !providerIds.includes(e.provider) ||
@@ -347,6 +355,7 @@ function validEntry(value: unknown): Entry | undefined {
     model: e.model,
     effort: e.effort,
     speed: e.speed,
+    contextLimit,
     connection: e.connection,
     revision: e.revision,
     tokens: e.tokens,

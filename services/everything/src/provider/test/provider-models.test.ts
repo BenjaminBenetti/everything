@@ -67,6 +67,8 @@ test("model discovery applies ownership, validates model-specific efforts, and e
         defaultEffort: "medium",
         effortSource: "provider",
         speeds: ["standard"],
+        contextWindow: 200000,
+        contextSource: "fallback",
       },
     ],
   });
@@ -438,11 +440,56 @@ test("xAI output modalities say whether a model writes text, and anything else i
   );
 });
 
+test("a Grok plan sign-in lists models through xAI's lists with its access token, never an API key", async () => {
+  const requests: string[] = [];
+  const discovery = new HttpModelDiscovery(async (input, init) => {
+    const url = String(input);
+    requests.push(url);
+    assert.equal(
+      new Headers(init?.headers).get("authorization"),
+      "Bearer grok-plan-token",
+    );
+    if (url === "https://api.x.ai/v1/language-models")
+      return Response.json({
+        models: [
+          {
+            id: "grok-plan-model",
+            input_modalities: ["text", "image"],
+            output_modalities: ["text"],
+          },
+        ],
+      });
+    return Response.json({
+      data: [{ id: "grok-plan-model", context_length: 256_000 }],
+    });
+  });
+  assert.deepEqual(
+    await discovery.discover("grok", {
+      credential: { accessToken: "grok-plan-token", apiKey: "ignored-key" },
+      baseUrl: "https://elsewhere.test/v1",
+      model: null,
+    }),
+    [
+      {
+        id: "grok-plan-model",
+        name: "grok-plan-model",
+        imageInput: true,
+        contextWindow: 256_000,
+      },
+    ],
+  );
+  assert.deepEqual(requests.sort(), [
+    "https://api.x.ai/v1/language-models",
+    "https://api.x.ai/v1/models",
+  ]);
+});
+
 test("unknown models offer only the runtime default instead of guessed effort support", async () => {
   const capabilities = new PiModelCapabilities();
   for (const provider of [
     "anthropic",
     "chatgpt",
+    "grok",
     "xai",
     "openai-compatible",
   ] satisfies ProviderId[])
@@ -458,6 +505,9 @@ test("unknown models offer only the runtime default instead of guessed effort su
         defaultEffort: "off",
         effortSource: "unknown",
         speeds: ["standard"],
+        // An unreported window is the planning estimate, and says so.
+        contextWindow: 200000,
+        contextSource: "fallback",
       },
     );
 });
@@ -497,6 +547,9 @@ test("compatible model names never imply effort levels, and keep their exact ide
         defaultEffort: "off",
         effortSource: "unknown",
         speeds: ["standard"],
+        // The running server's context is the model's own window.
+        contextWindow: 262144,
+        contextSource: "provider",
       },
     ],
   });
@@ -584,6 +637,7 @@ test("Fast mode is offered and accepted only where the account's model list offe
       "claude-opus-4-6",
       "Claude-Opus-5-5",
     ],
+    grok: ["grok-4.7", "grok-4.3", "grok-4.7-fast"],
     xai: ["grok-4.7", "grok-4.3", "grok-4.7-fast"],
     "openai-compatible": ["claude-opus-5-5", "gpt-6.1-sol"],
   };
@@ -591,6 +645,7 @@ test("Fast mode is offered and accepted only where the account's model list offe
   const listed: Record<ProviderId, string> = {
     chatgpt: "gpt-next-opaque",
     anthropic: "claude-next-opaque",
+    grok: "grok-plan-opaque",
     xai: "grok-next-opaque",
     "openai-compatible": "local-next-opaque",
   };

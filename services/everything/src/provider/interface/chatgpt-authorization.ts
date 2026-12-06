@@ -3,9 +3,10 @@ import type {
   PendingAuthorization,
   ProviderCredential,
 } from "../model/stored-provider.js";
+import type { SignInSession } from "./sign-in-session.js";
 
 /** OAuth mechanics are independent of persistence and HTTP controllers. */
-export interface ChatGptAuthorization {
+export interface ChatGptAuthorization extends SignInSession {
   /** Create a new attempt using the saved host and registration where available. */
   begin(credential: ProviderCredential): {
     credential: ProviderCredential;
@@ -19,8 +20,4 @@ export interface ChatGptAuthorization {
     callback: string,
     retainRegistration: (credential: ProviderCredential) => Promise<void>,
   ): Promise<{ credential: ProviderCredential; account: string }>;
-  /** Refresh near expiry; callers persist the returned tokens before further requests. */
-  refresh(credential: ProviderCredential): Promise<ProviderCredential>;
-  /** Revoke the renewable session, returning false if revocation could not be confirmed. */
-  revoke(credential: ProviderCredential): Promise<boolean>;
 }

@@ -29,7 +29,7 @@ function events(items: Record<string, unknown>[], named = true): Response {
 
 /** A completed reply in each provider's streaming protocol. */
 function reply(provider: ProviderId, model: string): Response {
-  if (provider === "chatgpt" || provider === "xai")
+  if (provider === "chatgpt" || provider === "xai" || provider === "grok")
     return events([
       { type: "response.created", response: { id: "response" } },
       {
@@ -85,7 +85,10 @@ function modelList(
   entry: object,
   url: string,
 ): unknown {
-  if (provider === "xai" && url.endsWith("/language-models"))
+  if (
+    (provider === "xai" || provider === "grok") &&
+    url.endsWith("/language-models")
+  )
     return { models: [{ id, ...entry }] };
   if (provider === "chatgpt")
     return { models: [{ slug: id, visibility: "list", ...entry }] };
@@ -163,19 +166,29 @@ async function send(
             baseUrl: null,
             model: null,
           }
-        : provider === "anthropic"
-          ? { credential: { apiKey: "claude-key" }, baseUrl: null, model: null }
-          : provider === "xai"
+        : provider === "grok"
+          ? {
+              credential: { accessToken: "grok-plan-token" },
+              baseUrl: null,
+              model: null,
+            }
+          : provider === "anthropic"
             ? {
-                credential: { apiKey: "xai-key" },
-                baseUrl: "https://api.x.ai/v1",
+                credential: { apiKey: "claude-key" },
+                baseUrl: null,
                 model: null,
               }
-            : {
-                credential: { apiKey: "local-key" },
-                baseUrl: address,
-                model: null,
-              };
+            : provider === "xai"
+              ? {
+                  credential: { apiKey: "xai-key" },
+                  baseUrl: "https://api.x.ai/v1",
+                  model: null,
+                }
+              : {
+                  credential: { apiKey: "local-key" },
+                  baseUrl: address,
+                  model: null,
+                };
     },
   };
   const capabilities = new PiModelCapabilities();
@@ -216,6 +229,17 @@ function identityFree(provider: ProviderId, request: SentRequest) {
   return { provider, url: request.url, headers, body };
 }
 
+/** Rich metadata xAI's model lists report for one model, whether by API key or plan sign-in. */
+const grokModel = {
+  context_length: 256_000,
+  input_modalities: ["text", "image"],
+  output_modalities: ["text"],
+  capabilities: {
+    reasoning_effort: ["low", "medium", "high"],
+    default_reasoning_effort: "medium",
+  },
+};
+
 /** Rich metadata each provider's model list can report for one model. */
 const reported: Readonly<Record<ProviderId, object>> = {
   chatgpt: {
@@ -248,15 +272,8 @@ const reported: Readonly<Record<ProviderId, object>> = {
       },
     },
   },
-  xai: {
-    context_length: 256_000,
-    input_modalities: ["text", "image"],
-    output_modalities: ["text"],
-    capabilities: {
-      reasoning_effort: ["low", "medium", "high"],
-      default_reasoning_effort: "medium",
-    },
-  },
+  grok: grokModel,
+  xai: grokModel,
   "openai-compatible": {
     context_length: 65_536,
     top_provider: { max_completion_tokens: 8192 },
@@ -274,6 +291,7 @@ const reported: Readonly<Record<ProviderId, object>> = {
 const identities: Readonly<Record<ProviderId, readonly string[]>> = {
   chatgpt: ["gpt-6.1-sol", "gpt-next-fixture", "gpt-6.1-sol-2026-11-18"],
   anthropic: ["claude-opus-5-5", "claude-next-fixture", "claude-opus-5-5-mini"],
+  grok: ["grok-4.7", "grok-next-fixture", "grok-4.7-2026-11-18"],
   xai: ["grok-4.7", "grok-next-fixture", "grok-4.7-2026-11-18"],
   "openai-compatible": [
     "o3-mini",
@@ -282,7 +300,13 @@ const identities: Readonly<Record<ProviderId, readonly string[]>> = {
   ],
 };
 
-const providers = ["chatgpt", "anthropic", "xai", "openai-compatible"] as const;
+const providers = [
+  "chatgpt",
+  "grok",
+  "anthropic",
+  "xai",
+  "openai-compatible",
+] as const;
 
 // ===========================================
 // Identity never decides capability
@@ -438,6 +462,29 @@ test("Grok is sent over xAI's Responses API with its listed effort, encrypted re
     [["off"], "unknown"],
   );
   assert.equal(bare.request.body.reasoning, undefined);
+});
+
+test("a Grok plan sign-in sends the same request to xAI's Responses API as an API key, with its own access token", async () => {
+  const plan = await send("grok", "grok-next-fixture", reported.grok, {
+    effort: "high",
+  });
+  const key = await send("xai", "grok-next-fixture", reported.xai, {
+    effort: "high",
+  });
+  assert.equal(plan.request.url, "https://api.x.ai/v1/responses");
+  assert.equal(plan.request.headers.authorization, "Bearer grok-plan-token");
+  const { authorization: _plan, ...planHeaders } = identityFree(
+    "grok",
+    plan.request,
+  ).headers;
+  const { authorization: _key, ...keyHeaders } = identityFree(
+    "xai",
+    key.request,
+  ).headers;
+  assert.deepEqual(planHeaders, keyHeaders);
+  assert.deepEqual(plan.request.body, key.request.body);
+  assert.deepEqual(plan.listed, key.listed);
+  assert.deepEqual({ ...plan.runtime.info, provider: "xai" }, key.runtime.info);
 });
 
 // ===========================================

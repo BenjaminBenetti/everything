@@ -7,6 +7,7 @@ import { providerOptions } from "../model/provider-options.js";
 import { useProviders } from "./provider-connections-context.js";
 import { ApiKeyProviderPage } from "./api-key-provider-page.js";
 import { ChatGptProviderPage } from "./chatgpt-provider-page.js";
+import { GrokProviderPage } from "./grok-provider-page.js";
 import { ProviderPicker } from "./provider-picker.js";
 
 /** Navigate from a compact provider list to one focused setup page within the same dialog. */
@@ -65,6 +66,8 @@ export function ProviderDialog({ onClose }: { onClose: () => void }) {
         <>
           {connection.provider === "chatgpt" ? (
             <ChatGptProviderPage connection={connection} />
+          ) : connection.provider === "grok" ? (
+            <GrokProviderPage connection={connection} />
           ) : (
             <ApiKeyProviderPage
               key={connection.provider}

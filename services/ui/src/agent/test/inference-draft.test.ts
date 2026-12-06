@@ -17,7 +17,13 @@ import {
   unsupportedDraftEffort,
   withModel,
   withProvider,
+  withContextLimit,
 } from "../model/inference-draft.js";
+import {
+  contextLimitChoices,
+  contextLimitLabels,
+  contextLimitUnused,
+} from "../model/context-limit.js";
 
 const fastModel: ProviderModel = {
   id: "gpt-6.1-sol",
@@ -26,6 +32,8 @@ const fastModel: ProviderModel = {
   defaultEffort: "medium",
   effortSource: "catalog",
   speeds: ["standard", "fast"],
+  contextWindow: 400_000,
+  contextSource: "provider",
 };
 const ultrafastModel: ProviderModel = {
   ...fastModel,
@@ -40,6 +48,8 @@ const standardModel: ProviderModel = {
   defaultEffort: "low",
   effortSource: "catalog",
   speeds: ["standard"],
+  contextWindow: 200_000,
+  contextSource: "provider",
 };
 
 test("new teammates and selections saved before speeds existed start with Fast mode off", () => {
@@ -71,7 +81,7 @@ test("changing provider or model turns Fast mode off instead of keeping a hidden
     effort: "high",
     speed: "fast",
   } as const;
-  assert.deepEqual(withProvider("anthropic"), {
+  assert.deepEqual(withProvider(fast, "anthropic"), {
     provider: "anthropic",
     model: "",
     effort: "",
@@ -120,7 +130,10 @@ test("Fast mode is offered and valid only for models that list it", () => {
 });
 
 test("the saved selection is complete before saving and names a speed only when Fast is requested", () => {
-  assert.equal(draftSelection(withProvider("chatgpt")), undefined);
+  assert.equal(
+    draftSelection(withProvider(inferenceDraft(undefined), "chatgpt")),
+    undefined,
+  );
   assert.deepEqual(
     draftSelection({
       provider: "chatgpt",
@@ -180,7 +193,7 @@ test("Ultrafast is valid only for models that list it, is saved as itself, and n
     withModel(ultrafast, ultrafastModel.id, ultrafastModel).speed,
     "standard",
   );
-  assert.equal(withProvider("chatgpt").speed, "standard");
+  assert.equal(withProvider(ultrafast, "chatgpt").speed, "standard");
 });
 
 test("Ultrafast gets a speed menu, Fast alone keeps its switch, and a saved speed the model no longer offers stays visible as unavailable", () => {
@@ -267,6 +280,8 @@ test("a saved Default effort a model no longer offers keeps the draft unsaveable
     defaultEffort: "low",
     effortSource: "provider",
     speeds: ["standard"],
+    contextWindow: 128_000,
+    contextSource: "provider",
   };
   const draft = inferenceDraft(saved);
   // The stale effort is kept, never swapped for the model's default, and cannot be saved.
@@ -294,4 +309,93 @@ test("an effort or Fast mode the provider's model list doesn't offer is explaine
     /model list doesn’t offer Fast mode/,
   );
   assert.match(fastModeLabels.unsupported, /Turn it off to save this model/);
+});
+
+test("a context limit is saved with the selection, kept across provider and model changes, and clearing it restores the full window", () => {
+  const saved = {
+    provider: "chatgpt",
+    model: fastModel.id,
+    effort: "high",
+    contextLimit: 128_000,
+  } as const;
+  const draft = inferenceDraft(saved);
+  assert.equal(draft.contextLimit, 128_000);
+  assert.equal(isChangedDraft(draft, saved), false);
+  assert.deepEqual(draftSelection(draft), saved);
+  // The limit is the owner's spending choice, so a different provider or model keeps it.
+  assert.equal(withProvider(draft, "grok").contextLimit, 128_000);
+  assert.equal(
+    withModel(draft, standardModel.id, standardModel).contextLimit,
+    128_000,
+  );
+  // Clearing it leaves no field, which the API reads as the model's own window.
+  const full = withContextLimit(draft, null);
+  assert.equal("contextLimit" in full, false);
+  assert.equal(isChangedDraft(full, saved), true);
+  assert.deepEqual(draftSelection(full), {
+    provider: "chatgpt",
+    model: fastModel.id,
+    effort: "high",
+  });
+  const lower = withContextLimit(full, 64_000);
+  assert.equal(isChangedDraft(lower, saved), true);
+  assert.equal(draftSelection(lower)?.contextLimit, 64_000);
+  // A selection saved before limits existed has none and isn't changed by opening it.
+  const legacy = {
+    provider: "chatgpt",
+    model: "o3-mini",
+    effort: "low",
+  } as const;
+  assert.equal("contextLimit" in inferenceDraft(legacy), false);
+  assert.equal(isChangedDraft(inferenceDraft(legacy), legacy), false);
+});
+
+test("only limits below the model's own window are offered, a saved limit stays visible, and wording names an estimate as one", () => {
+  assert.deepEqual(
+    contextLimitChoices(fastModel, null),
+    [256_000, 200_000, 128_000, 96_000, 64_000],
+  );
+  assert.deepEqual(
+    contextLimitChoices(standardModel, null),
+    [128_000, 96_000, 64_000],
+  );
+  // A limit set some other way, or above this model's window, is kept as a choice.
+  assert.deepEqual(
+    contextLimitChoices(standardModel, 300_000),
+    [300_000, 128_000, 96_000, 64_000],
+  );
+  assert.deepEqual(
+    contextLimitChoices(fastModel, 150_000),
+    [256_000, 200_000, 150_000, 128_000, 96_000, 64_000],
+  );
+  // A model list from before limits existed reports no window: every round limit is offered.
+  const { contextWindow: _window, ...unreported } = standardModel;
+  const older = unreported as ProviderModel;
+  assert.deepEqual(
+    contextLimitChoices(older, null),
+    [1_000_000, 512_000, 400_000, 256_000, 200_000, 128_000, 96_000, 64_000],
+  );
+  assert.equal(contextLimitLabels.full(older), "Model’s full window");
+  assert.equal(contextLimitUnused(older, 64_000), false);
+  const small = { ...standardModel, contextWindow: 32_768 };
+  assert.deepEqual(contextLimitChoices(small, null), []);
+  assert.deepEqual(contextLimitChoices(undefined, null), []);
+  assert.equal(contextLimitUnused(standardModel, 300_000), true);
+  assert.equal(contextLimitUnused(standardModel, 128_000), false);
+  assert.equal(contextLimitUnused(standardModel, null), false);
+  assert.equal(
+    contextLimitLabels.full(fastModel),
+    "Model’s full window (400,000 tokens)",
+  );
+  assert.equal(
+    contextLimitLabels.full({ ...fastModel, contextSource: "fallback" }),
+    "Model’s full window (not reported; about 400,000 tokens)",
+  );
+  assert.equal(contextLimitLabels.option(128_000), "128,000 tokens");
+  assert.equal(contextLimitLabels.summary(128_000), "128K context");
+  assert.equal(contextLimitLabels.summary(1_000_000), "1M context");
+  assert.equal(
+    contextLimitLabels.limited(128_000),
+    "128,000 tokens (your limit)",
+  );
 });

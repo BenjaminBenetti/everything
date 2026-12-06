@@ -148,7 +148,7 @@ test("real row query + HTTP adapter: reopen/focus/navigation/reload suppress fre
   row.off();
 });
 
-test("model/provider/effort/speed/owner changes isolate old counts and late responses including A→B→A", () => {
+test("model/provider/effort/speed/limit/owner changes isolate old counts and late responses including A→B→A", () => {
   const storage = new MemoryStorage();
   const cache = new ModelContextCache(() => storage);
   const first = cache.scope("owner-a", "avery", selection);
@@ -162,6 +162,7 @@ test("model/provider/effort/speed/owner changes isolate old counts and late resp
     { ...selection, provider: "anthropic" as const },
     { ...selection, effort: "high" as const },
     { ...selection, speed: "fast" as const },
+    { ...selection, contextLimit: 64000 },
   ]) {
     const changed = cache.scope("owner-a", "avery", next);
     assert.equal(cache.read(changed), undefined);
@@ -294,6 +295,8 @@ test("corrupt, old-schema, oversized, invalid-number and future/fully-expired st
   for (const patch of [
     { tokens: -1 },
     { tokens: "200000" },
+    { contextLimit: 0 },
+    { contextLimit: "64000" },
     { updatedAt: now + 1 },
     { updatedAt: now - 8 * contextFreshMs },
   ]) {
@@ -309,6 +312,18 @@ test("corrupt, old-schema, oversized, invalid-number and future/fully-expired st
       undefined,
     );
   }
+  // An entry saved before limits existed has none, which is the model's full window.
+  const older = JSON.parse(saved);
+  delete older.entries[0].contextLimit;
+  storage.setItem(contextCacheKey, JSON.stringify(older));
+  const upgraded = new ModelContextCache(
+    () => storage,
+    () => now,
+  );
+  assert.equal(
+    upgraded.read(upgraded.scope("owner-a", "avery", selection))?.tokens,
+    200000,
+  );
   storage.setItem(contextCacheKey, saved);
   now += 8 * contextFreshMs;
   assert.equal(

@@ -11,6 +11,7 @@ interface Selection {
   model: string;
   effort: string;
   speed?: string;
+  contextLimit?: number;
 }
 interface Teammate {
   id: string;
@@ -143,6 +144,8 @@ async function workspace(context: BrowserContext, existing?: Selection | null) {
                 efforts: ["low", "medium", "high"],
                 defaultEffort: "medium",
                 effortSource: "catalog",
+                contextWindow: 400000,
+                contextSource: "provider",
               },
               {
                 id: "fast-model",
@@ -886,5 +889,93 @@ test("Ultrafast is chosen from a speed menu only on models that list it, saves t
     model: "ultra-model",
     effort: "low",
     speed: "fast",
+  });
+});
+
+test("a context limit below the model's window is chosen in Model settings, saved with the selection, shown on the teammate, and cleared back to the full window", async ({
+  page,
+  context,
+}) => {
+  const state = await workspace(context, {
+    provider: "chatgpt",
+    model: "reasoning-model",
+    effort: "high",
+  });
+  // The teammate's details read the context its saved selection resolves to.
+  await context.route("**/v1/agents/*/model-info", (route) => {
+    const limit = state.agents[0]?.inference?.contextLimit;
+    const model = {
+      provider: "chatgpt",
+      model: "reasoning-model",
+      contextWindow: limit ?? 400000,
+      contextSource: "provider",
+      imageInput: null,
+      imageSource: "unknown",
+      ...(limit ? { contextLimit: limit } : {}),
+    };
+    return route.fulfill({
+      json: { selected: model, applied: null, selectionError: false },
+    });
+  });
+  await page.goto("/team");
+  const dialog = page.getByRole("dialog");
+  const settings = page
+    .locator("summary")
+    .filter({ hasText: "Model settings" });
+  const save = page.getByRole("button", { name: "Save changes", exact: true });
+  const edit = page.getByRole("button", {
+    name: "Edit Researcher",
+    exact: true,
+  });
+  await edit.click();
+  await settings.click();
+  // The model's own window is the default, and only lower limits are offered.
+  await expect(dropdown(page, "Context limit")).toHaveText(
+    "Model’s full window (400,000 tokens)",
+  );
+  await expect(dialog).toContainText(
+    "so each request sends fewer tokens and costs less",
+  );
+  await expectChoices(page, "Context limit", [
+    "Model’s full window (400,000 tokens)",
+    "256,000 tokens",
+    "200,000 tokens",
+    "128,000 tokens",
+    "96,000 tokens",
+    "64,000 tokens",
+  ]);
+  await choose(page, "Context limit", "128,000 tokens");
+  await expect(settings).toContainText(
+    /ChatGPT.*Reasoning model.*High.*128K context/,
+  );
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.saves.at(-1)?.inference).toEqual({
+    provider: "chatgpt",
+    model: "reasoning-model",
+    effort: "high",
+    contextLimit: 128000,
+  });
+  await page
+    .getByRole("button", { name: "View Researcher", exact: true })
+    .click();
+  await expect(dialog).toContainText("128,000 tokens (your limit)");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(settings).toContainText("128K context");
+  await settings.click();
+  await expect(dropdown(page, "Context limit")).toHaveText("128,000 tokens");
+  // Another model keeps the limit; choosing the full window clears it.
+  await choose(page, "Model", "Fast model");
+  await expect(dropdown(page, "Context limit")).toHaveText("128,000 tokens");
+  await choose(page, "Model", "Reasoning model");
+  await choose(page, "Effort level", "High");
+  await choose(page, "Context limit", "Model’s full window (400,000 tokens)");
+  await expect(settings).not.toContainText("context");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.saves.at(-1)?.inference).toEqual({
+    provider: "chatgpt",
+    model: "reasoning-model",
+    effort: "high",
   });
 });

@@ -1,4 +1,7 @@
-import { apiKeyProviderIds } from "@everything/provider-contracts";
+import {
+  apiKeyProviderIds,
+  signInProviderIds,
+} from "@everything/provider-contracts";
 import type { SecretCipher } from "@everything/security/session-cipher";
 
 /** Storage columns read from the frozen Everything database. Extra metadata travels unchanged. */
@@ -37,15 +40,18 @@ export async function transferKey<T extends KeyRow>(
   };
 }
 
-/** Keep API keys bound to stable owner and provider IDs. ChatGPT login state and pending grants
- * become an empty, disconnected record without ever opening or copying the source OAuth tokens. */
+/** Keep API keys bound to stable owner and provider IDs. Plan sign-ins, such as ChatGPT's and
+ * Grok's, and their pending grants become an empty, disconnected record without ever opening or
+ * copying the source OAuth tokens. */
 export async function transferProvider<T extends ProviderRow>(
   row: T,
   source: SecretCipher,
   destination: SecretCipher,
 ): Promise<T> {
   let value: { apiKey?: string } = {};
-  const reconnect = row.provider === "chatgpt";
+  const reconnect = (signInProviderIds as readonly string[]).includes(
+    row.provider,
+  );
   if (!reconnect) {
     if (!(apiKeyProviderIds as readonly string[]).includes(row.provider))
       throw new Error("Unsupported provider connection.");

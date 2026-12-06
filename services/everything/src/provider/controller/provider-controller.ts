@@ -3,6 +3,8 @@ import { subject } from "@everything/security/fastify";
 import type { ProviderConnections } from "../interface/provider-connections.js";
 import {
   providerAuthorizationResponse,
+  providerDeviceAuthorizationResponse,
+  providerDeviceCompletionResponse,
   providerDisconnectionResponse,
   providerListResponse,
   providerResponse,
@@ -95,5 +97,29 @@ export async function providerController(
     },
     async (request) =>
       providers.complete(subject(request), request.body.callback),
+  );
+  app.post(
+    "/providers/grok/authorize",
+    {
+      schema: {
+        summary: "Start Grok device sign-in",
+        description:
+          "Returns a code for the owner to approve on x.ai; the device code stays on the server.",
+        response: { 200: providerDeviceAuthorizationResponse },
+      },
+    },
+    async (request) => providers.authorizeGrok(subject(request)),
+  );
+  app.post(
+    "/providers/grok/complete",
+    {
+      schema: {
+        summary: "Check Grok device sign-in",
+        description:
+          "Asks xAI at most once per polling interval whether the code was approved.",
+        response: { 200: providerDeviceCompletionResponse },
+      },
+    },
+    async (request) => providers.completeGrok(subject(request)),
   );
 }

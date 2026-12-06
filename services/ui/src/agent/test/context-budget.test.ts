@@ -45,6 +45,19 @@ test("the production context row has only a formatted count or the same quiet pl
     renderToStaticMarkup(createElement(ContextRow, {})),
     "<div><dt>Context</dt><dd>—</dd></div>",
   );
+  // The owner's limit is named only where it sets the context.
+  assert.equal(
+    renderToStaticMarkup(
+      createElement(ContextRow, { tokens: 128000, limit: 128000 }),
+    ),
+    "<div><dt>Context</dt><dd>128,000 tokens (your limit)</dd></div>",
+  );
+  assert.equal(
+    renderToStaticMarkup(
+      createElement(ContextRow, { tokens: 16384, limit: 128000 }),
+    ),
+    "<div><dt>Context</dt><dd>16,384 tokens</dd></div>",
+  );
 });
 
 test("prefer the matching applied budget, otherwise use the matching selected budget", () => {
@@ -83,6 +96,31 @@ test("prefer the matching applied budget, otherwise use the matching selected bu
         selected: null,
         selectionError: true,
       },
+      selection,
+    ),
+    undefined,
+  );
+});
+
+test("a budget resolved under another context limit is skipped until the runtime uses the new one", () => {
+  const limited = { ...selection, contextLimit: 64000 };
+  const selected = { ...applied, contextWindow: 64000, contextLimit: 64000 };
+  // The running teammate still has its full window; the saved limit shows once selected.
+  assert.equal(
+    matchingContext({ applied, selected, selectionError: false }, limited),
+    64000,
+  );
+  assert.equal(
+    matchingContext(
+      { applied: selected, selected: applied, selectionError: false },
+      limited,
+    ),
+    64000,
+  );
+  // Clearing the limit skips a runtime that was built with one.
+  assert.equal(
+    matchingContext(
+      { applied: selected, selected: null, selectionError: true },
       selection,
     ),
     undefined,

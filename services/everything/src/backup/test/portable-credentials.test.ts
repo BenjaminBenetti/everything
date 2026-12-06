@@ -44,10 +44,35 @@ test("every API-key provider's key travels re-sealed for the archive and must be
   }
 });
 
+test("plan sign-ins travel as disconnected records without their tokens", async () => {
+  for (const provider of ["chatgpt", "grok"]) {
+    const signedIn = {
+      ...(await row(provider, {
+        accessToken: `${provider}-access`,
+        refreshToken: `${provider}-refresh`,
+      })),
+      encrypted_pending: "sealed-attempt",
+      account: "person@example.test",
+    };
+    const moved = await transferProvider(signedIn, installation, archive);
+    assert.deepEqual(
+      JSON.parse(await archive.open(moved.encrypted_credential)),
+      {
+        ownerId: "fixture-owner",
+        provider,
+        value: {},
+      },
+    );
+    assert.equal(moved.configured, false);
+    assert.equal(moved.account, null);
+    assert.equal(moved.encrypted_pending, null);
+  }
+});
+
 test("unknown providers and credentials bound to another provider are refused", async () => {
   await assert.rejects(
     transferProvider(
-      await row("grok", { apiKey: "key" }),
+      await row("grok-api", { apiKey: "key" }),
       installation,
       archive,
     ),

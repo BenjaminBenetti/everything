@@ -4,13 +4,15 @@ import { nonBlankText } from "../../http/schema/text-schema.js";
 import { agentLimits } from "../model/agent.js";
 import { providerIds, providerLimits } from "@everything/provider-contracts";
 import {
+  contextLimitBounds,
   inferenceEfforts,
   inferenceSpeeds,
 } from "@everything/provider-contracts/inference";
 
 /**
  * Require a complete selection so changing providers cannot retain an incompatible model. Speed is
- * optional so requests and selections from before speeds existed keep meaning standard.
+ * optional so requests and selections from before speeds existed keep meaning standard, and a
+ * context limit is optional because the model's own window is the default.
  */
 const inference = Type.Object(
   {
@@ -19,6 +21,12 @@ const inference = Type.Object(
     effort: Type.Union(inferenceEfforts.map((effort) => Type.Literal(effort))),
     speed: Type.Optional(
       Type.Union(inferenceSpeeds.map((speed) => Type.Literal(speed))),
+    ),
+    contextLimit: Type.Optional(
+      Type.Integer({
+        minimum: contextLimitBounds.minimum,
+        maximum: contextLimitBounds.maximum,
+      }),
     ),
   },
   { additionalProperties: false },

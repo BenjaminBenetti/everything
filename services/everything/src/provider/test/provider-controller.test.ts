@@ -36,6 +36,7 @@ test("provider routes derive ownership from authentication and reject unsupporte
   assert.deepEqual(calls, [["owner", "anthropic", { apiKey: "test-key" }]]);
   for (const [url, payload] of [
     ["/providers/chatgpt", { apiKey: "test-key" }],
+    ["/providers/grok", { apiKey: "test-key" }],
     ["/providers/unknown", { apiKey: "test-key" }],
     ["/providers/anthropic", { ownerId: "someone-else", apiKey: "test-key" }],
     ["/providers/anthropic", { apiKey: "x".repeat(8193) }],
@@ -46,6 +47,72 @@ test("provider routes derive ownership from authentication and reject unsupporte
     );
   }
   assert.equal(calls.length, 1);
+});
+
+test("Grok sign-in routes act for the authenticated owner and return only the code and connection", async (context) => {
+  const app = authenticatedTestServer();
+  context.after(() => app.close());
+  const calls: unknown[] = [];
+  const connection = {
+    provider: "grok",
+    configured: true,
+    status: "verified",
+    baseUrl: null,
+    model: "grok-plan-model",
+    account: "person@example.test",
+    verifiedAt: "now",
+    lastCheckedAt: "now",
+    message: null,
+  };
+  let approved = false;
+  const operations = {
+    /** Return a code alongside a field that must never reach the browser. */
+    async authorizeGrok(owner: string) {
+      calls.push(["authorize", owner]);
+      return {
+        userCode: "ABCD-1234",
+        verificationUri: "https://accounts.x.ai/oauth2/device",
+        expiresAt: "later",
+        intervalSeconds: 5,
+        deviceCode: "private-device-code",
+      };
+    },
+    /** Wait once, then complete. */
+    async completeGrok(owner: string) {
+      calls.push(["complete", owner]);
+      return approved
+        ? { status: "complete", connection }
+        : { status: "pending", intervalSeconds: 10 };
+    },
+  } as unknown as ProviderConnections;
+  await providerController(app, operations);
+  const started = await app.inject({
+    method: "POST",
+    url: "/providers/grok/authorize",
+  });
+  assert.equal(started.statusCode, 200);
+  assert.deepEqual(started.json(), {
+    userCode: "ABCD-1234",
+    verificationUri: "https://accounts.x.ai/oauth2/device",
+    expiresAt: "later",
+    intervalSeconds: 5,
+  });
+  const waiting = await app.inject({
+    method: "POST",
+    url: "/providers/grok/complete",
+  });
+  assert.deepEqual(waiting.json(), { status: "pending", intervalSeconds: 10 });
+  approved = true;
+  const done = await app.inject({
+    method: "POST",
+    url: "/providers/grok/complete",
+  });
+  assert.deepEqual(done.json(), { status: "complete", connection });
+  assert.deepEqual(calls, [
+    ["authorize", "owner"],
+    ["complete", "owner"],
+    ["complete", "owner"],
+  ]);
 });
 
 test("loopback callback returns to the configured hostname without exchanging tokens or leaking code into the request path", async (context) => {

@@ -63,3 +63,43 @@ test("OIDC identity validation checks the signature, issued audience, nonce, iss
     ),
   );
 });
+
+test("OIDC identity validation accepts only the algorithms configured for the issuer", async (context) => {
+  const { publicKey, privateKey } = await generateKeyPair("ES256");
+  const jwk = {
+    ...(await exportJWK(publicKey)),
+    kid: "ec-key",
+    alg: "ES256",
+  };
+  const server = createServer((_request, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ keys: [jwk] }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const keys = `http://127.0.0.1:${(server.address() as AddressInfo).port}/keys`;
+  const signed = await new SignJWT({ email: "person@example.test" })
+    .setProtectedHeader({ alg: "ES256", kid: "ec-key" })
+    .setIssuer("https://issuer.test")
+    .setAudience("issued-client")
+    .setSubject("person")
+    .setIssuedAt()
+    .setExpirationTime("2m")
+    .sign(privateKey);
+  assert.deepEqual(
+    await createOidcIdentityVerifier("https://issuer.test", keys, [
+      "ES256",
+    ]).verify(signed, "issued-client"),
+    { subject: "person", email: "person@example.test" },
+  );
+  await assert.rejects(
+    createOidcIdentityVerifier("https://issuer.test", keys).verify(
+      signed,
+      "issued-client",
+    ),
+  );
+});

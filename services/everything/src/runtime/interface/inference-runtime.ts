@@ -11,13 +11,15 @@ import type { ModelMetadata } from "../../provider/interface/provider-models.js"
 export interface RuntimeModelCatalog {
   /**
    * Bind the limits, image input, and effort levels the provider reports for a model to its
-   * endpoint. Model choices are described from the same binding, so only offered efforts are sent.
+   * endpoint, within the owner's context limit if one is set. Model choices are described from the
+   * same binding, so only offered efforts are sent.
    */
   resolve(
     provider: ProviderId,
     id: string,
     baseUrl: string,
     limits?: ModelMetadata,
+    contextLimit?: number,
   ): Model<Api> & { readonly resolution?: EffectiveModel };
 }
 

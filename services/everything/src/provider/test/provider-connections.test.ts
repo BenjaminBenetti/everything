@@ -3,13 +3,23 @@ import { test } from "node:test";
 import { SessionCipher } from "@everything/security/session-cipher";
 import type { ProviderStore } from "../interface/provider-repository.js";
 import type { ChatGptAuthorization } from "../interface/chatgpt-authorization.js";
+import type { GrokAuthorization } from "../interface/grok-authorization.js";
 import type {
   StoredProvider,
   ProviderCredential,
 } from "../model/stored-provider.js";
 import type { VerificationInput } from "../interface/connection-verifier.js";
 import { ProviderConnectionService } from "../service/provider-connections.js";
-import { providerLimits } from "@everything/provider-contracts";
+import {
+  providerLimits,
+  type ProviderConnection,
+} from "@everything/provider-contracts";
+import { ProviderAuthorizationError } from "../error/provider-errors.js";
+
+/** The Anthropic connection in a listing, wherever the catalog orders it. */
+function anthropic(connections: readonly ProviderConnection[]) {
+  return connections.find((connection) => connection.provider === "anthropic");
+}
 
 /** Keep persistence outside a service instance so restart tests exercise restoration. */
 function fixture() {
@@ -84,6 +94,60 @@ function fixture() {
       return true;
     },
   };
+  /** What the next Grok poll finds, and how its sign-out goes. */
+  const grok = {
+    answer: "pending" as "pending" | "approved" | "declined",
+    revoked: [] as ProviderCredential[],
+    revokes: true,
+  };
+  const grokAuthorization: GrokAuthorization = {
+    /** Issue a code without contacting xAI. */
+    async begin() {
+      return {
+        pending: {
+          deviceCode: "private-device-code",
+          intervalSeconds: 5,
+          expiresAt: Date.now() + 60_000,
+          nextPollAt: Date.now(),
+        },
+        authorization: {
+          userCode: "ABCD-1234",
+          verificationUri:
+            "https://accounts.x.ai/oauth2/device?user_code=ABCD-1234",
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          intervalSeconds: 5,
+        },
+      };
+    },
+    /** Answer as the test decides, slowing down while the code is unapproved. */
+    async poll(pending) {
+      if (grok.answer === "declined")
+        throw new ProviderAuthorizationError("Grok sign-in was declined.");
+      if (grok.answer === "pending")
+        return {
+          status: "pending",
+          pending: { ...pending, intervalSeconds: pending.intervalSeconds + 5 },
+        };
+      return {
+        status: "complete",
+        credential: {
+          accessToken: "grok-access",
+          refreshToken: "grok-refresh",
+          expiresAt: Date.now() + 3_600_000,
+        },
+        account: "grok@example.test",
+      };
+    },
+    /** Renew on each use, like the ChatGPT fixture. */
+    async refresh(credential) {
+      return { ...credential, accessToken: "grok-renewed" };
+    },
+    /** Record the sign-out and report whether xAI confirmed it. */
+    async revoke(credential) {
+      grok.revoked.push(credential);
+      return grok.revokes;
+    },
+  };
   /** Reconstruct the service against the same durable store. */
   function service() {
     return new ProviderConnectionService(
@@ -91,11 +155,12 @@ function fixture() {
       cipher,
       {
         chatgpt: verifier,
+        grok: verifier,
         anthropic: verifier,
         xai: verifier,
         "openai-compatible": verifier,
       },
-      authorization,
+      { chatgpt: authorization, grok: grokAuthorization },
     );
   }
   return {
@@ -104,6 +169,7 @@ function fixture() {
     inputs,
     verifier,
     service,
+    grok,
     fail: () => {
       failure = true;
     },
@@ -128,7 +194,10 @@ test("encrypts credentials, restores after service restart, and isolates owners"
       "secret-test-key",
     ),
   );
-  assert.equal((await state.service().list("owner"))[1]?.status, "verified");
+  assert.equal(
+    anthropic(await state.service().list("owner"))?.status,
+    "verified",
+  );
   assert.ok(
     (await state.service().list("outsider")).every(
       (provider) => !provider.configured,
@@ -158,7 +227,10 @@ test("elapsed time preserves connection status, while failed checks revoke acces
       Date.now() - providerLimits.verificationIntervalMs - 1000,
     ),
   });
-  assert.equal((await state.service().list("owner"))[1]?.status, "verified");
+  assert.equal(
+    anthropic(await state.service().list("owner"))?.status,
+    "verified",
+  );
   assert.equal(
     (await state.service().access("owner", "anthropic")).credential.apiKey,
     "secret-test-key",
@@ -172,7 +244,7 @@ test("elapsed time preserves connection status, while failed checks revoke acces
   assert.equal(failed.verifiedAt, null);
   assert.ok(failed.lastCheckedAt);
   assert.ok(!JSON.stringify(failed).includes("secret-test-key"));
-  assert.equal((await state.service().list("owner"))[1]?.status, "error");
+  assert.equal(anthropic(await state.service().list("owner"))?.status, "error");
   await assert.rejects(state.service().access("owner", "anthropic"), {
     code: "PROVIDER_INACTIVE",
   });
@@ -233,7 +305,7 @@ test("failed automatic checks retain their attempt time and wait a day before re
   state.fail();
   context.mock.timers.setTime(start + providerLimits.verificationIntervalMs);
   await state.service().verifyIfDue("owner", "anthropic");
-  const failed = (await state.service().list("owner"))[1]!;
+  const failed = anthropic(await state.service().list("owner"))!;
   assert.equal(failed.status, "error");
   assert.equal(failed.lastCheckedAt, new Date().toISOString());
   await state.service().verifyIfDue("owner", "anthropic");
@@ -265,13 +337,16 @@ test("a pending daily refresh keeps the previous successful result visible and r
   });
   const refresh = service.verifyIfDue("owner", "anthropic");
   await started;
-  const pending = (await service.list("owner"))[1]!;
+  const pending = anthropic(await service.list("owner"))!;
   assert.equal(pending.status, "verified");
   assert.equal(pending.verifiedAt, record.verifiedAt?.toISOString());
   assert.ok(pending.lastCheckedAt);
   finish("test-model");
   await refresh;
-  assert.equal((await state.service().list("owner"))[1]?.status, "verified");
+  assert.equal(
+    anthropic(await state.service().list("owner"))?.status,
+    "verified",
+  );
 });
 
 test("an xAI key always goes to the xAI API, whatever address is submitted, and is required", async () => {
@@ -304,6 +379,7 @@ test("an xAI key always goes to the xAI API, whatever address is submitted, and 
     listed.map((connection) => [connection.provider, connection.configured]),
     [
       ["chatgpt", false],
+      ["grok", false],
       ["anthropic", false],
       ["xai", true],
       ["openai-compatible", false],
@@ -381,4 +457,97 @@ test("OAuth survives service recreation, rejects replay, and saves rotated token
   assert.equal(cleared.value.refreshToken, undefined);
   assert.equal(cleared.value.hostId, "test-host");
   assert.equal(cleared.value.clientId, "issued");
+});
+
+test("a Grok sign-in keeps its device code private, waits for approval across restarts, and checks the plan once approved", async () => {
+  const state = fixture();
+  const code = await state.service().authorizeGrok("owner");
+  assert.equal(code.userCode, "ABCD-1234");
+  assert.ok(!JSON.stringify(code).includes("private-device-code"));
+  const started = [...state.records.values()][0]!;
+  assert.equal(started.provider, "grok");
+  assert.equal(started.configured, false);
+  assert.ok(
+    started.encryptedPending &&
+      !started.encryptedPending.includes("private-device-code"),
+  );
+  await assert.rejects(state.service().completeGrok("outsider"), {
+    code: "PROVIDER_AUTHORIZATION_FAILED",
+  });
+  assert.deepEqual(await state.service().completeGrok("owner"), {
+    status: "pending",
+    intervalSeconds: 10,
+  });
+  // A new service instance continues from the attempt as last saved, at xAI's slower interval.
+  assert.deepEqual(await state.service().completeGrok("owner"), {
+    status: "pending",
+    intervalSeconds: 15,
+  });
+  state.grok.answer = "approved";
+  const done = await state.service().completeGrok("owner");
+  assert.ok(done.status === "complete");
+  assert.equal(done.connection.status, "verified");
+  assert.equal(done.connection.account, "grok@example.test");
+  assert.equal(state.inputs.at(-1)?.credential.accessToken, "grok-renewed");
+  const saved = [...state.records.values()][0]!;
+  assert.equal(saved.encryptedPending, null);
+  assert.ok(!saved.encryptedCredential.includes("grok-access"));
+  await assert.rejects(state.service().completeGrok("owner"), {
+    code: "PROVIDER_AUTHORIZATION_FAILED",
+  });
+  const access = await state.service().access("owner", "grok");
+  assert.equal(access.credential.accessToken, "grok-renewed");
+  assert.equal(access.credential.apiKey, undefined);
+});
+
+test("a declined Grok code ends that attempt without replacing the saved sign-in", async () => {
+  const state = fixture();
+  await state.service().authorizeGrok("owner");
+  state.grok.answer = "approved";
+  await state.service().completeGrok("owner");
+  await state.service().authorizeGrok("owner");
+  const pending = [...state.records.values()][0]!;
+  assert.ok(pending.encryptedPending);
+  assert.equal(pending.configured, true);
+  state.grok.answer = "declined";
+  await assert.rejects(state.service().completeGrok("owner"), {
+    message: "Grok sign-in was declined.",
+  });
+  const kept = (await state.service().list("owner")).find(
+    (connection) => connection.provider === "grok",
+  )!;
+  assert.equal(kept.status, "verified");
+  assert.equal(kept.account, "grok@example.test");
+  assert.equal([...state.records.values()][0]!.encryptedPending, null);
+  await assert.rejects(state.service().completeGrok("owner"), {
+    code: "PROVIDER_AUTHORIZATION_FAILED",
+  });
+});
+
+test("disconnecting Grok revokes its sign-in and removes the connection, saying so when xAI can't confirm", async () => {
+  const state = fixture();
+  await state.service().authorizeGrok("owner");
+  state.grok.answer = "approved";
+  await state.service().completeGrok("owner");
+  assert.deepEqual(await state.service().disconnect("owner", "grok"), {
+    message: null,
+  });
+  assert.equal(state.grok.revoked.at(-1)?.refreshToken, "grok-refresh");
+  assert.equal(state.records.size, 0);
+  await state.service().authorizeGrok("owner");
+  await state.service().completeGrok("owner");
+  state.grok.revokes = false;
+  const { message } = await state.service().disconnect("owner", "grok");
+  assert.match(message ?? "", /xAI account settings/);
+  assert.equal(state.records.size, 0);
+  await assert.rejects(state.service().access("owner", "grok"), {
+    code: "PROVIDER_INACTIVE",
+  });
+  // An unfinished sign-in can be abandoned too.
+  state.grok.revokes = true;
+  await state.service().authorizeGrok("owner");
+  assert.deepEqual(await state.service().disconnect("owner", "grok"), {
+    message: null,
+  });
+  assert.equal(state.records.size, 0);
 });

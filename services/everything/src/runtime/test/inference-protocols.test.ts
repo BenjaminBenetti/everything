@@ -283,6 +283,8 @@ test("a compatible model's name grants no effort, so every request leaves the se
       defaultEffort: "off",
       effortSource: "unknown",
       speeds: ["standard"],
+      contextWindow: 200000,
+      contextSource: "fallback",
     },
   );
   const requests: Record<string, unknown>[] = [];

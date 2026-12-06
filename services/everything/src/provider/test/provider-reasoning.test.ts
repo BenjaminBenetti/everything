@@ -100,6 +100,8 @@ test("a ChatGPT model offers exactly the levels its account catalog lists", asyn
         effortSource: "provider",
         // Its entry lists no speeds, so none is offered, whatever documentation says.
         speeds: ["standard"],
+        contextWindow: 200000,
+        contextSource: "fallback",
       },
     ],
   });

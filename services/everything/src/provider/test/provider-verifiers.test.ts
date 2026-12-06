@@ -415,6 +415,7 @@ function grokResult(
 function xaiApi(
   models: unknown[],
   result: unknown = grokResult("completed", "OK"),
+  token = "xai-key",
 ) {
   const requests: { url: string; body?: Record<string, unknown> }[] = [];
   const fetcher: typeof fetch = async (input, init) => {
@@ -422,7 +423,7 @@ function xaiApi(
     assert.equal(init?.redirect, "error");
     assert.equal(
       new Headers(init?.headers).get("authorization"),
-      "Bearer xai-key",
+      `Bearer ${token}`,
     );
     if (url === "https://api.x.ai/v1/language-models") {
       requests.push({ url });
@@ -443,7 +444,7 @@ test("xAI verification checks the first listed text model on the Responses API t
     { id: "grok-mini-fast", output_modalities: ["text"] },
   ]);
   assert.equal(
-    await new XaiConnectionVerifier(api.fetcher).verify({
+    await new XaiConnectionVerifier("xai", api.fetcher).verify({
       credential: { apiKey: "xai-key" },
       // An xAI key reaches only the xAI API, whatever a record holds.
       baseUrl: "https://elsewhere.test/v1",
@@ -465,10 +466,50 @@ test("xAI verification checks the first listed text model on the Responses API t
   ]);
 });
 
+test("a Grok plan sign-in is checked with its access token, and its failures name the sign-in rather than a key", async () => {
+  const api = xaiApi(
+    [{ id: "grok-plan-model", output_modalities: ["text"] }],
+    undefined,
+    "grok-plan-token",
+  );
+  assert.equal(
+    await new XaiConnectionVerifier("grok", api.fetcher).verify({
+      credential: { accessToken: "grok-plan-token", apiKey: "ignored-key" },
+      baseUrl: null,
+      model: null,
+    }),
+    "grok-plan-model",
+  );
+  assert.equal(api.requests[1]?.url, "https://api.x.ai/v1/responses");
+  await assert.rejects(
+    new XaiConnectionVerifier("grok", async () => json({}, 401)).verify({
+      credential: { accessToken: "grok-plan-token" },
+      baseUrl: null,
+      model: null,
+    }),
+    /rejected this Grok sign-in \(HTTP 401\)\. Sign in again/,
+  );
+  await assert.rejects(
+    new XaiConnectionVerifier(
+      "grok",
+      xaiApi([], undefined, "grok-plan-token").fetcher,
+    ).verify({
+      credential: { accessToken: "grok-plan-token" },
+      baseUrl: null,
+      model: null,
+    }),
+    (error: Error) => {
+      assert.match(error.message, /with this sign-in/);
+      assert.ok(!/API key|Advanced settings/.test(error.message));
+      return true;
+    },
+  );
+});
+
 test("an xAI model chosen under Advanced settings is checked after the key is", async () => {
   const api = xaiApi([{ id: "grok-listed" }]);
   assert.equal(
-    await new XaiConnectionVerifier(api.fetcher).verify({
+    await new XaiConnectionVerifier("xai", api.fetcher).verify({
       credential: { apiKey: "xai-key" },
       baseUrl: null,
       model: "grok-alias-latest",
@@ -481,7 +522,7 @@ test("an xAI model chosen under Advanced settings is checked after the key is", 
 test("xAI reports a rejected key as one, including the HTTP 400 xAI answers an incorrect key with", async () => {
   for (const status of [400, 401]) {
     let checks = 0;
-    const adapter = new XaiConnectionVerifier(async (input) => {
+    const adapter = new XaiConnectionVerifier("xai", async (input) => {
       if (!String(input).endsWith("/language-models")) checks++;
       return json(
         { error: "Incorrect API key provided: xai-***-secret" },
@@ -506,7 +547,7 @@ test("xAI reports a rejected key as one, including the HTTP 400 xAI answers an i
     assert.equal(checks, 0);
   }
   await assert.rejects(
-    new XaiConnectionVerifier(async () => json({}, 429)).verify({
+    new XaiConnectionVerifier("xai", async () => json({}, 429)).verify({
       credential: { apiKey: "xai-key" },
       baseUrl: null,
       model: null,
@@ -545,6 +586,7 @@ test("xAI answers are required, and each other outcome is explained without its 
   ];
   for (const { result, outcome } of cases) {
     const verification = new XaiConnectionVerifier(
+      "xai",
       xaiApi([{ id: "grok-fixture" }], result).fetcher,
     ).verify({ credential: { apiKey: "xai-key" }, baseUrl: null, model: null });
     if (outcome === "accepted")
@@ -592,7 +634,7 @@ test("xAI explains an empty or unexpected model list and an unreachable API", as
   ];
   for (const { fetcher, description } of cases)
     await assert.rejects(
-      new XaiConnectionVerifier(fetcher).verify({
+      new XaiConnectionVerifier("xai", fetcher).verify({
         credential: { apiKey: "xai-key" },
         baseUrl: null,
         model: null,

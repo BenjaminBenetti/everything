@@ -82,6 +82,7 @@ import { ChatGptConnectionVerifier } from "../../provider/adapter/chatgpt-connec
 import { AnthropicConnectionVerifier } from "../../provider/adapter/anthropic-connection-verifier.js";
 import { CompatibleConnectionVerifier } from "../../provider/adapter/compatible-connection-verifier.js";
 import { XaiConnectionVerifier } from "../../provider/adapter/xai-connection-verifier.js";
+import { XaiGrokAuthorization } from "../../provider/adapter/grok-authorization.js";
 import { HttpModelDiscovery } from "../../provider/adapter/http-model-discovery.js";
 import { ProviderModelService } from "../../provider/service/provider-models.js";
 import { PiModelCapabilities } from "../../runtime/adapter/pi-model-capabilities.js";
@@ -156,17 +157,28 @@ async function main(): Promise<void> {
     new SessionCipher(config.sessionEncryptionKey),
     {
       chatgpt: new ChatGptConnectionVerifier(),
+      grok: new XaiConnectionVerifier("grok"),
       anthropic: new AnthropicConnectionVerifier(),
-      xai: new XaiConnectionVerifier(),
+      xai: new XaiConnectionVerifier("xai"),
       "openai-compatible": new CompatibleConnectionVerifier(),
     },
-    new OpenAiChatGptAuthorization(
-      createOidcIdentityVerifier(
-        "https://auth.openai.com",
-        "https://auth.openai.com/.well-known/jwks.json",
+    {
+      chatgpt: new OpenAiChatGptAuthorization(
+        createOidcIdentityVerifier(
+          "https://auth.openai.com",
+          "https://auth.openai.com/.well-known/jwks.json",
+        ),
+        config.chatGptRedirectUri,
       ),
-      config.chatGptRedirectUri,
-    ),
+      // xAI signs ID tokens with ES256, as its discovery document lists.
+      grok: new XaiGrokAuthorization(
+        createOidcIdentityVerifier(
+          "https://auth.x.ai",
+          "https://auth.x.ai/.well-known/jwks.json",
+          ["ES256"],
+        ),
+      ),
+    },
   );
   const capabilities = new PiModelCapabilities();
   const models = new ProviderModelService(

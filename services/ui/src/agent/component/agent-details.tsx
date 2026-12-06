@@ -59,7 +59,11 @@ export function AgentDetails({
           <dd>{agent.inference.model}</dd>
           <dt>Effort level</dt>
           <dd>{effortLabels[agent.inference.effort]}</dd>
-          <ContextRow tokens={context} flat />
+          <ContextRow
+            tokens={context}
+            limit={agent.inference.contextLimit}
+            flat
+          />
           {agent.inference.speed && agent.inference.speed !== "standard" && (
             <>
               <dt>Speed</dt>
