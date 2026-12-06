@@ -9,6 +9,12 @@ import { AppApiNotReadyError } from "../error/app-api-client-errors.js";
  */
 const fenceKey = "hashtext('everything.app_api_client_provisioning')";
 
+/**
+ * Take the fence shared until the current transaction ends, unless a revert holds it; true when taken.
+ * A restore that adopts the table does, so it never adopts while a revert keeps the table away.
+ */
+export const scopedClientFenceTransactionSql = `SELECT pg_try_advisory_xact_lock_shared(${fenceKey}) AS taken`;
+
 /** A connection holding the fence, and how to give it back. */
 export interface HeldFence {
   /** Release the fence and the connection; a connection that can't release it is discarded. */

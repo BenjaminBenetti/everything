@@ -6,6 +6,7 @@ import type {
 } from "@everything/persistence/backup";
 import type { ReleaseCommitment } from "../interface/app-api-readiness.js";
 import { AppApiClientBindings1796515200000 } from "../../persistence/migration/1796515200000-app-api-client-bindings.js";
+import { scopedClientFenceTransactionSql } from "../service/scoped-client-fence.js";
 
 /** The deferred migration, which the service runs only once it adopts scoped app clients. */
 export const appApiClientMigration = new AppApiClientBindings1796515200000();
@@ -70,6 +71,10 @@ const previewSql = `CREATE TEMP TABLE app_api_client_bindings (
  * creating it again fails and the restore changes nothing.
  */
 async function adoptForRestore(runner: QueryRunner): Promise<void> {
+  const [fence] = (await runner.query(scopedClientFenceTransactionSql)) as {
+    taken: boolean;
+  }[];
+  if (!fence?.taken) throw new AppApiClientAdoptionRefused("revert");
   await runner.query(appApiClientLockSql);
   // The catalog's transaction lists pg_catalog first, which would make it the target of the
   // migration's unqualified CREATE TABLE. Unlisted, pg_catalog is still searched first for names,
@@ -83,12 +88,17 @@ async function adoptForRestore(runner: QueryRunner): Promise<void> {
   );
 }
 
-/** Thrown when a restore would adopt the table before this installation's release is committed. */
+/**
+ * Thrown when a restore would adopt the table before this installation's release is committed, or
+ * while an administrator's revert keeps it away for a rollback.
+ */
 export class AppApiClientAdoptionRefused extends Error {
   /** Explain what to wait for; the backup itself is fine. */
-  constructor() {
+  constructor(readonly reason: "release" | "revert" = "release") {
     super(
-      "This backup includes apps' Everything API access, which this installation can restore only once its upgrade has finished. Restore it again then.",
+      reason === "release"
+        ? "This backup includes apps' Everything API access, which this installation can restore only once its upgrade has finished. Restore it again then."
+        : "This backup includes apps' Everything API access, which this installation can't restore while an administrator is reverting it for a rollback. Restore it again once the rollback has finished.",
     );
     this.name = "AppApiClientAdoptionRefused";
   }

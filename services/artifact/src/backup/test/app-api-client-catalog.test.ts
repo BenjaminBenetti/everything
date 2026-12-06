@@ -16,6 +16,7 @@ import {
   appApiClientMigrationName,
 } from "../../capability/schema/app-api-client-layout.js";
 import { AppApiActivation } from "../../capability/service/app-api-activation.js";
+import { ScopedClientFence } from "../../capability/service/scoped-client-fence.js";
 import {
   Answer,
   migratedDatabase,
@@ -369,6 +370,18 @@ test(
       assert.equal(await count(), 0);
       assert.equal(await prepared(), 0);
     }
+
+    // While an administrator's revert holds scoped clients for a rollback, the restore adopts nothing.
+    const reverting = await ScopedClientFence.exclusive(destination.source);
+    assert.ok(reverting);
+    await assert.rejects(restore(destination.source, archivePath, true), {
+      name: "AppApiClientAdoptionRefused",
+      reason: "revert",
+    });
+    assert.deepEqual(await layout(destination.source), before);
+    assert.equal(await count(), 0);
+    assert.equal(await prepared(), 0);
+    await reverting.release();
 
     // An aborted restore leaves it unadopted.
     await restore(destination.source, archivePath, true, "abort");
