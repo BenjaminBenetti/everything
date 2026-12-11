@@ -57,7 +57,19 @@ jobs:
         with:
           version: v4.3.0
       # Voice input's decoder tests run the real FFmpeg, as the Everything image does.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg attr
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg attr libzstd-dev
+      # The backup helper uses the standard library and libzstd. Run its archive-compatibility,
+      # storage and transaction suites with module downloads disabled, as in the production build.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.25.x
+          cache: false
+      - name: Backup archive and restore tests
+        working-directory: services/backup
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: "off"
+        run: go test -count=1 ./...
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm build
@@ -79,6 +91,15 @@ jobs:
       # records, the model, and the job clock are synthetic (services/everything/src/job/test).
       - name: Install Chromium for the jobs browser harness
         run: pnpm --filter @everything/ui-tests exec playwright install --with-deps chromium
+      # The actual Settings form on desktop and phone, with synthetic files and a mocked gateway.
+      - name: Backup password browser regression
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/backup-password.json
+        run: |
+          pnpm --filter @everything/ui-tests test:backup-password --reporter=list,json --workers=1 --retries=0
+          node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const s = r.stats ?? {}; console.log(JSON.stringify(s));
+            if (s.expected !== 12 || s.skipped !== 0 || s.flaky !== 0 || s.unexpected !== 0 || r.errors?.length) process.exit(1);' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
       # The checker fails unless the JSON report shows the desktop and phone tests each passed.
       - name: Jobs browser harness
         id: jobs-browser
