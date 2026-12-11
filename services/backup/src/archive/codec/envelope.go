@@ -148,6 +148,9 @@ func newDecoder(src io.Reader, key string) (*decoder, error) {
 	if _, err := io.ReadFull(src, r.header[:]); err != nil {
 		return nil, ErrIntegrity
 	}
+	if string(r.header[:len(magic)]) == passwordMagic {
+		return nil, ErrPasswordRequired
+	}
 	if string(r.header[:len(magic)]) != magic {
 		return nil, ErrVersion
 	}

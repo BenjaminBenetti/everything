@@ -31,6 +31,12 @@ type installation struct {
 
 func newInstance(t *testing.T, site string) *installation {
 	t.Helper()
+	return newInstanceWith(t, site, func(s service.Storage) service.Storage { return s })
+}
+
+// newInstanceWith lets a test observe the storage owner's calls.
+func newInstanceWith(t *testing.T, site string, wrap func(service.Storage) service.Storage) *installation {
+	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, site)
 	stage := filepath.Join(root, "staging")
@@ -53,7 +59,7 @@ func newInstance(t *testing.T, site string) *installation {
 	}
 	s := &installation{dir: dir, program: program, session: strings.Repeat("a", 64)}
 	s.fixture(t, "seed", map[string]any{"site": site, "large": site == "source"})
-	s.jobs, err = service.Open(t.Context(), stage, fixtureOperator{Program: program})
+	s.jobs, err = service.Open(t.Context(), stage, wrap(fixtureOperator{Program: program}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,27 @@
+/* ===========================================
+   Settings backup credential and sign-in groups
+   =========================================== */
+.backup-settings .field {
+  align-self: stretch;
+}
+.backup-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: stretch;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.backup-choice legend {
+  margin-bottom: 10px;
+  padding: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 550;
+}
+.backup-choice .field {
+  margin-bottom: 0;
+}

@@ -17,7 +17,8 @@
     "test:context-cache": "playwright test --config src/application/config/playwright.context-cache.config.ts",
     "test:png-webp": "playwright test --config src/application/config/playwright.png-webp.config.ts",
     "test:workspace-images": "playwright test --config src/application/config/playwright.workspace-images.config.ts",
-    "test:chat-images": "playwright test --config src/application/config/playwright.chat-images.config.ts"
+    "test:chat-images": "playwright test --config src/application/config/playwright.chat-images.config.ts",
+    "test:backup-password": "playwright test --config src/application/config/playwright.backup-password.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",
