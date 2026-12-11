@@ -1,10 +1,18 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PasswordAuthentication } from "@everything/security/password-grant";
-import { backupLimits } from "@everything/settings-contracts/backup";
+import {
+  backupLimits,
+  backupPasswordProblem,
+  normalizeBackupPassword,
+} from "@everything/settings-contracts/backup";
 import type { SessionCredentials } from "@everything/security/browser";
 import type { SessionOperations } from "../../session/interface/session-operations.js";
 import type { SessionCookie } from "../../session/handler/session-cookie.js";
-import { BackupOperatorRequired } from "../error/backup-errors.js";
+import {
+  BackupOperatorRequired,
+  BackupPasswordRejected,
+  BackupPasswordReused,
+} from "../error/backup-errors.js";
 import { backupSession, confirmOperator } from "../service/backup-authority.js";
 import { BackupHelper } from "../adapter/backup-helper.js";
 import {
@@ -23,6 +31,15 @@ export interface BackupConfig {
   readonly operator: string;
   readonly socket: string;
   readonly authentication: PasswordAuthentication;
+}
+
+/** Pick the body's one archive credential for the helper. A backup password travels only in its NFC
+ * form and only to the helper; it never meets the operator's sign-in. */
+function archiveCredential(body: ExportBody | ImportBody) {
+  if (!("backupPassword" in body)) return { recoveryKey: body.recoveryKey };
+  const backupPassword = normalizeBackupPassword(body.backupPassword);
+  if (backupPasswordProblem(backupPassword)) throw new BackupPasswordRejected();
+  return { backupPassword };
 }
 
 /** Register in a private sibling of the documented model/app API. Every command, including the
@@ -74,20 +91,24 @@ export async function backupController(
     "/export",
     { config: sensitive, schema: { body: exportBody } },
     async (req, reply) => {
-      const body = req.body;
-      await confirm(body);
-      return helper.send("export", binding(req), reply, {
-        recoveryKey: body.recoveryKey,
-      });
+      const credential = archiveCredential(req.body);
+      if (
+        "backupPassword" in credential &&
+        credential.backupPassword === normalizeBackupPassword(req.body.password)
+      )
+        throw new BackupPasswordReused();
+      await confirm(req.body);
+      return helper.send("export", binding(req), reply, credential);
     },
   );
   app.post<{ Body: ImportBody }>(
     "/import",
     { config: sensitive, schema: { body: importBody } },
     async (req, reply) => {
+      const credential = archiveCredential(req.body);
       await confirm(req.body);
       return helper.send("import", binding(req), reply, {
-        recoveryKey: req.body.recoveryKey,
+        ...credential,
         size: req.body.size,
       });
     },

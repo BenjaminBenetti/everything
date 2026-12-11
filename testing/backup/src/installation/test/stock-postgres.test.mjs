@@ -26,8 +26,12 @@ const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
 const binaries = ["initdb", "pg_ctl", "psql"].every(
   (p) => spawnSync(p, ["--version"]).status === 0,
 );
+// STOCK_BACKUP_PROTECTION=password repeats the proof with a backup password (format 2). The
+// helper then hands every owner a fresh random root key in place of the recovery key.
+const protectedByPassword = process.env.STOCK_BACKUP_PROTECTION === "password";
 test(
-  "stock owners replace populated PostgreSQL catalogs and app tables on both installations",
+  "stock owners replace populated PostgreSQL catalogs and app tables on both installations" +
+    (protectedByPassword ? " from a password-protected file" : ""),
   { skip: binaries ? false : "PostgreSQL binaries required", timeout: 120000 },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), "evb-native-"));
@@ -36,7 +40,15 @@ test(
       person = randomUUID(),
       keyID = randomUUID();
     const role = "artifact_" + id.replaceAll("-", "");
-    const portable = randomBytes(32).toString("base64url");
+    const portable = protectedByPassword
+      ? { backupPassword: "Stock owners: public synthetic backup password" }
+      : randomBytes(32).toString("base64url");
+    // Everything the helper and storage owners write, checked for credentials at the end.
+    const processOutput = [];
+    const collect = (child) => {
+      for (const stream of [child.stdout, child.stderr])
+        stream?.on("data", (data) => processOutput.push(data));
+    };
     const { createApplicationDatabase } = await import(
       join(
         repo,
@@ -298,11 +310,11 @@ test(
                   BACKUP_OWNERS: sockets,
                   BACKUP_STAGING: jobs,
                 },
-                stdio: ["ignore", "ignore", "pipe"],
+                stdio: ["ignore", "pipe", "pipe"],
               },
             );
             children.push(child);
-            child.stderr.resume();
+            collect(child);
           }
           const volume = join(dir, "workspace");
           await mkdir(join(volume, current), { recursive: true });
@@ -318,9 +330,10 @@ test(
               BACKUP_OWNERS: sockets,
               BACKUP_WORKSPACE_JOURNAL: join(dir, "moves"),
             },
-            stdio: "ignore",
+            stdio: ["ignore", "pipe", "pipe"],
           });
           children.push(workspaceOwner);
+          collect(workspaceOwner);
           for (const store of stores) {
             let ready = false;
             for (let i = 0; i < 80; i++) {
@@ -343,9 +356,10 @@ test(
                 BACKUP_SOCKET: socket,
                 BACKUP_OWNERS: sockets,
               },
-              stdio: "ignore",
+              stdio: ["ignore", "pipe", "pipe"],
             });
             children.push(c);
+            collect(c);
             for (let i = 0; i < 100; i++) {
               try {
                 if (
@@ -589,6 +603,15 @@ test(
             ]);
         }
       }
+      // The real helper and every owner ran both installations; none wrote the credential.
+      const logged = Buffer.concat(processOutput).toString("utf8");
+      const credential = protectedByPassword
+        ? portable.backupPassword
+        : portable;
+      assert.ok(
+        !logged.includes(credential),
+        "a backup credential reached helper or owner output",
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

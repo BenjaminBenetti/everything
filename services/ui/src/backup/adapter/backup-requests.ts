@@ -1,9 +1,12 @@
 import {
+  backupFileFormat,
+  backupMagicBytes,
   isBackupStore,
   type BackupStatus,
 } from "@everything/settings-contracts/backup";
 
-/** Calls are same-origin POSTs. Recovery keys and credentials never appear in a URL or cache. */
+/** Calls are same-origin POSTs. Backup passwords, recovery keys and credentials never appear in a
+ * URL or cache. */
 export async function backupRequest(
   operation:
     "status" | "export" | "import" | "part" | "prepare" | "replace" | "cancel",
@@ -47,6 +50,12 @@ export async function readBackupStatus(
   if (res.status === 403) return "restricted";
   if (!res.ok) throw new Error("Couldn’t read backup status.");
   return res.json() as Promise<BackupStatus>;
+}
+
+/** Read only the file's format marker, so the form asks for the credential that file needs. */
+export async function readBackupFormat(file: Blob) {
+  const head = await file.slice(0, backupMagicBytes).arrayBuffer();
+  return backupFileFormat(new Uint8Array(head));
 }
 
 /** Generate a full-strength key locally. The operator can also enter a separately generated key. */

@@ -8,6 +8,11 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { createHttpApplication } from "../../../../../services/everything/build/application/factory/http-application.js";
 
+/** A string is a recovery key, as before. An object names its credential, such as
+ * { backupPassword }, which the helper protects with format 2. */
+const credential = (key) =>
+  typeof key === "string" ? { recoveryKey: key } : key;
+
 export async function settingsRequests(socket, hostname, subject, native) {
   const origin = "https://" + hostname;
   const auth = native?.credentials ?? {
@@ -142,7 +147,7 @@ export async function settingsRequests(socket, hostname, subject, native) {
   return {
     status: async () => (await post("status", undefined, 200)).json(),
     async export(key) {
-      await post("export", { ...auth, recoveryKey: key });
+      await post("export", { ...auth, ...credential(key) });
       await wait("download");
       const download = {
         method: "POST",
@@ -176,7 +181,11 @@ export async function settingsRequests(socket, hostname, subject, native) {
       return file.rawPayload;
     },
     async preview(file, key) {
-      await post("import", { ...auth, recoveryKey: key, size: file.length });
+      await post("import", {
+        ...auth,
+        ...credential(key),
+        size: file.length,
+      });
       for (let offset = 0; offset < file.length; offset += 512 * 1024)
         await post(
           "part",

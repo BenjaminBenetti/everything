@@ -4,6 +4,7 @@ import type { IncomingMessage } from "node:http";
 import type { FastifyReply } from "fastify";
 import {
   BackupOperatorRequired,
+  BackupRequestRejected,
   BackupSpaceRequired,
   BackupStateChanged,
   BackupUnavailable,
@@ -77,6 +78,7 @@ export class BackupHelper {
       reply.header("X-Backup-Store", store);
     }
     response.destroy();
+    if (response.statusCode === 400) throw new BackupRequestRejected();
     if (response.statusCode === 403) throw new BackupOperatorRequired();
     if (response.statusCode === 409) throw new BackupStateChanged();
     if (response.statusCode === 507) throw new BackupSpaceRequired();

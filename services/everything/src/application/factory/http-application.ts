@@ -152,6 +152,7 @@ export async function createHttpApplication(
       redact: [
         "req.body.password",
         "req.body.recoveryKey",
+        "req.body.backupPassword",
         "req.body.confirmation",
         "req.body.apiKey",
         "req.body.material",

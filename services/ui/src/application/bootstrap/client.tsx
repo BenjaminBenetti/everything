@@ -30,6 +30,7 @@ import "../../conversation/style/conversation.css";
 import "../../conversation/style/message-markdown.css";
 import "../../job/style/jobs.css";
 import "../../update/style/updates.css";
+import "../../backup/style/backup.css";
 import { HttpConversationClient } from "../../conversation/adapter/http-conversation-client.js";
 import { HttpAttachmentClient } from "../../conversation/adapter/http-attachment-client.js";
 import { HttpJobClient } from "../../job/adapter/http-job-client.js";

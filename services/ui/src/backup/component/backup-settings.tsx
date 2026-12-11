@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@everything/ui/button";
 import {
   backupLimits,
@@ -6,9 +6,22 @@ import {
 } from "@everything/settings-contracts/backup";
 import {
   backupRequest,
-  generateRecoveryKey,
+  readBackupFormat,
   readBackupStatus,
 } from "../adapter/backup-requests.js";
+import {
+  credentialBody,
+  emptyDraft,
+  missingForExport,
+  missingForImport,
+  stillNeeded,
+  type BackupFileState,
+  type CredentialDraft,
+} from "../model/backup-credential.js";
+import {
+  ExportProtection,
+  ImportCredential,
+} from "./backup-credential-fields.js";
 
 const groups: Record<string, string> = {
   runtime: "Active work on this installation",
@@ -32,7 +45,7 @@ const steps: Partial<Record<BackupStatus["phase"], string>> = {
   restoring: "Restoring the reviewed snapshot…",
   restored: "Restore complete.",
   failed:
-    "The backup operation failed. Check the recovery key, file and storage configuration before retrying.",
+    "The backup operation failed. Check the backup password or recovery key, the file and the storage configuration before retrying.",
   "restored-cleanup-required":
     "Restore complete. The operator needs to clear the private staging area.",
   "cleanup-required": "The operator needs to check the private staging area.",
@@ -40,9 +53,15 @@ const steps: Partial<Record<BackupStatus["phase"], string>> = {
 };
 const failures: Record<NonNullable<BackupStatus["reason"]>, string> = {
   version:
-    "This installation can read Everything backup format 1. Check the file version.",
+    "This installation reads Everything backup formats 1 and 2. The file uses another format, possibly from a newer version.",
   integrity:
-    "The recovery key or the file could not be verified. Check both and retry.",
+    "The file’s contents couldn’t be verified. It may be incomplete or damaged, and for a recovery-key file the key may be wrong. Choose the complete file you downloaded, check its backup password or recovery key, then discard this attempt and try again.",
+  password:
+    "This file couldn’t be unlocked. Either the backup password is wrong or the file is damaged. Check the password, including spaces and capitals, and that you chose the complete file you downloaded. Then discard this attempt and try again.",
+  "password-required":
+    "This file is protected with a backup password. Discard this attempt and enter its backup password.",
+  "recovery-key-required":
+    "This file is protected with a recovery key. Discard this attempt and enter its recovery key.",
   space: "There is too little free space in the private staging area.",
   timeout: "The backup operation exceeded the installation’s time limit.",
   activation: "Restore failed. The installation completed its recovery check.",
@@ -61,10 +80,18 @@ function BackupLimits() {
     <details>
       <summary>Backup limits and compatibility</summary>
       <p>
-        Format 1 supports one encrypted file up to 64 GiB, with up to 128 GiB of
+        A backup is one encrypted file of up to 64 GiB, with up to 128 GiB of
         file data and 500,000 entries. The installation needs room for staging
         and a previous copy. Each protected storage phase has a 10-minute
         deadline.
+      </p>
+      <p>
+        A backup password protects the file with format 2, which this and later
+        versions of Everything can open. A recovery key uses format 1, which
+        earlier versions can also open. Opening the file is only the first
+        check: an installation still restores only snapshots its own database
+        and storage versions accept, so a snapshot from a newer release isn’t
+        promised to restore into an older one.
       </p>
       <p>
         Hosted app storage supports up to 100,000 content or image references
@@ -97,14 +124,47 @@ export function BackupSettings() {
   const [action, setAction] = useState<"export" | "import">();
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
-  const [key, setKey] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState<CredentialDraft>(emptyDraft());
   const [phrase, setPhrase] = useState("");
   const [file, setFile] = useState<File>();
+  const [fileState, setFileState] = useState<BackupFileState>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const operation = useRef<AbortController | null>(null);
+  const chosenFile = useRef<File | undefined>(undefined);
   const phase = typeof state === "object" ? state.phase : undefined;
+  const nextStepId = useId();
+
+  /** Secrets typed into the form never outlive the step that used them. */
+  function clearForm() {
+    setPassword("");
+    setDraft(emptyDraft());
+    setFile(undefined);
+    setFileState(undefined);
+    chosenFile.current = undefined;
+  }
+
+  /** The file's own format marker decides which credential the form asks for. */
+  async function chooseFile(next: File | undefined) {
+    chosenFile.current = next;
+    setFile(next);
+    setDraft(emptyDraft());
+    if (next && next.size > backupLimits.archiveBytes) {
+      setFileState("too-large");
+      return;
+    }
+    setFileState(next ? "reading" : undefined);
+    if (!next) return;
+    let format: BackupFileState;
+    try {
+      format = await readBackupFormat(next);
+    } catch {
+      format = "unreadable";
+    }
+    if (chosenFile.current !== next) return;
+    setFileState(format);
+    if (format === "recovery-key") setDraft(emptyDraft("recovery-key"));
+  }
 
   useEffect(() => () => operation.current?.abort(), []);
 
@@ -164,6 +224,17 @@ export function BackupSettings() {
   }
   async function send(...args: Parameters<typeof backupRequest>) {
     const res = await backupRequest(...args);
+    if (res.status === 400) {
+      const failure = (await res.json().catch(() => undefined)) as
+        { code?: unknown; message?: unknown } | undefined;
+      throw new Error(
+        typeof failure?.code === "string" &&
+          failure.code.startsWith("BACKUP_") &&
+          typeof failure.message === "string"
+          ? failure.message
+          : "The installation couldn’t accept this request. Reload Settings and try again.",
+      );
+    }
     if (res.status === 403)
       throw new Error(
         "Check your operator username and password and use the browser session that started this backup.",
@@ -191,14 +262,14 @@ export function BackupSettings() {
         {
           username: user,
           password,
-          recoveryKey: key,
+          ...credentialBody(draft),
           ...(mode === "import" ? { size: file!.size } : {}),
         },
         signal,
       );
       setPassword("");
-      setKey("");
-      setSaved(false);
+      setDraft(emptyDraft());
+      setFileState(undefined);
       setAction(undefined);
       setState(
         mode === "export"
@@ -226,11 +297,19 @@ export function BackupSettings() {
         await send("prepare", undefined, signal);
         setState({ phase: "checking" });
         setFile(undefined);
+        chosenFile.current = undefined;
       }
     });
   }
+  // While a request is in flight every field is locked, so the form can't show a value other
+  // than the one that was sent.
   const credentials = (
-    <>
+    <fieldset className="backup-choice" disabled={pending}>
+      <legend>Confirm it’s you</legend>
+      <p>
+        Enter the backup operator’s Everything sign-in. It’s separate from any
+        backup password.
+      </p>
       <label className="field">
         Operator username
         <input
@@ -248,8 +327,15 @@ export function BackupSettings() {
           onChange={(e) => setPassword(e.target.value)}
         />
       </label>
-    </>
+    </fieldset>
   );
+  const missing = [
+    ...(action === "export"
+      ? missingForExport(draft, password)
+      : missingForImport(draft, fileState)),
+    ...(user ? [] : ["your operator username"]),
+    ...(password ? [] : ["your operator password"]),
+  ];
   if (state === "unavailable")
     return (
       <div className="settings-status">
@@ -278,7 +364,7 @@ export function BackupSettings() {
       </p>
     );
   return (
-    <div className="settings-status">
+    <div className="settings-status backup-settings">
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -308,64 +394,36 @@ export function BackupSettings() {
           </p>
           <p>
             {action === "export"
-              ? "Save one encrypted file. Keep the recovery key somewhere separate so you can restore it later."
+              ? "Save one encrypted file. You’ll need its backup password or recovery key to restore it."
               : "Choose a backup from this or another installation. You’ll review the replacement before restoring it."}
           </p>
-          {action === "import" && (
-            <label className="field">
-              Backup file
-              <input
-                type="file"
-                accept=".evb,application/octet-stream"
-                onChange={(e) => setFile(e.target.files?.[0])}
-              />
-            </label>
-          )}
-          <label className="field">
-            Recovery key
-            <input
-              type={action === "import" ? "password" : "text"}
-              spellCheck={false}
-              autoComplete="off"
-              value={key}
-              onChange={(e) => {
-                setKey(e.target.value);
-                setSaved(false);
-              }}
+          {action === "export" ? (
+            <ExportProtection
+              draft={draft}
+              onChange={setDraft}
+              disabled={pending}
             />
-          </label>
-          {action === "export" && (
-            <>
-              <Button
-                variant="light"
-                disabled={pending}
-                onClick={() => {
-                  setKey(generateRecoveryKey());
-                  setSaved(false);
-                }}
-              >
-                Generate recovery key
-              </Button>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={saved}
-                  onChange={(e) => setSaved(e.target.checked)}
-                />{" "}
-                I saved the recovery key separately.
-              </label>
-            </>
+          ) : (
+            <ImportCredential
+              draft={draft}
+              onChange={setDraft}
+              disabled={pending}
+              file={fileState}
+              onFile={(next) => void chooseFile(next)}
+            />
           )}
           {credentials}
+          <p id={nextStepId}>
+            {missing.length
+              ? stillNeeded(missing)
+              : action === "export"
+                ? "Ready. Preparing the download saves a snapshot of this installation."
+                : "Ready. Checking uploads the file and verifies it before anything changes."}
+          </p>
           <div>
             <Button
-              disabled={
-                pending ||
-                !user ||
-                !password ||
-                !/^[A-Za-z0-9_-]{43}$/.test(key) ||
-                (action === "export" ? !saved : !file)
-              }
+              disabled={pending || missing.length > 0}
+              aria-describedby={nextStepId}
               onClick={start}
             >
               {action === "export" ? "Prepare download" : "Check backup"}
@@ -375,10 +433,7 @@ export function BackupSettings() {
               disabled={pending}
               onClick={() => {
                 setAction(undefined);
-                setPassword("");
-                setKey("");
-                setSaved(false);
-                setFile(undefined);
+                clearForm();
               }}
             >
               Cancel
@@ -409,7 +464,12 @@ export function BackupSettings() {
       )}
       {state && phase === "download" && (
         <form method="post" action="/v1/settings/backup/download">
-          <p>Your encrypted backup is ready.</p>
+          <p>
+            Your encrypted backup is ready.{" "}
+            {state.protection === "password"
+              ? "Restoring it needs the backup password you chose."
+              : "Restoring it needs the recovery key you saved."}
+          </p>
           <Button type="submit">Download backup</Button>
         </form>
       )}
@@ -422,7 +482,10 @@ export function BackupSettings() {
           </p>
           <table>
             <caption>
-              Replacement inventory · format {state.inventory.version}
+              Replacement inventory ·{" "}
+              {state.protection === "password"
+                ? "unlocked with its backup password"
+                : "unlocked with its recovery key"}
             </caption>
             <thead>
               <tr>
@@ -463,6 +526,7 @@ export function BackupSettings() {
             Type REPLACE to confirm
             <input
               value={phrase}
+              disabled={pending}
               autoComplete="off"
               onChange={(e) => setPhrase(e.target.value)}
             />
@@ -514,7 +578,7 @@ export function BackupSettings() {
                 );
               }
               setPending(false);
-              setPassword("");
+              clearForm();
               setPhrase("");
             }}
           >

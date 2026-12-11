@@ -32,6 +32,39 @@ export class BackupStateChanged extends ApplicationError {
   }
 }
 
+/** The shared password rules, checked after Unicode NFC normalization. */
+export class BackupPasswordRejected extends ApplicationError {
+  constructor() {
+    super(
+      400,
+      "BACKUP_PASSWORD_INVALID",
+      "Use a backup password of 12 to 256 characters without line breaks or other control characters.",
+    );
+  }
+}
+
+/** A portable file must not become an offline guessing target for the operator's sign-in. */
+export class BackupPasswordReused extends ApplicationError {
+  constructor() {
+    super(
+      400,
+      "BACKUP_PASSWORD_REUSED",
+      "Choose a backup password that’s different from your sign-in password.",
+    );
+  }
+}
+
+/** The helper refused a request the gateway accepted, for example during a mixed-version upgrade. */
+export class BackupRequestRejected extends ApplicationError {
+  constructor() {
+    super(
+      400,
+      "BACKUP_REQUEST_REJECTED",
+      "This installation’s backup service didn’t accept the request. Reload Settings and try again after any upgrade finishes.",
+    );
+  }
+}
+
 export class BackupSpaceRequired extends ApplicationError {
   constructor() {
     super(
