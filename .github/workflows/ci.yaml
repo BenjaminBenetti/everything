@@ -64,15 +64,16 @@ jobs:
         with:
           go-version: 1.25.x
           cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm build
+      # The synthetic restore driver imports the built provider contracts from this workspace.
       - name: Backup archive and restore tests
         working-directory: services/backup
         env:
           GOTOOLCHAIN: local
           GOPROXY: "off"
         run: go test -count=1 ./...
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm build
       - run: pnpm test
       # The jobs migration and repository against the disposable database: the test must run, not
       # skip, and exactly one test must pass.
