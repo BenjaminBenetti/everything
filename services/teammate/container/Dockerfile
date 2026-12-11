@@ -42,7 +42,7 @@ RUN --mount=type=secret,id=proxy_ca \
 
 # The teammate's development environment, which also runs the workspace API.
 FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0
-# DSA-6681-1: both Chromium packages must include the Debian trixie security fix.
+# DSA-6705-1: both Chromium packages must include the Debian trixie security fix.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       # Init that reaps commands' orphaned processes.
       tini \
@@ -60,7 +60,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
            && printf '%s: %s %s\n' "$package" "$status" "$version" \
            && [ "$status" = 'install ok installed' ] \
            && dpkg --validate-version "$version" \
-           && dpkg --compare-versions "$version" ge '156.0.8078.129-1~deb13u1' || exit 1; \
+           && dpkg --compare-versions "$version" ge '156.0.8078.149-1~deb13u1' || exit 1; \
        done \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=python /usr/local/ /usr/local/
