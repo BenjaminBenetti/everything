@@ -1,5 +1,8 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionFactory,
+  ModelRuntime,
+} from "@earendil-works/pi-coding-agent";
 import type {
   EffectiveModel,
   InferenceSelection,
@@ -26,6 +29,8 @@ export interface RuntimeModelCatalog {
 /** An isolated Pi model runtime containing one owner's explicit selection. */
 export interface InferenceRuntime {
   readonly info?: EffectiveModel | undefined;
+  /** Identify each session's compaction requests to the owner-scoped provider stream. */
+  readonly compactionExtension: ExtensionFactory;
   readonly models: ModelRuntime;
   readonly model: Model<Api> & {
     readonly resolution?: EffectiveModel | undefined;

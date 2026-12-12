@@ -10,7 +10,10 @@ import { streamSimple as anthropicStream } from "@earendil-works/pi-ai/api/anthr
 import { streamSimple as responsesStream } from "@earendil-works/pi-ai/api/openai-responses";
 import { streamSimple as completionsStream } from "@earendil-works/pi-ai/api/openai-completions";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { InferenceSelection } from "@everything/provider-contracts/inference";
+import {
+  inferenceEfforts,
+  type InferenceSelection,
+} from "@everything/provider-contracts/inference";
 import type { ProviderAccess } from "../../provider/interface/provider-access.js";
 import type { ProviderModels } from "../../provider/interface/provider-models.js";
 import { providerFetch } from "../../provider/adapter/provider-fetch.js";
@@ -33,19 +36,28 @@ import { observeProviderRequests } from "../../telemetry/adapter/provider-reques
 import { promptDiagnostics } from "../../telemetry/service/prompt-diagnostics.js";
 
 /**
- * The effort a request asks for, kept only when the model reports it. A teammate's own effort was
- * validated against the same levels; an internal caller's fixed level, such as a background
- * summary's `minimal`, is left out where the model doesn't report it, so the request runs at the
- * provider's default. Pi would otherwise send its nearest level, or switch Claude to token-budget
- * thinking and raise the caller's output cap to make room for it.
+ * Use the requested effort when the model offers it. Only compaction can substitute a lower
+ * offered level. Other callers include background update summaries with their own effort policy.
  */
-function reportedEffort(
+function requestEffort(
   model: Model<Api>,
   effort: ThinkingLevel | undefined,
+  compacting: boolean,
 ): ThinkingLevel | undefined {
-  return effort && getSupportedThinkingLevels(model).includes(effort)
-    ? effort
-    : undefined;
+  if (!effort) return undefined;
+  const offered = getSupportedThinkingLevels(model);
+  if (!compacting) return offered.includes(effort) ? effort : undefined;
+
+  // Pi represents Off and provider-default by omitting reasoning. Its transports apply the
+  // advertised Off mapping when present. Passing an unsupported level could clamp back up to High.
+  const ceiling = Math.min(
+    inferenceEfforts.indexOf(effort),
+    inferenceEfforts.indexOf("medium"),
+  );
+  return inferenceEfforts.findLast(
+    (level, index): level is ThinkingLevel =>
+      level !== "off" && index <= ceiling && offered.includes(level),
+  );
 }
 
 /** Adapt owner-scoped connections to Pi without writing decrypted credentials to workspace files. */
@@ -107,6 +119,9 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
       allowModelNetwork: false,
       refreshOnCreate: false,
     });
+    // Pi 1.1.0 passes the session_before_compact signal to the history and split-turn prefix
+    // requests, including retries. Other sessions sharing this runtime have their own signals.
+    const compactions = new WeakSet<AbortSignal>();
     models.registerProvider(model.provider, {
       api: model.api,
       baseUrl,
@@ -142,9 +157,13 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
             },
           );
           const speed = protocol && new SpeedRequest(protocol, requested);
-          const { reasoning: _requested, ...streamOptions } =
+          const { reasoning, ...streamOptions } =
             (speed ? speed.options(options) : options) ?? {};
-          const effort = reportedEffort(selected, options?.reasoning);
+          const effort = requestEffort(
+            selected,
+            reasoning,
+            options?.signal !== undefined && compactions.has(options.signal),
+          );
           const requestOptions = {
             ...streamOptions,
             ...(effort ? { reasoning: effort } : {}),
@@ -176,6 +195,11 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
     // Pi checks availability before opening a session; request authentication is resolved above.
     await models.setRuntimeApiKey(model.provider, "owner-scoped-connection");
     return {
+      compactionExtension(pi) {
+        pi.on("session_before_compact", ({ signal }) => {
+          compactions.add(signal);
+        });
+      },
       models,
       model: {
         ...models.getModel(model.provider, model.id)!,
