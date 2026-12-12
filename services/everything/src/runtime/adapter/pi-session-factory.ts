@@ -5,6 +5,7 @@ import {
   createMcpExtension,
   createToolSearchExtension,
   DefaultResourceLoader,
+  type ExtensionFactory,
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -174,7 +175,7 @@ export class PiSessionFactory implements AgentSessionFactory {
   private async openSession(
     agent: AgentDefinition,
     directories: AgentDirectories,
-    { models, model }: InferenceRuntime,
+    { models, model, compactionExtension }: InferenceRuntime,
     sessionManager: SessionManager,
     messaging: SessionForkOperations,
     sendMessage: MessageDelivery,
@@ -188,6 +189,7 @@ export class PiSessionFactory implements AgentSessionFactory {
       agent,
       directories,
       settingsManager,
+      compactionExtension,
       parentId === undefined
         ? undefined
         : { id: sessionManager.getSessionId(), parentId },
@@ -282,6 +284,7 @@ export class PiSessionFactory implements AgentSessionFactory {
     agent: AgentDefinition,
     { cwd, agentDir }: AgentDirectories,
     settingsManager: SettingsManager,
+    compactionExtension: ExtensionFactory,
     fork?: { id: string; parentId: string },
   ): Promise<DefaultResourceLoader> {
     const resourceLoader = new DefaultResourceLoader({
@@ -290,6 +293,11 @@ export class PiSessionFactory implements AgentSessionFactory {
       settingsManager,
       noExtensions: true,
       extensionFactories: [
+        {
+          name: "compaction-effort",
+          factory: compactionExtension,
+          hidden: true,
+        },
         {
           name: "mcp",
           // Teammates connect only the servers the harness registers, never an mcp.json.
