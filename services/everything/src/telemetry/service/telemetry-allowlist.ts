@@ -14,6 +14,7 @@ import {
   safeIdentifier,
   truncationMarker,
 } from "./telemetry-redactor.js";
+import { isSummaryEffort } from "./prompt-diagnostics.js";
 import { fitUtf8 } from "./text-budget.js";
 import { toolArgumentsPreview } from "./tool-arguments-preview.js";
 
@@ -174,6 +175,12 @@ const exportedAttributes: Readonly<Record<string, Sanitizer>> = {
   [telemetryAttributes.dbQueryText]: sqlStatement,
   [telemetryAttributes.dbStatement]: sqlStatement,
   [telemetryAttributes.promptSource]: promptSource,
+  [telemetryAttributes.effort]: (value) =>
+    isSummaryEffort(value) ? value : undefined,
+  [telemetryAttributes.maxOutputTokens]: (value) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value > 0
+      ? value
+      : undefined,
   [telemetryAttributes.reason]: identifier,
   [telemetryAttributes.tool]: identifier,
   [telemetryAttributes.urlFull]: url,

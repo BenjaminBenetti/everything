@@ -4,6 +4,7 @@ import {
   lazyStream,
   type Api,
   type Model,
+  type ProviderStreams,
   type ThinkingLevel,
 } from "@earendil-works/pi-ai";
 import { streamSimple as anthropicStream } from "@earendil-works/pi-ai/api/anthropic-messages";
@@ -31,6 +32,7 @@ import {
 } from "../../provider/error/provider-errors.js";
 import { requestedSpeed } from "../model/speed-support.js";
 import { speedProtocols } from "./speed-protocols.js";
+import { PiCompaction } from "./pi-compaction.js";
 import { SpeedRequest } from "./speed-request.js";
 import { observeProviderRequests } from "../../telemetry/adapter/provider-request-telemetry.js";
 import { promptDiagnostics } from "../../telemetry/service/prompt-diagnostics.js";
@@ -121,84 +123,99 @@ export class PiInferenceRuntimeFactory implements InferenceRuntimeFactory {
     });
     // Pi 1.1.0 passes the session_before_compact signal to the history and split-turn prefix
     // requests, including retries. Other sessions sharing this runtime have their own signals.
-    const compactions = new WeakSet<AbortSignal>();
+    const compactions = new WeakMap<AbortSignal, PiCompaction>();
+    /** Resolve only the saved owner's credentials, including renewed OAuth grants and disconnects. */
+    const request: ProviderStreams["streamSimple"] = (
+      selected,
+      context,
+      options,
+    ) =>
+      lazyStream(selected, async () => {
+        // Each model request's attempts and responses are diagnosed on their own.
+        promptDiagnostics()?.beginRequest();
+        const current = await this.connections.access(
+          ownerId,
+          selection.provider,
+        );
+        const key = bearerToken(selection.provider, current.credential);
+        const target = {
+          ...selected,
+          baseUrl: this.address(selection.provider, current.baseUrl),
+        };
+        /**
+         * Do not invent authentication for keyless local servers or follow credential-bearing
+         * redirects. Each attempt is timed for the owner's telemetry, without its contents.
+         */
+        const compacting =
+          options?.signal !== undefined && compactions.has(options.signal);
+        const transport: typeof fetch = observeProviderRequests(
+          (input, init) => {
+            const headers = new Headers(init?.headers);
+            if (!key) headers.delete("authorization");
+            return providerFetch(this.fetcher)(input, { ...init, headers });
+          },
+          {
+            ownerId,
+            provider: selection.provider,
+            model: selection.model,
+          },
+          !compacting,
+        );
+        const speed = protocol && new SpeedRequest(protocol, requested);
+        const { reasoning, ...streamOptions } =
+          (speed ? speed.options(options) : options) ?? {};
+        const effort = requestEffort(selected, reasoning, compacting);
+        const requestOptions = {
+          ...streamOptions,
+          ...(effort ? { reasoning: effort } : {}),
+          apiKey: key || "local",
+          fetch: speed ? speed.fetch(transport) : transport,
+        };
+        // The provider's transport, chosen once in the model catalog, decides the protocol.
+        const stream =
+          target.api === "anthropic-messages"
+            ? anthropicStream(
+                target as Model<"anthropic-messages">,
+                context,
+                requestOptions,
+              )
+            : target.api === "openai-responses"
+              ? responsesStream(
+                  { ...target, api: "openai-responses" },
+                  context,
+                  requestOptions,
+                )
+              : completionsStream(
+                  { ...target, api: "openai-completions" },
+                  context,
+                  requestOptions,
+                );
+        return speed ? speed.record(stream) : stream;
+      });
     models.registerProvider(model.provider, {
       api: model.api,
       baseUrl,
       models: [model],
-      /** Resolve only the saved owner's credentials, including renewed OAuth grants and disconnects. */
-      streamSimple: (selected, context, options) =>
-        lazyStream(selected, async () => {
-          // Each model request's attempts and responses are diagnosed on their own.
-          promptDiagnostics()?.beginRequest();
-          const current = await this.connections.access(
-            ownerId,
-            selection.provider,
-          );
-          const key = bearerToken(selection.provider, current.credential);
-          const target = {
-            ...selected,
-            baseUrl: this.address(selection.provider, current.baseUrl),
-          };
-          /**
-           * Do not invent authentication for keyless local servers or follow credential-bearing
-           * redirects. Each attempt is timed for the owner's telemetry, without its contents.
-           */
-          const transport: typeof fetch = observeProviderRequests(
-            (input, init) => {
-              const headers = new Headers(init?.headers);
-              if (!key) headers.delete("authorization");
-              return providerFetch(this.fetcher)(input, { ...init, headers });
-            },
-            {
-              ownerId,
-              provider: selection.provider,
-              model: selection.model,
-            },
-          );
-          const speed = protocol && new SpeedRequest(protocol, requested);
-          const { reasoning, ...streamOptions } =
-            (speed ? speed.options(options) : options) ?? {};
-          const effort = requestEffort(
-            selected,
-            reasoning,
-            options?.signal !== undefined && compactions.has(options.signal),
-          );
-          const requestOptions = {
-            ...streamOptions,
-            ...(effort ? { reasoning: effort } : {}),
-            apiKey: key || "local",
-            fetch: speed ? speed.fetch(transport) : transport,
-          };
-          // The provider's transport, chosen once in the model catalog, decides the protocol.
-          const stream =
-            target.api === "anthropic-messages"
-              ? anthropicStream(
-                  target as Model<"anthropic-messages">,
-                  context,
-                  requestOptions,
-                )
-              : target.api === "openai-responses"
-                ? responsesStream(
-                    { ...target, api: "openai-responses" },
-                    context,
-                    requestOptions,
-                  )
-                : completionsStream(
-                    { ...target, api: "openai-completions" },
-                    context,
-                    requestOptions,
-                  );
-          return speed ? speed.record(stream) : stream;
-        }),
+      streamSimple(selected, context, options) {
+        const compaction = options?.signal && compactions.get(options.signal);
+        return compaction && options
+          ? compaction.stream(request, selected, context, options)
+          : request(selected, context, options);
+      },
     });
     // Pi checks availability before opening a session; request authentication is resolved above.
     await models.setRuntimeApiKey(model.provider, "owner-scoped-connection");
     return {
       compactionExtension(pi) {
-        pi.on("session_before_compact", ({ signal }) => {
-          compactions.add(signal);
-        });
+        pi.on(
+          "session_before_compact",
+          ({ preparation, signal, customInstructions }) => {
+            compactions.set(
+              signal,
+              new PiCompaction(preparation, signal, customInstructions),
+            );
+          },
+        );
       },
       models,
       model: {

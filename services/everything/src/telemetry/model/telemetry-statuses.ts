@@ -11,6 +11,7 @@ export const telemetryStatuses = {
   /** A model request that failed, by its category. */
   modelFailed: (category: ModelFailureCategory) =>
     `Model request failed: ${category}`,
+  compactionLength: "Context summary reached its output token cap",
   compactionFailed: "Context compaction failed",
   /** A provider's error response, by its HTTP status. */
   httpFailed: (status: number) => `HTTP ${status}`,
@@ -23,6 +24,7 @@ const httpStatuses = Array.from({ length: 500 }, (_, index) => 100 + index);
 const fixedStatuses: ReadonlySet<string> = new Set([
   ...modelFailureCategories.map(telemetryStatuses.modelFailed),
   telemetryStatuses.compactionFailed,
+  telemetryStatuses.compactionLength,
   ...httpStatuses.map(telemetryStatuses.httpFailed),
 ]);
 

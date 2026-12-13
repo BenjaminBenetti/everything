@@ -16,6 +16,7 @@ export const modelFailureCategories = [
   "permission",
   "not_found",
   "context_length",
+  "compaction_output_limit",
   "request_too_large",
   "invalid_request",
   "content_filter",
