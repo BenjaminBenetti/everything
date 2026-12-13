@@ -32,6 +32,8 @@ export const telemetryAttributes = {
   stack: "everything.stack",
   retryAfter: "everything.retry_after",
   speed: "everything.speed",
+  effort: "everything.requested_effort",
+  maxOutputTokens: "everything.max_output_tokens",
   willRetry: "everything.will_retry",
   /** Set on records whose error text was left out because the installation does not record it. */
   textWithheld: "everything.text_withheld",

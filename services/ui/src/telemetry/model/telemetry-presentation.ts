@@ -61,6 +61,11 @@ const causes: Readonly<Record<string, CausePresentation>> = {
     nextStep:
       "Check the model and provider address in the teammate’s settings.",
   },
+  compaction_output_limit: {
+    summary:
+      "The summary reached its output token cap. Your teammate’s conversation history is saved.",
+    nextStep: null,
+  },
   context_length: {
     summary: "The conversation was longer than the model accepts.",
     nextStep:

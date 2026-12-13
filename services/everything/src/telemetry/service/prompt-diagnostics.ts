@@ -1,5 +1,50 @@
+import { inferenceEfforts } from "@everything/provider-contracts/inference";
 import { context, createContextKey, type Context } from "@opentelemetry/api";
 import type { ProviderResponseRecord } from "../model/model-failure.js";
+
+/** The effort value from a known transport, or the provider default when Pi omitted the field. */
+export function isSummaryEffort(value: unknown): value is string {
+  return (
+    value === "none" ||
+    value === "provider_default" ||
+    inferenceEfforts.some((level) => level === value)
+  );
+}
+
+/** Transport fields safe to keep on a compaction span or event. */
+interface SummaryRequestLimits {
+  effort?: string;
+  maxOutputTokens?: number;
+}
+
+/** Read only known scalar request options from Pi's final Responses, Completions or Messages payload. */
+export function summaryRequestLimits(payload: unknown): SummaryRequestLimits {
+  if (!payload || typeof payload !== "object") return {};
+  const body = payload as {
+    reasoning?: { effort?: unknown };
+    reasoning_effort?: unknown;
+    output_config?: { effort?: unknown };
+    max_output_tokens?: unknown;
+    max_completion_tokens?: unknown;
+    max_tokens?: unknown;
+  };
+  const effort =
+    body.reasoning?.effort ??
+    body.reasoning_effort ??
+    body.output_config?.effort;
+  const cap =
+    body.max_output_tokens ?? body.max_completion_tokens ?? body.max_tokens;
+  return {
+    ...(effort === undefined
+      ? { effort: "provider_default" }
+      : isSummaryEffort(effort)
+        ? { effort }
+        : {}),
+    ...(typeof cap === "number" && Number.isSafeInteger(cap) && cap > 0
+      ? { maxOutputTokens: cap }
+      : {}),
+  };
+}
 
 /** Where a prompt's provider responses are collected in OpenTelemetry's context. */
 const diagnosticsKey = createContextKey(
@@ -15,6 +60,10 @@ export class PromptDiagnostics {
   // ===========================================
   // State
   // ===========================================
+
+  /** Facts about the most recent native or chunk request and the most recent one truncated by the provider. */
+  summaryRequest: SummaryRequestLimits | undefined;
+  compactionLength: SummaryRequestLimits | undefined;
 
   private attemptCount = 0;
   private current: ProviderAttempt | undefined;

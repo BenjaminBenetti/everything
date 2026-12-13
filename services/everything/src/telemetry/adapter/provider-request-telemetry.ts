@@ -50,6 +50,7 @@ const errorMessageLimit = 300;
 export function observeProviderRequests(
   fetcher: typeof fetch,
   scope: TelemetryScope,
+  includeErrorDetail = true,
 ): typeof fetch {
   return async (input, init) => {
     let started: ReturnType<typeof startTelemetrySpan>;
@@ -79,12 +80,20 @@ export function observeProviderRequests(
       const aborted =
         init?.signal?.aborted === true ||
         (error instanceof Error && error.name === "AbortError");
-      failTelemetrySpan(span, error, aborted ? "cancelled" : "failure");
+      failTelemetrySpan(
+        span,
+        includeErrorDetail ? error : new Error("Summary request failed"),
+        aborted ? "cancelled" : "failure",
+      );
       span.end();
       throw error;
     }
     try {
-      const record = await responseRecord(response, attempt?.number ?? 1);
+      const record = await responseRecord(
+        response,
+        attempt?.number ?? 1,
+        includeErrorDetail,
+      );
       span.setAttributes({
         [attribute.httpStatus]: record.status,
         ...(record.requestId
@@ -138,6 +147,7 @@ function requestTarget(
 async function responseRecord(
   response: Response,
   attempt: number,
+  includeErrorDetail: boolean,
 ): Promise<ProviderResponseRecord> {
   const requestId = requestIdHeaders
     .map((name) => safeIdentifier(response.headers.get(name)))
@@ -151,7 +161,7 @@ async function responseRecord(
       ? { retryAfter }
       : {}),
   };
-  if (response.ok) return base;
+  if (response.ok || !includeErrorDetail) return base;
   const body = providerErrorBody(await boundedText(response));
   const errorType = safeIdentifier(body.code, 64);
   return {

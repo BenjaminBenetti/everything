@@ -9,6 +9,7 @@ import {
 import type { AgentSession as PiSession } from "@earendil-works/pi-coding-agent";
 import { speedReport } from "../model/speed-report.js";
 import type { ModelResponseOutcome } from "./model-request-retry.js";
+import type { ModelFailure } from "../../telemetry/model/model-failure.js";
 import { classifyModelFailure } from "../../telemetry/service/model-failure-classifier.js";
 import {
   PromptDiagnostics,
@@ -211,6 +212,8 @@ export class PiPromptTelemetry {
           break;
         }
         case "compaction_start":
+          prompt.diagnostics.summaryRequest = undefined;
+          prompt.diagnostics.compactionLength = undefined;
           prompt.compaction?.end();
           prompt.compaction = startTelemetrySpan(
             telemetrySpans.compaction,
@@ -258,7 +261,22 @@ export class PiPromptTelemetry {
   ): void {
     const span = prompt.compaction;
     prompt.compaction = undefined;
+    const length = prompt.diagnostics.compactionLength;
+    const request = prompt.diagnostics.summaryRequest;
+    const truncated = length !== undefined && length === request;
+    const observed =
+      event.errorMessage || event.aborted ? request : (length ?? request);
+    prompt.diagnostics.compactionLength = undefined;
+    prompt.diagnostics.summaryRequest = undefined;
+    const limits = {
+      ...(observed?.effort && { [attribute.effort]: observed.effort }),
+      ...(observed?.maxOutputTokens && {
+        [attribute.maxOutputTokens]: observed.maxOutputTokens,
+      }),
+    };
+    span?.setAttributes(limits);
     const attributes = {
+      ...limits,
       [attribute.reason]: event.reason,
       [attribute.willRetry]: event.willRetry,
     };
@@ -276,22 +294,35 @@ export class PiPromptTelemetry {
         span ? withSpan(prompt.context, span) : prompt.context,
       );
     } else if (event.errorMessage) {
-      const failure = classifyModelFailure({
-        stopReason: "error",
-        errorMessage: event.errorMessage,
-      });
+      const failure: ModelFailure = truncated
+        ? {
+            category: "compaction_output_limit",
+            retryable: false,
+            message: telemetryStatuses.compactionLength,
+          }
+        : classifyModelFailure({
+            stopReason: "error",
+            errorMessage: event.errorMessage,
+            ...(request &&
+              prompt.diagnostics.lastResponse && {
+                lastResponse: prompt.diagnostics.lastResponse,
+              }),
+          });
+      const status = truncated
+        ? telemetryStatuses.compactionLength
+        : telemetryStatuses.compactionFailed;
       span?.setStatus({
         code: SpanStatusCode.ERROR,
-        message: telemetryStatuses.compactionFailed,
+        message: status,
       });
       span?.setAttribute(attribute.outcome, "failure");
-      // Error text, exported only if the installation records it.
-      if (failure.message)
-        span?.setAttribute(attribute.message, failure.message);
+      // Summary requests can quote the entire source. Keep only fixed text for observed requests.
+      const message = request ? status : failure.message;
+      if (message) span?.setAttribute(attribute.message, message);
       recordTelemetryEvent(
         {
           name: telemetryEvents.compactionFailed,
-          title: "Context compaction failed",
+          title: status,
           type: "turn",
           severity: "error",
           outcome: "failure",
@@ -300,7 +331,7 @@ export class PiPromptTelemetry {
           ...(failure.httpStatus !== undefined
             ? { httpStatus: failure.httpStatus }
             : {}),
-          ...(failure.message ? { message: failure.message } : {}),
+          ...(message ? { message } : {}),
           attributes,
         },
         span ? withSpan(prompt.context, span) : prompt.context,
