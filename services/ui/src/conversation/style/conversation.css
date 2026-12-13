@@ -437,6 +437,7 @@
   color: var(--text-primary);
 }
 .chat-composer {
+  position: relative;
   border-color: var(--border-default);
   border-radius: 14px;
   padding: 16px;
@@ -482,6 +483,63 @@
 .chat-composer[data-dragging] {
   border-color: var(--border-active);
   background: var(--surface-selected);
+}
+
+/* ===========================================
+   Emoji suggestions above the composer
+   =========================================== */
+.chat-emoji-suggestions {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 10px);
+  left: 0;
+  width: min(100%, 320px);
+  max-height: min(
+    276px,
+    calc(var(--chat-viewport-height, 100dvh) - 100% - 96px)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  padding: 5px;
+  border: 1px solid var(--border-field);
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  box-shadow: 0 6px 20px var(--shadow-color);
+}
+.chat-emoji-suggestions [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  min-height: 40px;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.chat-emoji-suggestions [aria-hidden] {
+  flex: none;
+  width: 26px;
+  text-align: center;
+  font-size: 21px;
+  line-height: 1.2;
+}
+.chat-emoji-suggestions [aria-selected="false"]:hover {
+  background: var(--surface-subtle);
+}
+.chat-emoji-suggestions [aria-selected="true"] {
+  background: var(--surface-selected);
+  color: var(--text-selected);
+  font-weight: 550;
+}
+@media (pointer: coarse) {
+  .chat-emoji-suggestions [role="option"] {
+    min-height: 44px;
+    font-size: 15px;
+  }
 }
 
 /* ===========================================

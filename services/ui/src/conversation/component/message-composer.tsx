@@ -13,6 +13,8 @@ import { Button, IconButton } from "@everything/ui/button";
 import { InputSurface } from "@everything/ui/input-surface";
 import { messageTextMaxLength } from "@everything/conversation-contracts";
 import { useComposerSize } from "../hook/use-composer-size.js";
+import { useEmojiAutocomplete } from "../hook/use-emoji-autocomplete.js";
+import { EmojiSuggestions, emojiListId } from "./emoji-suggestions.js";
 import {
   committedDraft,
   composerReducer,
@@ -68,6 +70,20 @@ export function MessageComposer({
     dispatch,
     disabled,
   });
+  const emoji = useEmojiAutocomplete(
+    field,
+    draft,
+    !disabled && voice.phase === "idle",
+    (input, composing) =>
+      dispatch({
+        type: "edit",
+        value: input.value,
+        caret: input.selectionEnd,
+        // The draft this change was typed against, which a dictation may have changed since.
+        base: draft,
+        composing,
+      }),
+  );
   const attachments = useAttachmentDrafts(agentId);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -101,6 +117,7 @@ export function MessageComposer({
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (!canSend) return;
+    emoji.dismiss();
     // A recording made for this draft is no longer wanted once the draft is sent; cancelling takes
     // its provisional words out of the draft.
     dictation.cancel();
@@ -118,16 +135,12 @@ export function MessageComposer({
     }
   }
 
-  /** Enter sends, Shift+Enter inserts a line, and IME composition never submits. */
+  /** Let dictation and autocomplete handle their keys before Enter can send a message. */
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
-    if (dictation.keyDown(event)) return;
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      !event.nativeEvent.isComposing
-    ) {
+    if (dictation.keyDown(event) || emoji.keyDown(event)) return;
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (canSend) event.currentTarget.form?.requestSubmit();
+      if (canSend && !event.repeat) event.currentTarget.form?.requestSubmit();
     }
   }
 
@@ -136,6 +149,7 @@ export function MessageComposer({
     const pasted = [...event.clipboardData.files];
     if (!pasted.length || disabled) return;
     event.preventDefault();
+    emoji.dismiss();
     attachments.add(pasted);
   }
 
@@ -159,6 +173,7 @@ export function MessageComposer({
         if (disabled || !carriesFiles(event)) return;
         event.preventDefault();
         setDragging(false);
+        emoji.dismiss();
         attachments.add([...event.dataTransfer.files]);
       }}
     >
@@ -186,36 +201,53 @@ export function MessageComposer({
         ref={field}
         rows={1}
         value={draft}
-        onChange={(event) =>
-          dispatch({
-            type: "edit",
-            value: event.target.value,
-            caret: event.target.selectionEnd,
-            // The draft this change was typed against, which a dictation may have changed since.
-            base: draft,
-            composing: (event.nativeEvent as InputEvent).isComposing ?? false,
-          })
-        }
+        onChange={emoji.change}
         onKeyDown={keyDown}
         onPaste={paste}
         onKeyUp={dictation.keyUp}
-        onSelect={dictation.select}
-        onBlur={dictation.blur}
-        onCompositionStart={dictation.compositionStart}
-        onCompositionEnd={dictation.compositionEnd}
+        onSelect={(event) => {
+          dictation.select(event);
+          emoji.select(event.currentTarget);
+        }}
+        onBlur={(event) => {
+          dictation.blur(event);
+          emoji.dismiss();
+        }}
+        onCompositionStart={() => {
+          dictation.compositionStart();
+          emoji.compositionStart();
+        }}
+        onCompositionEnd={() => {
+          dictation.compositionEnd();
+          emoji.compositionEnd();
+        }}
         onPointerDown={dictation.interrupt}
         maxLength={messageTextMaxLength}
         disabled={disabled}
         placeholder={`Message ${name}…`}
+        aria-autocomplete="list"
+        aria-controls={emoji.menu ? emojiListId : undefined}
+        aria-activedescendant={
+          emoji.menu ? `${emojiListId}-${emoji.menu.active}` : undefined
+        }
         aria-describedby={
           dictation.offered
             ? `composer-help composer-attachment-status ${voiceStatusId}`
             : "composer-help composer-attachment-status"
         }
       />
+      {emoji.menu && (
+        <EmojiSuggestions
+          choices={emoji.menu.choices}
+          active={emoji.menu.active}
+          onChoose={emoji.choose}
+        />
+      )}
       <div className="chat-composer-actions">
         <p id="composer-help">
-          Enter to send · Shift+Enter for a new line
+          {emoji.menu
+            ? "↑↓ to choose · Enter or Tab to insert · Esc to dismiss"
+            : "Enter to send · Shift+Enter for a new line"}
           {dictation.holdEnabled && (
             // The microphone button is the only visible voice control.
             <span className="sr-only">
