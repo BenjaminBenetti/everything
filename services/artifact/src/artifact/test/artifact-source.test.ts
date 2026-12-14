@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultDeploymentSettings } from "@everything/artifact-contracts";
 import { ArtifactLock } from "../service/artifact-lock.js";
 import { ArtifactLookup } from "../service/artifact-lookup.js";
 import { ArtifactService } from "../service/artifact-service.js";
@@ -74,12 +75,7 @@ function fixture() {
         author: ada,
         build,
         imageDigest: `sha256:${"0".repeat(64)}`,
-        port: 8080,
-        env: {},
-        database: false,
-        capabilities: [],
-        diskGi: null,
-        healthPath: null,
+        ...defaultDeploymentSettings,
       }),
   };
 }

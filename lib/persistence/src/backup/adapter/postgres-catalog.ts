@@ -36,6 +36,12 @@ export interface CatalogPolicy {
   };
   /** Tables a service creates only once it adopts a feature, not when it starts. */
   deferred?: DeferredLayout;
+  /** Also accept the exact archive layout before the last regular migration added defaulted columns. */
+  columnAddition?: {
+    migration: string;
+    table: string;
+    columns: readonly string[];
+  };
 }
 
 /**
@@ -236,11 +242,11 @@ export class PostgresCatalog {
         const meta = records(join(directory, "catalog"));
         try {
           const record = await meta.next();
-          if (
-            record.done ||
-            record.value !== JSON.stringify(state.header(archive))
-          )
-            throw new Error("Incompatible database catalog.");
+          if (record.done) throw new Error("Incompatible database catalog.");
+          const schema = this.archiveSchema(
+            record.value,
+            state.header(archive),
+          );
           const names = [
             ...this.layoutTables(state.live).map((t) => t.name),
             ...this.policy.exclude,
@@ -286,8 +292,8 @@ export class PostgresCatalog {
                 throw new Error("Expected an empty shadow database.");
             }
           }
-          for (const table of this.layoutTables(archive)) {
-            const columns = this.columns(table);
+          for (const [index, table] of this.layoutTables(archive).entries()) {
+            const columns = schema[index]!.columns;
             const names = columns.map(identifier);
             const selected = names.map((n) => "r." + n);
             const args: string[] = [];
@@ -369,6 +375,37 @@ export class PostgresCatalog {
       action,
     );
     return vote;
+  }
+
+  /**
+   * Match the entire header against locally derived schemas. Older rows must omit exactly the
+   * added columns, so INSERT uses the destination's defaults. Never take identifiers from a file.
+   */
+  private archiveSchema(record: string, current: Header): SchemaRecord[] {
+    if (record === JSON.stringify(current)) return current.schema;
+    const addition = this.policy.columnAddition;
+    const last = current.migrations.findLast(
+      (name) => name !== this.policy.deferred?.migration,
+    );
+    if (addition && last === addition.migration) {
+      const previous = structuredClone(current);
+      const table = previous.schema.find(
+        (entry) => entry.table === addition.table,
+      );
+      if (
+        table &&
+        addition.columns.every((name) => table.columns.includes(name))
+      ) {
+        table.columns = table.columns.filter(
+          (name) => !addition.columns.includes(name),
+        );
+        previous.migrations = previous.migrations.filter(
+          (name) => name !== addition.migration,
+        );
+        if (record === JSON.stringify(previous)) return previous.schema;
+      }
+    }
+    throw new Error("Incompatible database catalog.");
   }
 
   /** Preview uses transaction-local copies of the migrated tables. LIKE includes identity,

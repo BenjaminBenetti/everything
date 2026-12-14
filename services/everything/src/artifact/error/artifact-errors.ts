@@ -1,5 +1,13 @@
 import { ApplicationError } from "@everything/errors";
 
+/** A teammate supplied invalid memory settings before the app was deployed. */
+export class InvalidAppMemoryError extends ApplicationError {
+  /** Tell the teammate which setting to change. */
+  constructor(problem: string) {
+    super(400, "INVALID_APP_MEMORY", problem);
+  }
+}
+
 /** The app service answered with a failure; its message is written for teammates and users. */
 export class ArtifactRequestFailure extends Error {
   /** Keep the app service's status and code for callers that map them. */

@@ -18,6 +18,7 @@ import { AppCapabilities1792281600000 } from "../migration/1792281600000-app-cap
 import { AppApiKeys1792368000000 } from "../migration/1792368000000-app-api-keys.js";
 import { AppCredentials1792627200000 } from "../migration/1792627200000-app-credentials.js";
 import { CredentialValues1792713600000 } from "../migration/1792713600000-credential-values.js";
+import { DeploymentMemory1797206400000 } from "../migration/1797206400000-deployment-memory.js";
 import {
   CredentialBindingEntity,
   CredentialGenerationEntity,
@@ -79,6 +80,7 @@ export function createArtifactDatabase(
       AppVisibility1792454400000,
       AppCredentials1792627200000,
       CredentialValues1792713600000,
+      DeploymentMemory1797206400000,
     ],
     migrationsTableName: "artifact_migrations",
     migrationsTransactionMode: "all",

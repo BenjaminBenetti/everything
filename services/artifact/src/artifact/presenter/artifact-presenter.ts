@@ -96,6 +96,8 @@ export function representDetails(
         author: history.deployment.author,
         build: history.deployment.build,
         port: history.deployment.port,
+        memoryRequestMi: history.deployment.memoryRequestMi,
+        memoryLimitMi: history.deployment.memoryLimitMi,
         env: history.deployment.env,
         database: history.deployment.database,
         capabilities: history.deployment.capabilities,

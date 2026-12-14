@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm, writeFile, open } from "node:fs/promises";
+import {
+  copyFile,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+  open,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { DataSource } from "typeorm";
+import { DataSource, EntitySchema } from "typeorm";
+import { PostgresDeploymentRepository } from "../../deployment/repository/postgres-deployment-repository.js";
+import { DeploymentEntity } from "../../deployment/schema/deployment-entity.js";
+import { DeploymentMemory1797206400000 } from "../../persistence/migration/1797206400000-deployment-memory.js";
 import {
   records as recordFile,
   writeRecord,
@@ -178,7 +188,7 @@ async function adoptedSource(context: Parameters<typeof migratedDatabase>[0]) {
 }
 
 test(
-  "an installation that never adopted the table captures exactly the previous release's archive",
+  "an installation that never adopted the table captures exactly the base catalog",
   { skip },
   async (context) => {
     const next = await workspace(context);
@@ -191,7 +201,7 @@ test(
     const out = next();
     await releaseCatalog(source, false).capture(out);
     assert.deepEqual((await readdir(out)).sort(), baseFiles);
-    // The header the previous release wrote, built here from the database alone.
+    // The expected header, built here from the database alone.
     const columns = async (table: string) =>
       (
         (await source.query(
@@ -278,6 +288,38 @@ test(
   },
 );
 
+/** Capture the actual pre-memory schema with its matching TypeORM mapping and migration list. */
+async function captureBeforeMemory(
+  source: DataSource,
+  archive: string,
+  deferred: boolean,
+) {
+  await source.undoLastMigration();
+  if (deferred) await adopt(source);
+  const {
+    memoryRequestMi: _request,
+    memoryLimitMi: _limit,
+    ...columns
+  } = DeploymentEntity.options.columns;
+  const legacy = new DataSource({
+    ...source.options,
+    entities: Object.values(source.options.entities!).map((entity) =>
+      entity === DeploymentEntity
+        ? new EntitySchema({ ...DeploymentEntity.options, columns })
+        : entity,
+    ),
+    migrations: Object.values(source.options.migrations!).filter(
+      (migration) => migration !== DeploymentMemory1797206400000,
+    ),
+  });
+  await legacy.initialize();
+  try {
+    await releaseCatalog(legacy, false).capture(archive);
+  } finally {
+    await legacy.destroy();
+  }
+}
+
 /** A previous-release archive of one app with the Everything API. */
 async function previousArchive(
   context: Parameters<typeof migratedDatabase>[0],
@@ -287,7 +329,7 @@ async function previousArchive(
   const app = await old.records.app();
   await old.records.deploy(app, 1, ["everything-api"]);
   const archive = next();
-  await releaseCatalog(old.source, false).capture(archive);
+  await captureBeforeMemory(old.source, archive, false);
   return { app, archive };
 }
 
@@ -302,10 +344,98 @@ test(
     await preview(fresh.source, archive);
     await restore(fresh.source, archive, false);
     assert.deepEqual(await layout(fresh.source), before);
+    const deployment = await new PostgresDeploymentRepository(
+      fresh.source,
+    ).findByRelease(app, 1);
+    assert.deepEqual(
+      [deployment?.memoryRequestMi, deployment?.memoryLimitMi],
+      [128, 512],
+    );
     assert.equal(
       (await fresh.source.query("SELECT id FROM artifacts"))[0].id,
       app.artifactId,
     );
+  },
+);
+
+test(
+  "migration and restore default old releases, preserve new memory, and reject mixed rows",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const { source, records } = await migratedDatabase(
+      context,
+      operatorName("source"),
+    );
+    const app = await records.app();
+    await records.deploy(app, 1, []);
+    await records.deploy(app, 2, []);
+    const old = next();
+    await captureBeforeMemory(source, old, true);
+    assert.doesNotMatch(
+      await header(old),
+      /memory_request_mi|memory_limit_mi|DeploymentMemory/,
+    );
+    assert.match(await header(old), /AppApiClientBindings/);
+
+    const destination = await migratedDatabase(context, "artifact");
+    const history = async (db: DataSource) =>
+      (await new PostgresDeploymentRepository(db).list(app)).map(
+        ({ release, memoryRequestMi, memoryLimitMi }) => [
+          release,
+          memoryRequestMi,
+          memoryLimitMi,
+        ],
+      );
+    const defaults = [
+      [2, 128, 512],
+      [1, 128, 512],
+    ];
+    await preview(destination.source, old);
+    await restore(destination.source, old, true);
+    assert.deepEqual(await history(destination.source), defaults);
+    await source.runMigrations();
+    assert.deepEqual(await history(source), defaults);
+
+    for (const memory of [
+      { memoryRequestMi: 0, memoryLimitMi: 512 },
+      { memoryRequestMi: 513, memoryLimitMi: 512 },
+      { memoryRequestMi: 128, memoryLimitMi: 65537 },
+    ])
+      await assert.rejects(
+        records.deploy(app, 3, [], { memory }),
+        /artifact_deployments_memory_check/,
+      );
+
+    await records.deploy(app, 3, [], {
+      memory: { memoryRequestMi: 777, memoryLimitMi: 2048 },
+    });
+    const current = next();
+    await releaseCatalog(source, false).capture(current);
+    await preview(destination.source, current);
+    await restore(destination.source, current, true);
+    const expected = [[3, 777, 2048], ...defaults];
+    assert.deepEqual(await history(destination.source), expected);
+    assert.equal(
+      await new PostgresDeploymentRepository(destination.source).findByRelease(
+        { ...app, ownerId: "another" },
+        3,
+      ),
+      undefined,
+    );
+
+    // Both headers are recognized. Neither permits the other layout's deployment rows.
+    const rows = "artifact_deployments.rows";
+    const saved = next();
+    await copyFile(join(old, rows), saved);
+    await copyFile(join(current, rows), join(old, rows));
+    await copyFile(saved, join(current, rows));
+    for (const archive of [old, current])
+      await assert.rejects(
+        preview(destination.source, archive),
+        /row does not match its schema/,
+      );
+    assert.deepEqual(await history(destination.source), expected);
   },
 );
 

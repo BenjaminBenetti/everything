@@ -188,8 +188,14 @@ function podTemplate(
             capabilities: { drop: ["ALL"] },
           },
           resources: {
-            requests: { cpu: "50m", memory: "128Mi" },
-            limits: { cpu: "1", memory: "512Mi" },
+            requests: {
+              cpu: "50m",
+              memory: `${workload.settings.memoryRequestMi}Mi`,
+            },
+            limits: {
+              cpu: "1",
+              memory: `${workload.settings.memoryLimitMi}Mi`,
+            },
           },
           volumeMounts: mounts,
         },

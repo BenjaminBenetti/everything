@@ -7,8 +7,10 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import type { ProviderId } from "@everything/provider-contracts";
+import { artifactLimits } from "@everything/artifact-contracts";
 import type { InferenceSelection } from "@everything/provider-contracts/inference";
 import type { AgentDefinition } from "../../agent/model/agent.js";
+import { HttpArtifactGateway } from "../../artifact/adapter/http-artifact-gateway.js";
 import { ArtifactRequestFailure } from "../../artifact/error/artifact-errors.js";
 import type {
   ArtifactGateway,
@@ -283,6 +285,83 @@ test("ChatGPT tools say strict: false and keep their declared required fields, w
       reference ??= tools;
       assert.deepEqual(tools, reference, `${model} ${speed}`);
     }
+});
+
+test("deploy_app sends optional whole MiB counts unchanged and get_app returns the effective settings", async (context) => {
+  const requests: unknown[] = [];
+  const deployment = { memoryRequestMi: 192, memoryLimitMi: 1536 };
+  const gateway = new HttpArtifactGateway(
+    {
+      url: "http://apps.test",
+      hostUrl: "http://host.test",
+      publicAppsHostUrl: "http://public.test",
+    },
+    { token: async () => "test" },
+    async (url, init) => {
+      requests.push([String(url), init?.body && JSON.parse(String(init.body))]);
+      return Response.json({ deployment });
+    },
+  );
+  const workbench = new ArtifactWorkbench(gateway, noCredentialGrants);
+  const valid = [
+    { name: "deploy_app", input: { ...deployment, basedOn: 2 } },
+    { name: "deploy_app", input: { memoryLimitMi: 1536 } },
+    { name: "get_app", input: {} },
+  ];
+  const calls = [
+    ...valid,
+    ...["192", true, null, 1.5, 0, artifactLimits.memoryMi + 1].map(
+      (memoryRequestMi) => ({
+        name: "deploy_app",
+        input: { memoryRequestMi },
+      }),
+    ),
+  ];
+  for (const [index, { name, input }] of calls.entries()) {
+    const { session, bodies } = await teammate(
+      context,
+      { provider: "chatgpt", model: "gpt-6.2-sol", effort: "high" },
+      (number) =>
+        number === 1
+          ? responses({ name, json: JSON.stringify({ app: "game", ...input }) })
+          : responses(),
+      workbench,
+    );
+    await session.prompt("Check the app's memory");
+    const tool = sentTools(bodies[0]).find(
+      (tool) => tool.name === "deploy_app",
+    )!;
+    const schema = tool.parameters as {
+      required: string[];
+      properties: Record<string, Record<string, unknown>>;
+    };
+    assert.deepEqual(schema.required, ["app"]);
+    for (const [field, initial] of [
+      ["memoryRequestMi", 128],
+      ["memoryLimitMi", 512],
+    ] as const) {
+      const property = schema.properties[field]!;
+      assert.equal(property.type, "integer");
+      assert.equal(property.minimum, 1);
+      assert.equal(property.maximum, artifactLimits.memoryMi);
+      assert.match(String(property.description), new RegExp(`MiB.*${initial}`));
+    }
+    const output = (bodies[1]!.input as Record<string, unknown>[]).find(
+      (item) => item.type === "function_call_output",
+    );
+    if (index < valid.length)
+      assert.deepEqual(
+        JSON.parse(String(output?.output)).deployment,
+        deployment,
+      );
+    else assert.match(String(output?.output), /memoryRequestMi.*MiB/);
+  }
+  const url = "http://apps.test/internal/v1/owners/owner/artifacts/game";
+  assert.deepEqual(requests, [
+    [`${url}/deployments`, { ...deployment, basedOn: 2 }],
+    [`${url}/deployments`, { memoryLimitMi: 1536 }],
+    [url, undefined],
+  ]);
 });
 
 test("a checkout_app call naming a revision and a build reaches the apps service as sent, whose refusal returns to the model before anything is written", async (context) => {

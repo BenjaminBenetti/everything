@@ -33,6 +33,8 @@ export const artifactLimits = {
   envValueLength: 4096,
   /** Largest disk a dynamic artifact can request, in GiB. */
   diskGi: 50,
+  /** Maximum runtime memory per app container, in MiB. */
+  memoryMi: 64 * 1024,
   /** Longest path, with its query, that a view link or teammate pass may open inside an artifact. */
   viewPathLength: 2048,
 } as const;
@@ -138,8 +140,45 @@ export interface ArtifactBuildDetails extends ArtifactBuild {
   readonly log: string;
 }
 
+/** Memory for the running app container, in whole MiB. */
+export interface DeploymentMemory {
+  /** Memory Kubernetes accounts for when scheduling the pod. */
+  readonly memoryRequestMi: number;
+  /** Container memory ceiling, at least the request. */
+  readonly memoryLimitMi: number;
+}
+
+/** Check supplied values before coercion, and the effective pair when the live settings are known. */
+export function deploymentMemoryProblem(
+  input: Partial<DeploymentMemory>,
+  current?: DeploymentMemory,
+): string | undefined {
+  const {
+    memoryRequestMi = current?.memoryRequestMi,
+    memoryLimitMi = current?.memoryLimitMi,
+  } = input;
+  for (const [name, value] of Object.entries({
+    memoryRequestMi,
+    memoryLimitMi,
+  }))
+    if (
+      value !== undefined &&
+      (!Number.isSafeInteger(value) ||
+        value < 1 ||
+        value > artifactLimits.memoryMi)
+    )
+      return `${name} must be a whole number between 1 and ${artifactLimits.memoryMi} MiB.`;
+  if (
+    memoryRequestMi !== undefined &&
+    memoryLimitMi !== undefined &&
+    memoryRequestMi > memoryLimitMi
+  )
+    return `memoryRequestMi (${memoryRequestMi} MiB) cannot exceed memoryLimitMi (${memoryLimitMi} MiB).`;
+  return undefined;
+}
+
 /** Runtime settings of a dynamic artifact's deployment. */
-export interface ArtifactDeploymentSettings {
+export interface ArtifactDeploymentSettings extends DeploymentMemory {
   /** Port the container listens on; also passed to it as `PORT`. */
   readonly port: number;
   readonly env: Readonly<Record<string, string>>;
@@ -301,10 +340,9 @@ export interface StartBuildInput {
 
 /**
  * Make a build of a dynamic artifact live. Omitted settings keep the live deployment's values, or
- * the defaults for a first deployment: port 8080, no variables, no database, no disk, and no health
- * path. A null disk or health path removes it.
+ * the defaults for a first deployment. A null disk or health path removes it.
  */
-export interface DeployInput {
+export interface DeployInput extends Partial<DeploymentMemory> {
   /** Build number to deploy; the latest successful build when omitted. */
   readonly build?: number;
   readonly port?: number;
@@ -331,6 +369,8 @@ export interface DeployInput {
 /** Settings of a dynamic artifact's first deployment, where the request omits them. */
 export const defaultDeploymentSettings: ArtifactDeploymentSettings = {
   port: 8080,
+  memoryRequestMi: 128,
+  memoryLimitMi: 512,
   env: {},
   database: false,
   capabilities: [],

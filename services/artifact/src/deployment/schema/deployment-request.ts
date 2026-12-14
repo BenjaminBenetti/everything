@@ -9,11 +9,18 @@ import {
   credentialGrants,
 } from "../../credential/schema/credential-request.js";
 
+/** Memory is specified as a count of MiB, without a Kubernetes unit suffix. */
+const memoryMi = Type.Optional(
+  Type.Integer({ minimum: 1, maximum: artifactLimits.memoryMi }),
+);
+
 /** Request body deploying a build; omitted settings keep the live deployment's values. */
 export const deployBody = Type.Object(
   {
     build: Type.Optional(Type.Integer({ minimum: 1 })),
     port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+    memoryRequestMi: memoryMi,
+    memoryLimitMi: memoryMi,
     env: Type.Optional(
       Type.Record(
         Type.String({ pattern: environmentNamePattern }),

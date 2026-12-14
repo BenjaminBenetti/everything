@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultDeploymentSettings } from "@everything/artifact-contracts";
 import type { CoreV1Api, V1Secret } from "@kubernetes/client-node";
 import { deploymentManifest } from "../../deployment/adapter/workload-manifests.js";
 import { KubernetesCredentialSecrets } from "../adapter/kubernetes-credential-secrets.js";
@@ -116,12 +117,8 @@ test("pods read credentials by reference to their version's Secret, never by val
       slug: "app",
       image: "registry/app@sha256:abc",
       settings: {
-        port: 8080,
+        ...defaultDeploymentSettings,
         env: { MODE: "demo", SHADOW: "plain" },
-        database: false,
-        capabilities: [],
-        diskGi: null,
-        healthPath: null,
       },
       release: 2,
       databaseFingerprint: null,

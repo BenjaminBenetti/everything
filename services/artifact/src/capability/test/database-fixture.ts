@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import type { DataSource } from "typeorm";
-import type { ArtifactCapability } from "@everything/artifact-contracts";
+import {
+  defaultDeploymentSettings,
+  type ArtifactCapability,
+  type DeploymentMemory,
+} from "@everything/artifact-contracts";
 import { PostgresArtifactRepository } from "../../artifact/repository/postgres-artifact-repository.js";
 import { PostgresReleaseStore } from "../../deployment/repository/postgres-release-store.js";
 import { createArtifactDatabase } from "../../persistence/factory/artifact-database.js";
@@ -114,7 +118,11 @@ export function records(source: DataSource) {
       scope: { ownerId: string; artifactId: string },
       release: number,
       capabilities: readonly ArtifactCapability[],
-      options: { running?: boolean; revokeAppApiClient?: boolean } = {},
+      options: {
+        running?: boolean;
+        revokeAppApiClient?: boolean;
+        memory?: DeploymentMemory;
+      } = {},
     ) =>
       releases.commit(scope, {
         grants: undefined,
@@ -127,12 +135,9 @@ export function records(source: DataSource) {
           author,
           build: 1,
           imageDigest: `sha256:${"a".repeat(64)}`,
-          port: 8080,
-          env: {},
-          database: false,
+          ...defaultDeploymentSettings,
+          ...options.memory,
           capabilities,
-          diskGi: null,
-          healthPath: null,
         },
         changes: {
           release,

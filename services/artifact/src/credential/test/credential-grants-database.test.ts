@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { defaultDeploymentSettings } from "@everything/artifact-contracts";
 import pg from "pg";
 import type { DataSource } from "typeorm";
 import { PostgresArtifactRepository } from "../../artifact/repository/postgres-artifact-repository.js";
@@ -362,12 +363,8 @@ test(
       author,
       build: 1,
       imageDigest: `sha256:${"a".repeat(64)}`,
-      port: 8080,
+      ...defaultDeploymentSettings,
       env,
-      database: false,
-      capabilities: [] as const,
-      diskGi: null,
-      healthPath: null,
     });
     await releases.commit(scope, {
       grants: undefined,

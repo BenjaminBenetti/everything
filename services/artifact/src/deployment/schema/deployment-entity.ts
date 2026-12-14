@@ -1,4 +1,5 @@
 import { EntitySchema } from "typeorm";
+import { defaultDeploymentSettings } from "@everything/artifact-contracts";
 import { baseColumns } from "@everything/persistence/schema";
 import type { DeploymentRecord } from "../model/deployment.js";
 
@@ -16,6 +17,16 @@ export const DeploymentEntity = new EntitySchema<DeploymentRecord>({
     build: { type: "integer" },
     imageDigest: { name: "image_digest", type: "text" },
     port: { type: "integer" },
+    memoryRequestMi: {
+      name: "memory_request_mi",
+      type: "integer",
+      default: defaultDeploymentSettings.memoryRequestMi,
+    },
+    memoryLimitMi: {
+      name: "memory_limit_mi",
+      type: "integer",
+      default: defaultDeploymentSettings.memoryLimitMi,
+    },
     env: { type: "jsonb" },
     database: { type: "boolean" },
     capabilities: { type: "jsonb", default: () => "'[]'::jsonb" },
