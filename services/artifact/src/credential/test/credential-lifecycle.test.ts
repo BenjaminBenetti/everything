@@ -20,6 +20,7 @@ import {
   owner,
 } from "../../artifact/test/artifact-fixture.js";
 import { DeploymentService } from "../../deployment/service/deployment-service.js";
+import { deploymentManifest } from "../../deployment/adapter/workload-manifests.js";
 import { WorkloadReconciler } from "../../deployment/service/workload-reconciler.js";
 import {
   CredentialChangedError,
@@ -251,6 +252,96 @@ function platformRecords(context: Awaited<ReturnType<typeof world>>): string {
     context.cluster.pods.map(({ environment: _environment, ...pod }) => pod),
   ]);
 }
+
+test("memory follows the live release across builds, restarts, and reconciliation", async () => {
+  const { deploy, deployments, cluster, lifecycle, reconciler } = await world();
+  await deploy.deploy(owner, ada, "planner", {
+    build: 1,
+    memoryRequestMi: 64,
+    memoryLimitMi: 96,
+  });
+  await deploy.deploy(owner, ada, "planner", {
+    build: 2,
+    memoryLimitMi: 1536,
+    basedOn: 1,
+  });
+  await deploy.deploy(owner, ada, "planner", {
+    build: 1,
+    memoryRequestMi: 1024,
+  });
+  await deploy.deploy(owner, ada, "planner", { build: 2 });
+  assert.deepEqual(
+    deployments.records.map(({ build, memoryRequestMi, memoryLimitMi }) => [
+      build,
+      memoryRequestMi,
+      memoryLimitMi,
+    ]),
+    [
+      [1, 64, 96],
+      [2, 64, 1536],
+      [1, 1024, 1536],
+      [2, 1024, 1536],
+    ],
+  );
+  await lifecycle.stop(owner, ada, "planner");
+  await lifecycle.start(owner, ada, "planner");
+  await reconciler.reconcileAll();
+  assert.deepEqual(
+    cluster.applied.map((workload) => {
+      const manifest = deploymentManifest(workload, {
+        namespace: "apps",
+        storageClassName: "",
+        pullSecret: "pull",
+      });
+      const resources = manifest.spec!.template.spec!.containers[0]!.resources!;
+      return [resources.requests!.memory, resources.limits!.memory];
+    }),
+    [
+      ["64Mi", "96Mi"],
+      ["64Mi", "1536Mi"],
+      ["1024Mi", "1536Mi"],
+      ["1024Mi", "1536Mi"],
+      ["1024Mi", "1536Mi"],
+      ["1024Mi", "1536Mi"],
+    ],
+  );
+});
+
+test("a conflict with inherited memory is refused before touching credentials or the running app", async (t) => {
+  const context = await world();
+  await context.deploy.deploy(owner, ada, "planner", {
+    memoryRequestMi: 768,
+    memoryLimitMi: 1024,
+    capabilities: ["api-key"],
+  });
+  const before = platformRecords(context);
+  const store = t.mock.method(context.appCredentials, "store");
+  const current = t.mock.method(context.appCredentials, "current");
+  for (const input of [{ memoryLimitMi: 767 }, { memoryRequestMi: 1025 }]) {
+    for (const grants of [
+      { credentials: [grant(randomUUID(), "TOKEN")] },
+      {},
+    ]) {
+      await assert.rejects(
+        context.deploy.deploy(owner, ada, "planner", {
+          ...input,
+          ...grants,
+          capabilities: [],
+          basedOn: 1,
+        }),
+        {
+          code: "INVALID_DEPLOYMENT_MEMORY",
+          message: /memoryRequestMi .*memoryLimitMi/,
+        },
+      );
+    }
+  }
+  assert.equal(store.mock.callCount(), 0);
+  assert.equal(current.mock.callCount(), 0);
+  assert.deepEqual(context.releases.revokedKeys, []);
+  assert.deepEqual(context.cluster.stops, []);
+  assert.equal(platformRecords(context), before);
+});
 
 test("a deployed credential reaches the process exactly, through a versioned Secret and never the manifest or history", async () => {
   const context = await world();

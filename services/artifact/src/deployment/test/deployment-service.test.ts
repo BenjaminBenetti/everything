@@ -1,6 +1,12 @@
 import { ArtifactLifecycleService } from "../../artifact/service/artifact-lifecycle-service.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { artifactLimits } from "@everything/artifact-contracts";
+import { errorHandler } from "@everything/errors/fastify";
+import Fastify from "fastify";
+import { representDetails } from "../../artifact/presenter/artifact-presenter.js";
+import { strictRequestValidation } from "../../http/config/request-validation.js";
+import { deploymentController } from "../controller/deployment-controller.js";
 import { ArtifactLock } from "../../artifact/service/artifact-lock.js";
 import { ArtifactLookup } from "../../artifact/service/artifact-lookup.js";
 import {
@@ -87,10 +93,135 @@ test("a first deployment uses the defaults, runs the latest successful build, an
   assert.equal(deployment?.build, 1);
   assert.equal(deployment?.imageDigest, digest);
   assert.equal(deployment?.port, 8080);
+  assert.equal(deployment?.memoryRequestMi, 128);
+  assert.equal(deployment?.memoryLimitMi, 512);
   assert.equal(deployment?.database, false);
   assert.deepEqual(deployment?.capabilities, []);
   assert.equal(deployment?.diskGi, null);
   assert.equal(reconciled.length, 1);
+});
+
+test("each memory setting can first be supplied alone, including equality and the bounds", async () => {
+  for (const [input, expected] of [
+    [{ memoryRequestMi: 1 }, [1, 512]],
+    [{ memoryRequestMi: 512 }, [512, 512]],
+    [{ memoryLimitMi: 128 }, [128, 128]],
+    [
+      { memoryLimitMi: artifactLimits.memoryMi },
+      [128, artifactLimits.memoryMi],
+    ],
+  ] as const) {
+    const { service, deployments, scope } = await fixture();
+    await service.deploy(owner, ada, "app", input);
+    const first = await deployments.findByRelease(scope, 1);
+    assert.deepEqual([first?.memoryRequestMi, first?.memoryLimitMi], expected);
+  }
+});
+
+test("invalid memory never commits, prunes, or reconciles a release", async (t) => {
+  const { service, releases, deployments, reconciled } = await fixture();
+  const commit = t.mock.method(releases, "commit");
+  const prune = t.mock.method(deployments, "prune");
+  const invalid = { code: "INVALID_DEPLOYMENT_MEMORY", status: 400 };
+  for (const field of ["memoryRequestMi", "memoryLimitMi"]) {
+    for (const value of [
+      null,
+      true,
+      "256",
+      "1Gi",
+      0,
+      -1,
+      1.5,
+      NaN,
+      Infinity,
+      Number.MAX_SAFE_INTEGER + 1,
+      artifactLimits.memoryMi + 1,
+    ])
+      await assert.rejects(
+        service.deploy(owner, ada, "app", { [field]: value }),
+        invalid,
+      );
+  }
+  for (const input of [
+    { memoryRequestMi: 513 },
+    { memoryLimitMi: 127 },
+    { memoryRequestMi: 257, memoryLimitMi: 256 },
+  ])
+    await assert.rejects(service.deploy(owner, ada, "app", input), invalid);
+  assert.equal(commit.mock.callCount(), 0);
+  assert.equal(prune.mock.callCount(), 0);
+  assert.deepEqual(reconciled, []);
+});
+
+test("the deployment API rejects malformed memory and returns effective numbers on every release", async (t) => {
+  const { service, artifacts, deployments, reconciled } = await fixture();
+  const api = Fastify({ ajv: strictRequestValidation });
+  t.after(() => api.close());
+  api.setErrorHandler(errorHandler);
+  await deploymentController(api, service, {
+    /** Render the selected release using the same projection as get_app. */
+    async details(ownerId, id) {
+      const app = await new ArtifactLookup(artifacts).resolve(ownerId, id);
+      const deployment = await deployments.findByRelease(
+        { ownerId, artifactId: id },
+        app.release,
+      );
+      return representDetails(
+        app,
+        { deployment, revisions: [], builds: [] },
+        undefined,
+        { artifact: "http://apps.test", publicApps: "http://public.test" },
+        undefined,
+      );
+    },
+  });
+  const deploy = (payload: object) =>
+    api.inject({
+      method: "POST",
+      url: "/owners/owner/artifacts/app/deployments",
+      payload,
+      headers: {
+        "x-everything-actor-id": ada.id,
+        "x-everything-actor-name": ada.name,
+      },
+    });
+  for (const field of ["memoryRequestMi", "memoryLimitMi"]) {
+    for (const value of [
+      "256",
+      true,
+      null,
+      0,
+      -1,
+      1.5,
+      artifactLimits.memoryMi + 1,
+    ]) {
+      const response = await deploy({ [field]: value });
+      assert.equal(response.statusCode, 400);
+      assert.match(response.json().message, new RegExp(field));
+    }
+  }
+  assert.equal(reconciled.length, 0);
+  for (const [payload, expected] of [
+    [{}, [128, 512]],
+    [{ memoryRequestMi: 601, memoryLimitMi: 1234 }, [601, 1234]],
+    [{ memoryLimitMi: 601 }, [601, 601]],
+  ] as const) {
+    const response = await deploy(payload);
+    assert.equal(response.statusCode, 200);
+    const { deployment } = response.json();
+    assert.deepEqual(
+      [deployment.memoryRequestMi, deployment.memoryLimitMi],
+      expected,
+    );
+    assert.equal("imageDigest" in deployment, false);
+  }
+  const conflict = await deploy({ memoryLimitMi: 600 });
+  assert.equal(conflict.statusCode, 400);
+  assert.match(
+    conflict.json().message,
+    /memoryRequestMi.*601.*memoryLimitMi.*600/,
+  );
+  assert.equal(reconciled.length, 3);
 });
 
 test("later deployments keep omitted settings and replace given ones", async () => {

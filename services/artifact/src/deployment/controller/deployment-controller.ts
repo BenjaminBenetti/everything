@@ -1,10 +1,12 @@
 import type { FastifyInstance } from "fastify";
+import { deploymentMemoryProblem } from "@everything/artifact-contracts";
 import {
   artifactParams,
   type ArtifactParams,
 } from "../../artifact/schema/artifact-request.js";
 import type { ArtifactService } from "../../artifact/service/artifact-service.js";
 import { requestActor } from "../../http/handler/actor.js";
+import { InvalidDeploymentMemoryError } from "../error/deployment-errors.js";
 import {
   deployBody,
   logsQuery,
@@ -24,7 +26,14 @@ export async function deploymentController(
 ): Promise<void> {
   app.post<{ Params: ArtifactParams; Body: DeployBody }>(
     "/owners/:ownerId/artifacts/:artifact/deployments",
-    { schema: { params: artifactParams, body: deployBody } },
+    {
+      schema: { params: artifactParams, body: deployBody },
+      /** Name invalid settings before schema validation returns a generic request error. */
+      async preValidation(request) {
+        const problem = deploymentMemoryProblem(request.body ?? {});
+        if (problem) throw new InvalidDeploymentMemoryError(problem);
+      },
+    },
     async (request) => {
       const { ownerId, artifact } = request.params;
       const deployed = await deployments.deploy(

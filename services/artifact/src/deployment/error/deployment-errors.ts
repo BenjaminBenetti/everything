@@ -1,5 +1,13 @@
 import { ApplicationError } from "@everything/errors";
 
+/** The supplied memory settings cannot be used together or with the app's current settings. */
+export class InvalidDeploymentMemoryError extends ApplicationError {
+  /** Explain which memory setting needs to change. */
+  constructor(problem: string) {
+    super(400, "INVALID_DEPLOYMENT_MEMORY", problem);
+  }
+}
+
 /** A deployment tried to set a variable the app service sets itself. */
 export class ReservedVariableError extends ApplicationError {
   /** Name the reserved variable. */

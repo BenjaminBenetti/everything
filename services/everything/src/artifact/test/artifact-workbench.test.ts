@@ -246,6 +246,7 @@ test("deploying resolves named credentials among the owner's own, after reading 
       return {
         id: appId,
         credentialGeneration: 7,
+        deployment: { memoryRequestMi: 384, memoryLimitMi: 768 },
       } as unknown as ArtifactDetails;
     },
     deploy: async (actor: unknown, reference: string, input: unknown) => {
@@ -291,8 +292,23 @@ test("deploying resolves named credentials among the owner's own, after reading 
     shared: "/workspace/shared",
     privateDirectory: "/workspace/agent/.pi",
   };
+  await assert.rejects(
+    workbench.deploy(context, "bot", {
+      memoryLimitMi: 383,
+      credentials: [{ name: "slack", env: "SLACK_BOT_TOKEN" }],
+    }),
+    /memoryRequestMi.*memoryLimitMi/,
+  );
+  assert.deepEqual(
+    events,
+    ["generation"],
+    "invalid memory must not resolve credentials",
+  );
+  assert.deepEqual(deployed, []);
+  events.length = 0;
   const result = await workbench.deploy(context, "bot", {
     build: 2,
+    memoryLimitMi: 1024,
     credentials: [{ name: "slack", env: "SLACK_BOT_TOKEN" }],
   });
   // The generation is read before the grant is authorized, so a removal in between refuses it,
@@ -304,6 +320,7 @@ test("deploying resolves named credentials among the owner's own, after reading 
       appId,
       {
         build: 2,
+        memoryLimitMi: 1024,
         credentials: [
           {
             credentialId,

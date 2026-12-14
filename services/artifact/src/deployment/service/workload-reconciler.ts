@@ -116,6 +116,8 @@ export class WorkloadReconciler {
       image: `${this.pullHost}/${imageRepository(artifact.id)}@${deployment.imageDigest}`,
       settings: {
         port: deployment.port,
+        memoryRequestMi: deployment.memoryRequestMi,
+        memoryLimitMi: deployment.memoryLimitMi,
         env: deployment.env,
         database: deployment.database,
         capabilities: deployment.capabilities,

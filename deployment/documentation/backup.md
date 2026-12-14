@@ -48,6 +48,10 @@ The binding table exists only on installations that have given an app a scoped c
 
 A restore resumes Keycloak first, then apps, then Everything's ordinary process. A restored app waiting for its scoped client asks Everything which client protocol it accepts, and the saved-state host, which runs throughout the hold on the `backup-settings` Service, answers that constant while the ordinary process is stopped. Resuming leaves two kinds of app stopped instead of failing the restore: an app being deleted, which keeps its deletion record until deleting it again finishes, and an app whose new client must wait for one of the [adoption](foundation.md) checks, which the five-minute reconciliation starts once the installation is ready. Any other failure still fails the resume, and the restore retries it.
 
+### Dynamic app memory
+
+The app catalog saves each deployment's memory request and limit. Migration `1797206400000-deployment-memory` gives existing deployments a 128 MiB request and a 512 MiB limit. Restore accepts the exact preceding catalog with or without the scoped client table and applies those same defaults. A newer catalog must include both memory columns on every deployment. Releases predating this migration cannot read the new catalog.
+
 ### Rollback scope
 
 Each release's Settings backup reads only the database layout and migration history it knows, so rolling back is limited by every migration between the two releases, not only by scoped app clients. Scoped app clients' own limit, and the `revert` that removes it, are described in [foundation](foundation.md). Other limits are independent of it: for example, Everything's migrations `1793750400000-xai-provider` (v0.17.0) and `1793836800000-grok-provider` (Grok plan sign-in) run when Everything starts. A release from before a migration refuses to back up a database it has already run on (`Unsupported database migrations`), and can't restore archives taken after it. `revert` doesn't change that. Rolling back past such a migration needs its own procedure, and archives of a later release aren't promised to restore into an earlier one.

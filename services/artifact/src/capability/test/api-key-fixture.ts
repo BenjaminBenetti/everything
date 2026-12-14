@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { ArtifactCapability } from "@everything/artifact-contracts";
+import {
+  defaultDeploymentSettings,
+  type ArtifactCapability,
+} from "@everything/artifact-contracts";
 import type { WithinArtifactScope } from "../../artifact/interface/artifact-repository.js";
 import type { Artifact } from "../../artifact/model/artifact.js";
 import { ArtifactLookup } from "../../artifact/service/artifact-lookup.js";
@@ -120,12 +123,8 @@ export async function apiKeyApps() {
       author: ada,
       build: 1,
       imageDigest: "sha256:abc",
-      port: 8080,
-      env: {},
-      database: false,
+      ...defaultDeploymentSettings,
       capabilities,
-      diskGi: null,
-      healthPath: null,
     });
     const key = newAppApiKey();
     await store.replace(scope, key);

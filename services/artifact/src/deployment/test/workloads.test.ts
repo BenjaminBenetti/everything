@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ArtifactRuntime } from "@everything/artifact-contracts";
+import {
+  defaultDeploymentSettings,
+  type ArtifactRuntime,
+} from "@everything/artifact-contracts";
 import {
   ada,
   MemoryArtifacts,
@@ -46,12 +49,9 @@ function workload(
     slug: "app",
     image: "localhost:30500/artifacts/x@sha256:abc",
     settings: {
+      ...defaultDeploymentSettings,
       port: 3000,
       env: { MODE: "demo", PORT: "1" },
-      database: false,
-      capabilities: [],
-      diskGi: null,
-      healthPath: null,
       ...changes,
     },
     release: 4,
@@ -74,6 +74,10 @@ test("artifact pods run unprivileged, with the service's variables last and a pu
   assert.equal(pod.securityContext!.runAsNonRoot, true);
   assert.deepEqual(container.securityContext!.capabilities, { drop: ["ALL"] });
   assert.equal(container.securityContext!.allowPrivilegeEscalation, false);
+  assert.deepEqual(container.resources, {
+    requests: { cpu: "50m", memory: "128Mi" },
+    limits: { cpu: "1", memory: "512Mi" },
+  });
   assert.deepEqual(container.env!.slice(-2), [
     { name: "PORT", value: "3000" },
     { name: "BASE_PATH", value: "/app" },
@@ -84,6 +88,24 @@ test("artifact pods run unprivileged, with the service's variables last and a pu
     manifest.spec!.template.metadata!.annotations!["everything.dev/release"],
     "4",
   );
+});
+
+test("both workload kinds keep exact MiB counts and the existing CPU settings", () => {
+  for (const diskGi of [null, 1]) {
+    const desired = workload({
+      diskGi,
+      memoryRequestMi: 73,
+      memoryLimitMi: 2051,
+    });
+    const manifest =
+      diskGi === null
+        ? deploymentManifest(desired, settings)
+        : statefulSetManifest(desired, settings);
+    assert.deepEqual(manifest.spec!.template.spec!.containers[0]!.resources, {
+      requests: { cpu: "50m", memory: "73Mi" },
+      limits: { cpu: "1", memory: "2051Mi" },
+    });
+  }
 });
 
 test("an artifact with a disk runs as a StatefulSet mounting /data, with its database Secret", () => {
@@ -230,12 +252,9 @@ test("reconciling runs the live deployment by digest, reusing the stored databas
       author: ada,
       build: 3,
       imageDigest: "sha256:abc",
-      port: 8080,
-      env: {},
+      ...defaultDeploymentSettings,
       database: true,
       capabilities: ["everything-api"],
-      diskGi: null,
-      healthPath: null,
     },
   );
   const { calls, applied, orchestrator } = recordingOrchestrator(
@@ -346,12 +365,8 @@ test("resuming after a restore leaves an app being deleted or waiting for API cl
         author: ada,
         build: 1,
         imageDigest: "sha256:abc",
-        port: 8080,
-        env: {},
-        database: false,
+        ...defaultDeploymentSettings,
         capabilities: ["everything-api"],
-        diskGi: null,
-        healthPath: null,
       },
     );
     return added;

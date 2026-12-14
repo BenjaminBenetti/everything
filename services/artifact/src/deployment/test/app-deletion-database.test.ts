@@ -4,7 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ArtifactCapability } from "@everything/artifact-contracts";
+import {
+  defaultDeploymentSettings,
+  type ArtifactCapability,
+} from "@everything/artifact-contracts";
 import { everythingAppClientId } from "@everything/artifact-contracts/everything-api";
 import { records as recordFile } from "@everything/persistence/backup-records";
 import type { DataSource } from "typeorm";
@@ -213,12 +216,9 @@ function service(source: DataSource) {
         author,
         build: 1,
         imageDigest: `sha256:${"a".repeat(64)}`,
-        port: 8080,
-        env: {},
+        ...defaultDeploymentSettings,
         database: true,
         capabilities,
-        diskGi: null,
-        healthPath: null,
       },
       changes: {
         release,

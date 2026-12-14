@@ -1,6 +1,10 @@
 import { openAsBlob } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  defaultDeploymentSettings,
+  deploymentMemoryProblem,
+} from "@everything/artifact-contracts";
 import type {
   ArtifactAuthor,
   ArtifactBuild,
@@ -18,6 +22,7 @@ import {
   type CredentialCatalogEntry,
   type CredentialGrants,
 } from "../../credential/service/credential-grants.js";
+import { InvalidAppMemoryError } from "../error/artifact-errors.js";
 import type {
   ArtifactActor,
   ArtifactGateway,
@@ -306,6 +311,12 @@ export class ArtifactWorkbench {
         }),
       );
     const app = await this.gateway.get(context.ownerId, reference);
+    // Refuse an invalid pair before resolving secrets. The app service rechecks under its lock.
+    const problem = deploymentMemoryProblem(
+      input,
+      app.deployment ?? defaultDeploymentSettings,
+    );
+    if (problem) throw new InvalidAppMemoryError(problem);
     let granted: string[] | undefined;
     const attempt = async () => {
       const grants = await this.credentials.resolve(

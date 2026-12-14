@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultDeploymentSettings } from "@everything/artifact-contracts";
 import {
   ada,
   MemoryArtifacts,
@@ -22,12 +23,9 @@ test("response protection reads only the app's own provisioned secret and observ
         author: ada,
         build: 1,
         imageDigest: "sha256:fixture",
-        database: false,
-        env: {},
+        ...defaultDeploymentSettings,
         capabilities: ["everything-api"],
         port: 3000,
-        diskGi: null,
-        healthPath: null,
       },
     );
   }
@@ -73,12 +71,8 @@ test("missing credentials are permitted only for an existing deployment without 
       author: ada,
       build: 1,
       imageDigest: "sha256:fixture",
-      database: false,
-      env: {},
-      capabilities: [],
+      ...defaultDeploymentSettings,
       port: 3000,
-      diskGi: null,
-      healthPath: null,
     },
   );
   assert.deepEqual(await reader.read(artifact), []);

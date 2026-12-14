@@ -1,5 +1,6 @@
 import {
   defaultDeploymentSettings,
+  deploymentMemoryProblem,
   reservedEnvironmentNames,
   type ArtifactAuthor,
   type ArtifactDeploymentSettings,
@@ -20,6 +21,7 @@ import { BuildNotReadyError } from "../../image/error/build-errors.js";
 import type { BuildRepository } from "../../image/interface/build-repository.js";
 import {
   DiskSizeFixedError,
+  InvalidDeploymentMemoryError,
   ReservedVariableError,
 } from "../error/deployment-errors.js";
 import type { DeploymentRepository } from "../interface/deployment-repository.js";
@@ -91,6 +93,8 @@ export class DeploymentService {
         throw new BuildNotReadyError(input.build);
       const live = await this.live(artifact);
       const settings = mergeSettings(live ?? defaultDeploymentSettings, input);
+      const problem = deploymentMemoryProblem(settings);
+      if (problem) throw new InvalidDeploymentMemoryError(problem);
       if (
         settings.diskGi !== null &&
         artifact.diskGi !== null &&
@@ -196,8 +200,14 @@ function mergeSettings(
   base: ArtifactDeploymentSettings,
   input: DeployInput,
 ): ArtifactDeploymentSettings {
+  const {
+    memoryRequestMi = base.memoryRequestMi,
+    memoryLimitMi = base.memoryLimitMi,
+  } = input;
   return {
     port: input.port ?? base.port,
+    memoryRequestMi,
+    memoryLimitMi,
     env: input.env ?? base.env,
     database: input.database ?? base.database,
     capabilities: input.capabilities ?? base.capabilities,
