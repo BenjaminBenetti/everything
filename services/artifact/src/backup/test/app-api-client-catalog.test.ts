@@ -15,6 +15,7 @@ import { DataSource, EntitySchema } from "typeorm";
 import { PostgresDeploymentRepository } from "../../deployment/repository/postgres-deployment-repository.js";
 import { DeploymentEntity } from "../../deployment/schema/deployment-entity.js";
 import { DeploymentMemory1797206400000 } from "../../persistence/migration/1797206400000-deployment-memory.js";
+import { DeploymentCpu1797292800000 } from "../../persistence/migration/1797292800000-deployment-cpu.js";
 import {
   records as recordFile,
   writeRecord,
@@ -288,19 +289,27 @@ test(
   },
 );
 
-/** Capture the actual pre-memory schema with its matching TypeORM mapping and migration list. */
-async function captureBeforeMemory(
+/** Roll back to an actual previous schema and capture it with the corresponding TypeORM mapping. */
+async function capturePrevious(
   source: DataSource,
   archive: string,
+  version: "0.22" | "0.23",
   deferred: boolean,
 ) {
   await source.undoLastMigration();
+  if (version === "0.22") await source.undoLastMigration();
   if (deferred) await adopt(source);
   const {
-    memoryRequestMi: _request,
-    memoryLimitMi: _limit,
-    ...columns
+    cpuRequestMilli: _cpuRequest,
+    cpuLimitMilli: _cpuLimit,
+    ...withMemory
   } = DeploymentEntity.options.columns;
+  const {
+    memoryRequestMi: _memoryRequest,
+    memoryLimitMi: _memoryLimit,
+    ...withoutMemory
+  } = withMemory;
+  const columns = version === "0.22" ? withoutMemory : withMemory;
   const legacy = new DataSource({
     ...source.options,
     entities: Object.values(source.options.entities!).map((entity) =>
@@ -309,7 +318,9 @@ async function captureBeforeMemory(
         : entity,
     ),
     migrations: Object.values(source.options.migrations!).filter(
-      (migration) => migration !== DeploymentMemory1797206400000,
+      (migration) =>
+        migration !== DeploymentCpu1797292800000 &&
+        (version === "0.23" || migration !== DeploymentMemory1797206400000),
     ),
   });
   await legacy.initialize();
@@ -329,7 +340,7 @@ async function previousArchive(
   const app = await old.records.app();
   await old.records.deploy(app, 1, ["everything-api"]);
   const archive = next();
-  await captureBeforeMemory(old.source, archive, false);
+  await capturePrevious(old.source, archive, "0.22", false);
   return { app, archive };
 }
 
@@ -348,8 +359,13 @@ test(
       fresh.source,
     ).findByRelease(app, 1);
     assert.deepEqual(
-      [deployment?.memoryRequestMi, deployment?.memoryLimitMi],
-      [128, 512],
+      [
+        deployment?.memoryRequestMi,
+        deployment?.memoryLimitMi,
+        deployment?.cpuRequestMilli,
+        deployment?.cpuLimitMilli,
+      ],
+      [128, 512, 50, 1000],
     );
     assert.equal(
       (await fresh.source.query("SELECT id FROM artifacts"))[0].id,
@@ -358,84 +374,208 @@ test(
   },
 );
 
+for (const version of ["0.22", "0.23"] as const)
+  for (const deferred of [false, true])
+    test(
+      `v${version} migration and restore ${deferred ? "with" : "without"} scoped clients preserve resources and reject mixed rows`,
+      { skip },
+      async (context) => {
+        const next = await workspace(context);
+        const { source, records } = await migratedDatabase(
+          context,
+          operatorName("source"),
+        );
+        const app = await records.app();
+        await records.deploy(app, 1, []);
+        await records.deploy(app, 2, [], {
+          resources: { memoryRequestMi: 321, memoryLimitMi: 654 },
+        });
+        const old = next();
+        await capturePrevious(source, old, version, deferred);
+        const oldHeader = await header(old);
+        assert.doesNotMatch(
+          oldHeader,
+          /cpu_request_milli|cpu_limit_milli|DeploymentCpu/,
+        );
+        assert.equal(oldHeader.includes("AppApiClientBindings"), deferred);
+        assert.equal(
+          oldHeader.includes("DeploymentMemory"),
+          version === "0.23",
+        );
+        // Only archive imports can use historical layouts. The live database must be fully migrated.
+        await assert.rejects(
+          releaseCatalog(source, false).inspect(),
+          /Unsupported database migrations/,
+        );
+
+        const destination = await migratedDatabase(context, "artifact");
+        const history = async (db: DataSource) =>
+          (await new PostgresDeploymentRepository(db).list(app)).map((row) => [
+            row.release,
+            row.memoryRequestMi,
+            row.memoryLimitMi,
+            row.cpuRequestMilli,
+            row.cpuLimitMilli,
+          ]);
+        const upgraded = [
+          version === "0.23"
+            ? [2, 321, 654, 50, 1000]
+            : [2, 128, 512, 50, 1000],
+          [1, 128, 512, 50, 1000],
+        ];
+        await preview(destination.source, old);
+        assert.deepEqual(await history(destination.source), []);
+        assert.equal((await layout(destination.source)).present, false);
+        await restore(destination.source, old, true);
+        assert.deepEqual(await history(destination.source), upgraded);
+        assert.equal((await layout(destination.source)).present, deferred);
+        const applied = await source.runMigrations();
+        assert.deepEqual(
+          applied.map((m) => m.name),
+          [
+            ...(version === "0.22" ? [DeploymentMemory1797206400000.name] : []),
+            DeploymentCpu1797292800000.name,
+          ],
+        );
+        assert.deepEqual(await history(source), upgraded);
+
+        await records.deploy(app, 3, [], {
+          resources: {
+            memoryRequestMi: 777,
+            memoryLimitMi: 2048,
+            cpuRequestMilli: 125,
+            cpuLimitMilli: 1750,
+          },
+        });
+        await records.deploy(app, 4, [], {
+          resources: { cpuRequestMilli: 64000, cpuLimitMilli: 64000 },
+        });
+        const current = next();
+        await releaseCatalog(source, false).capture(current);
+        await preview(destination.source, current);
+        await restore(destination.source, current, true);
+        const expected = [
+          [4, 128, 512, 64000, 64000],
+          [3, 777, 2048, 125, 1750],
+          ...upgraded,
+        ];
+        assert.deepEqual(await history(destination.source), expected);
+        assert.equal(
+          await new PostgresDeploymentRepository(
+            destination.source,
+          ).findByRelease({ ...app, ownerId: "another" }, 3),
+          undefined,
+        );
+
+        // Both headers are recognized. Neither permits the other layout's deployment rows.
+        const rows = "artifact_deployments.rows";
+        const saved = next();
+        await copyFile(join(old, rows), saved);
+        await copyFile(join(current, rows), join(old, rows));
+        await copyFile(saved, join(current, rows));
+        for (const archive of [old, current]) {
+          await assert.rejects(
+            preview(destination.source, archive),
+            /row does not match its schema/,
+          );
+          await assert.rejects(
+            restore(destination.source, archive, true),
+            /row does not match its schema/,
+          );
+        }
+        assert.deepEqual(await history(destination.source), expected);
+      },
+    );
+
 test(
-  "migration and restore default old releases, preserve new memory, and reject mixed rows",
+  "PostgreSQL enforces both per-release resource ranges and request ceilings",
+  { skip },
+  async (context) => {
+    const { records } = await migratedDatabase(context);
+    const app = await records.app();
+    for (const resources of [
+      { memoryRequestMi: 0 },
+      { memoryRequestMi: 513 },
+      { memoryLimitMi: 65537 },
+    ])
+      await assert.rejects(
+        records.deploy(app, 1, [], { resources }),
+        /artifact_deployments_memory_check/,
+      );
+    for (const resources of [
+      { cpuRequestMilli: 0 },
+      { cpuRequestMilli: 1001 },
+      { cpuLimitMilli: 64001 },
+    ])
+      await assert.rejects(
+        records.deploy(app, 1, [], { resources }),
+        /artifact_deployments_cpu_check/,
+      );
+  },
+);
+
+test(
+  "a deployment catalog cannot skip or reorder migrations or mix resource columns between versions",
   { skip },
   async (context) => {
     const next = await workspace(context);
-    const { source, records } = await migratedDatabase(
-      context,
-      operatorName("source"),
-    );
-    const app = await records.app();
-    await records.deploy(app, 1, []);
-    await records.deploy(app, 2, []);
-    const old = next();
-    await captureBeforeMemory(source, old, true);
-    assert.doesNotMatch(
-      await header(old),
-      /memory_request_mi|memory_limit_mi|DeploymentMemory/,
-    );
-    assert.match(await header(old), /AppApiClientBindings/);
-
+    const { source } = await migratedDatabase(context, operatorName("source"));
     const destination = await migratedDatabase(context, "artifact");
-    const history = async (db: DataSource) =>
-      (await new PostgresDeploymentRepository(db).list(app)).map(
-        ({ release, memoryRequestMi, memoryLimitMi }) => [
-          release,
-          memoryRequestMi,
-          memoryLimitMi,
-        ],
-      );
-    const defaults = [
-      [2, 128, 512],
-      [1, 128, 512],
-    ];
-    await preview(destination.source, old);
-    await restore(destination.source, old, true);
-    assert.deepEqual(await history(destination.source), defaults);
-    await source.runMigrations();
-    assert.deepEqual(await history(source), defaults);
-
-    for (const memory of [
-      { memoryRequestMi: 0, memoryLimitMi: 512 },
-      { memoryRequestMi: 513, memoryLimitMi: 512 },
-      { memoryRequestMi: 128, memoryLimitMi: 65537 },
-    ])
-      await assert.rejects(
-        records.deploy(app, 3, [], { memory }),
-        /artifact_deployments_memory_check/,
-      );
-
-    await records.deploy(app, 3, [], {
-      memory: { memoryRequestMi: 777, memoryLimitMi: 2048 },
-    });
-    const current = next();
-    await releaseCatalog(source, false).capture(current);
-    await preview(destination.source, current);
-    await restore(destination.source, current, true);
-    const expected = [[3, 777, 2048], ...defaults];
-    assert.deepEqual(await history(destination.source), expected);
-    assert.equal(
-      await new PostgresDeploymentRepository(destination.source).findByRelease(
-        { ...app, ownerId: "another" },
-        3,
-      ),
-      undefined,
-    );
-
-    // Both headers are recognized. Neither permits the other layout's deployment rows.
-    const rows = "artifact_deployments.rows";
-    const saved = next();
-    await copyFile(join(old, rows), saved);
-    await copyFile(join(current, rows), join(old, rows));
-    await copyFile(saved, join(current, rows));
-    for (const archive of [old, current])
+    const archive = next();
+    await releaseCatalog(source, false).capture(archive);
+    const original = await header(archive);
+    const cpu = DeploymentCpu1797292800000.name;
+    const memory = DeploymentMemory1797206400000.name;
+    // An empty table rules out rejection by row shape. The header must fail on its own.
+    for (const [suffix, columns] of [
+      [[cpu], ["memory_request_mi", "memory_limit_mi"]],
+      [[memory], []],
+      [[memory], ["cpu_limit_milli"]],
+      [[memory], ["cpu_request_milli", "memory_limit_mi"]],
+      [
+        [memory, cpu],
+        ["cpu_request_milli", "cpu_limit_milli"],
+      ],
+      [[cpu, memory], []],
+    ] as const) {
+      const changed = JSON.parse(original) as {
+        migrations: string[];
+        schema: { table: string; columns: string[] }[];
+      };
+      changed.migrations.splice(-2, 2, ...suffix);
+      const table = changed.schema.find(
+        (t) => t.table === "artifact_deployments",
+      )!;
+      const missing = new Set<string>(columns);
+      table.columns = table.columns.filter((c) => !missing.has(c));
+      const file = await open(join(archive, "catalog"), "w");
+      try {
+        await writeRecord(file, JSON.stringify(changed));
+      } finally {
+        await file.close();
+      }
       await assert.rejects(
         preview(destination.source, archive),
-        /row does not match its schema/,
+        /Incompatible database catalog/,
       );
-    assert.deepEqual(await history(destination.source), expected);
+    }
+
+    // A live catalog cannot present itself as an older archive either.
+    await source.query(
+      "ALTER TABLE artifact_deployments DROP COLUMN cpu_limit_milli",
+    );
+    await assert.rejects(
+      releaseCatalog(source, false).inspect(),
+      /Database columns need review/,
+    );
+    await source.query(
+      "UPDATE artifact_migrations SET name = CASE name WHEN $1 THEN $2 ELSE $1 END WHERE name IN ($1, $2)",
+      [memory, cpu],
+    );
+    await assert.rejects(
+      releaseCatalog(source, false).inspect(),
+      /Unsupported database migrations/,
+    );
   },
 );
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   defaultDeploymentSettings,
+  deploymentCpuProblem,
   deploymentMemoryProblem,
 } from "@everything/artifact-contracts";
 import type {
@@ -15,6 +16,7 @@ import type {
   ArtifactSummary,
   ArtifactViewPassInput,
   DeployInput,
+  DeploymentResources,
 } from "@everything/artifact-contracts";
 import type { CredentialBindingRequest } from "@everything/artifact-contracts/credential";
 import {
@@ -22,7 +24,10 @@ import {
   type CredentialCatalogEntry,
   type CredentialGrants,
 } from "../../credential/service/credential-grants.js";
-import { InvalidAppMemoryError } from "../error/artifact-errors.js";
+import {
+  InvalidAppCpuError,
+  InvalidAppMemoryError,
+} from "../error/artifact-errors.js";
 import type {
   ArtifactActor,
   ArtifactGateway,
@@ -63,6 +68,17 @@ export type WorkbenchDeployInput = Omit<DeployInput, "credentials"> & {
   /** Omit to keep the app's credentials; an empty list removes them. */
   readonly credentials?: readonly CredentialBindingRequest[];
 };
+
+/** Reject malformed tool arguments and, when known, conflicts with inherited settings. */
+export function requireValidAppResources(
+  input: Partial<DeploymentResources>,
+  current?: DeploymentResources,
+): void {
+  const memory = deploymentMemoryProblem(input, current);
+  if (memory) throw new InvalidAppMemoryError(memory);
+  const cpu = deploymentCpuProblem(input, current);
+  if (cpu) throw new InvalidAppCpuError(cpu);
+}
 
 /** Longest a teammate may wait for a build in one tool call. */
 export const maximumBuildWaitSeconds = 60;
@@ -312,11 +328,10 @@ export class ArtifactWorkbench {
       );
     const app = await this.gateway.get(context.ownerId, reference);
     // Refuse an invalid pair before resolving secrets. The app service rechecks under its lock.
-    const problem = deploymentMemoryProblem(
+    requireValidAppResources(
       input,
       app.deployment ?? defaultDeploymentSettings,
     );
-    if (problem) throw new InvalidAppMemoryError(problem);
     let granted: string[] | undefined;
     const attempt = async () => {
       const grants = await this.credentials.resolve(

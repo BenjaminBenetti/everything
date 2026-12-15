@@ -253,34 +253,40 @@ function platformRecords(context: Awaited<ReturnType<typeof world>>): string {
   ]);
 }
 
-test("memory follows the live release across builds, restarts, and reconciliation", async () => {
+test("CPU and memory follow the live release across builds, restarts, and reconciliation", async () => {
   const { deploy, deployments, cluster, lifecycle, reconciler } = await world();
   await deploy.deploy(owner, ada, "planner", {
     build: 1,
     memoryRequestMi: 64,
     memoryLimitMi: 96,
+    cpuRequestMilli: 210,
+    cpuLimitMilli: 850,
   });
   await deploy.deploy(owner, ada, "planner", {
     build: 2,
     memoryLimitMi: 1536,
+    cpuRequestMilli: 32,
     basedOn: 1,
   });
   await deploy.deploy(owner, ada, "planner", {
     build: 1,
     memoryRequestMi: 1024,
+    cpuLimitMilli: 1500,
   });
   await deploy.deploy(owner, ada, "planner", { build: 2 });
   assert.deepEqual(
-    deployments.records.map(({ build, memoryRequestMi, memoryLimitMi }) => [
-      build,
-      memoryRequestMi,
-      memoryLimitMi,
+    deployments.records.map((release) => [
+      release.build,
+      release.memoryRequestMi,
+      release.memoryLimitMi,
+      release.cpuRequestMilli,
+      release.cpuLimitMilli,
     ]),
     [
-      [1, 64, 96],
-      [2, 64, 1536],
-      [1, 1024, 1536],
-      [2, 1024, 1536],
+      [1, 64, 96, 210, 850],
+      [2, 64, 1536, 32, 850],
+      [1, 1024, 1536, 32, 1500],
+      [2, 1024, 1536, 32, 1500],
     ],
   );
   await lifecycle.stop(owner, ada, "planner");
@@ -294,30 +300,50 @@ test("memory follows the live release across builds, restarts, and reconciliatio
         pullSecret: "pull",
       });
       const resources = manifest.spec!.template.spec!.containers[0]!.resources!;
-      return [resources.requests!.memory, resources.limits!.memory];
+      return [
+        resources.requests!.memory,
+        resources.limits!.memory,
+        resources.requests!.cpu,
+        resources.limits!.cpu,
+      ];
     }),
     [
-      ["64Mi", "96Mi"],
-      ["64Mi", "1536Mi"],
-      ["1024Mi", "1536Mi"],
-      ["1024Mi", "1536Mi"],
-      ["1024Mi", "1536Mi"],
-      ["1024Mi", "1536Mi"],
+      ["64Mi", "96Mi", "210m", "850m"],
+      ["64Mi", "1536Mi", "32m", "850m"],
+      ["1024Mi", "1536Mi", "32m", "1500m"],
+      ["1024Mi", "1536Mi", "32m", "1500m"],
+      ["1024Mi", "1536Mi", "32m", "1500m"],
+      ["1024Mi", "1536Mi", "32m", "1500m"],
     ],
   );
 });
 
-test("a conflict with inherited memory is refused before touching credentials or the running app", async (t) => {
+test("a conflict with inherited resources is refused before touching credentials or the running app", async (t) => {
   const context = await world();
   await context.deploy.deploy(owner, ada, "planner", {
     memoryRequestMi: 768,
     memoryLimitMi: 1024,
+    cpuRequestMilli: 250,
+    cpuLimitMilli: 750,
     capabilities: ["api-key"],
   });
   const before = platformRecords(context);
   const store = t.mock.method(context.appCredentials, "store");
   const current = t.mock.method(context.appCredentials, "current");
-  for (const input of [{ memoryLimitMi: 767 }, { memoryRequestMi: 1025 }]) {
+  const memory = {
+    code: "INVALID_DEPLOYMENT_MEMORY",
+    message: /memoryRequestMi .*memoryLimitMi/,
+  };
+  const cpu = {
+    code: "INVALID_DEPLOYMENT_CPU",
+    message: /cpuRequestMilli .*cpuLimitMilli/,
+  };
+  for (const [input, error] of [
+    [{ memoryLimitMi: 767 }, memory],
+    [{ memoryRequestMi: 1025 }, memory],
+    [{ cpuLimitMilli: 249 }, cpu],
+    [{ cpuRequestMilli: 751 }, cpu],
+  ] as const) {
     for (const grants of [
       { credentials: [grant(randomUUID(), "TOKEN")] },
       {},
@@ -329,10 +355,7 @@ test("a conflict with inherited memory is refused before touching credentials or
           capabilities: [],
           basedOn: 1,
         }),
-        {
-          code: "INVALID_DEPLOYMENT_MEMORY",
-          message: /memoryRequestMi .*memoryLimitMi/,
-        },
+        error,
       );
     }
   }

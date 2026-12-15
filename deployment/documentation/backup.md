@@ -48,9 +48,19 @@ The binding table exists only on installations that have given an app a scoped c
 
 A restore resumes Keycloak first, then apps, then Everything's ordinary process. A restored app waiting for its scoped client asks Everything which client protocol it accepts, and the saved-state host, which runs throughout the hold on the `backup-settings` Service, answers that constant while the ordinary process is stopped. Resuming leaves two kinds of app stopped instead of failing the restore: an app being deleted, which keeps its deletion record until deleting it again finishes, and an app whose new client must wait for one of the [adoption](foundation.md) checks, which the five-minute reconciliation starts once the installation is ready. Any other failure still fails the resume, and the restore retries it.
 
-### Dynamic app memory
+### Dynamic app resources
 
-The app catalog saves each deployment's memory request and limit. Migration `1797206400000-deployment-memory` gives existing deployments a 128 MiB request and a 512 MiB limit. Restore accepts the exact preceding catalog with or without the scoped client table and applies those same defaults. A newer catalog must include both memory columns on every deployment. Releases predating this migration cannot read the new catalog.
+The app catalog saves each release's CPU and memory requests and limits. Migration `1797206400000-deployment-memory` gives existing deployments a 128 MiB request and a 512 MiB limit. Migration `1797292800000-deployment-cpu` gives them a 50 millicore request and a 1,000 millicore limit (one CPU).
+
+Preview and restore accept these exact app catalogs with or without the scoped client table. The [scoped client adoption checks](#apps-everything-api-access) still apply.
+
+| Source catalog | Memory after restore | CPU after restore |
+| --- | --- | --- |
+| v0.22, before memory settings | Defaults | Defaults |
+| v0.23, with memory settings | Saved values | Defaults |
+| With both resource migrations | Saved values | Saved values |
+
+The migration history, columns and every deployment row must agree. Restore rejects skipped migrations and missing or extra columns. Take a backup before upgrading. Older releases cannot restore a catalog that includes the CPU migration or back up a database that has run it. The scoped client `revert` leaves CPU settings in place. Explicitly rolling back the CPU migration discards custom CPU settings for every release.
 
 ### Rollback scope
 

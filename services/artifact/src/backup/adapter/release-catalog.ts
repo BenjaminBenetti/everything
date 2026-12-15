@@ -3,6 +3,7 @@ import type { DataSource } from "typeorm";
 import type { ReleaseCommitment } from "../../capability/interface/app-api-readiness.js";
 import { appApiClientLayout } from "../../capability/schema/app-api-client-layout.js";
 import { DeploymentMemory1797206400000 } from "../../persistence/migration/1797206400000-deployment-memory.js";
+import { DeploymentCpu1797292800000 } from "../../persistence/migration/1797292800000-deployment-cpu.js";
 
 /**
  * Trusted app catalog policy. Only the destination supplies migrations and derived secrets. The app
@@ -30,11 +31,18 @@ export function releaseCatalog(
         { name: "app_credential_bindings" },
       ],
       deferred: appApiClientLayout(commitment),
-      columnAddition: {
-        migration: DeploymentMemory1797206400000.name,
-        table: "artifact_deployments",
-        columns: ["memory_request_mi", "memory_limit_mi"],
-      },
+      columnAdditions: [
+        {
+          migration: DeploymentCpu1797292800000.name,
+          table: "artifact_deployments",
+          columns: ["cpu_request_milli", "cpu_limit_milli"],
+        },
+        {
+          migration: DeploymentMemory1797206400000.name,
+          table: "artifact_deployments",
+          columns: ["memory_request_mi", "memory_limit_mi"],
+        },
+      ],
     },
     release ? "artifact" : undefined,
   );

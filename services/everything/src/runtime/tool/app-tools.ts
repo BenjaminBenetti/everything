@@ -5,15 +5,14 @@ import {
   artifactCapabilities,
   artifactSlugPattern,
   defaultDeploymentSettings,
-  deploymentMemoryProblem,
   environmentNamePattern,
   formatByteLimit,
 } from "@everything/artifact-contracts";
 import { appCredentialLimits } from "@everything/artifact-contracts/credential";
 import { keyLimits } from "@everything/key-contracts";
-import { InvalidAppMemoryError } from "../../artifact/error/artifact-errors.js";
 import {
   maximumBuildWaitSeconds,
+  requireValidAppResources,
   type ArtifactWorkbench,
   type WorkbenchContext,
 } from "../../artifact/service/artifact-workbench.js";
@@ -157,7 +156,7 @@ export function appTools(
       name: appToolNames.get,
       label: "Get app",
       description:
-        "Show one app: its link, status, live release, recent revisions (static) or builds and live deployment (dynamic), and runtime state.",
+        "Show an app's link, status, live release, and recent revisions or builds. For dynamic apps, deployment includes the effective CPU and memory settings. Runtime shows the current state.",
       parameters: Type.Object(
         { app: appReference },
         { additionalProperties: false },
@@ -342,16 +341,13 @@ export function appTools(
     defineTool({
       name: appToolNames.deploy,
       label: "Deploy app",
-      /** Check raw MiB counts before Pi can coerce them or discard an explicit null. */
+      /** Check raw resource counts before Pi can coerce them or discard an explicit null. */
       prepareArguments(args) {
-        if (args && typeof args === "object") {
-          const problem = deploymentMemoryProblem(args);
-          if (problem) throw new InvalidAppMemoryError(problem);
-        }
+        if (args && typeof args === "object") requireValidAppResources(args);
         return args as { app: string };
       },
       description:
-        `Run a successful build of a dynamic app as its next release. The latest successful build is used by default. Omitted settings keep their live values even when you change builds. The first deployment uses port 8080, no variables, no database, no capabilities, and no disk. It defaults to memoryRequestMi ${defaultDeploymentSettings.memoryRequestMi} and memoryLimitMi ${defaultDeploymentSettings.memoryLimitMi}. Set either or both in whole MiB. The request cannot exceed the limit. ` +
+        `Run a successful build of a dynamic app as its next release. The latest successful build is used by default. Omitted settings keep their live values even when you change builds. The first deployment uses port 8080, no variables, no database, no capabilities, and no disk. Memory defaults to memoryRequestMi ${defaultDeploymentSettings.memoryRequestMi} and memoryLimitMi ${defaultDeploymentSettings.memoryLimitMi} in whole MiB. CPU defaults to cpuRequestMilli ${defaultDeploymentSettings.cpuRequestMilli} and cpuLimitMilli ${defaultDeploymentSettings.cpuLimitMilli} in whole millicores (1000 = one CPU). Set any of these independently. Each request must be at most its limit, including inherited values. Check deployment in get_app for current settings. ` +
         'database: true gives the app its own PostgreSQL schema through DATABASE_URL and the PG* variables. capabilities: ["everything-api"] gives its backend EVERYTHING_API_URL, EVERYTHING_CLIENT_ID, EVERYTHING_CLIENT_SECRET, and EVERYTHING_TOKEN_URL. POST grant_type=client_credentials, client_id, and client_secret as form data to EVERYTHING_TOKEN_URL, then send the access_token as Authorization: Bearer to EVERYTHING_API_URL + /v1/...; this acts as the app owner, with the owner\'s full access, including messaging teammates, who can change apps and attach credentials to them, so give it only to apps the user trusts. Keep credentials and tokens on the backend. Pass capabilities: [] to remove access; issued tokens expire within five minutes. capabilities: ["api-key"] lets external services such as webhooks call the app at its link by sending its key in an X-Api-Key header; the app host checks the key and removes the header, so the app doesn\'t need to. Its backend receives the key as APP_API_KEY, and the user can see it on Apps. Removing api-key revokes the key at once; adding it again creates a new key. capabilities replaces the whole list, so include every capability to keep. credentials gives the backend generic credentials the user saved on the Keys page, by name, each as the environment variable you choose, such as [{\"name\": \"slack-bot-token\", \"env\": \"SLACK_BOT_TOKEN\"}]; find names with list_credentials. The app keeps the credential even if it is renamed later. Attaching one lets the app\'s code read the value, so attach only what the app needs, keep it on the backend, and never print or return it. credentials replaces the whole list: omit it to keep the current ones, and pass [] to remove them all. Removing a credential restarts the app without it, and get_app lists it as removing until the old process has stopped; check get_app before telling the user it\'s gone. If the app\'s credentials changed while you were deploying, the call fails with CREDENTIAL_GRANTS_CHANGED: check the app again before retrying. Names can\'t be PORT, BASE_PATH, DATABASE_URL, APP_API_KEY, an ordinary env variable of the app, or start with EVERYTHING_, PG, or KUBERNETES_. diskGi mounts a persistent disk at /data; its size can\'t change once created. The app also receives PORT and BASE_PATH, the app\'s /slug prefix. Requests arrive without that prefix, so serve routes from / and use BASE_PATH only to build absolute links.',
       parameters: Type.Object(
         {
@@ -370,6 +366,20 @@ export function appTools(
               minimum: 1,
               maximum: artifactLimits.memoryMi,
               description: `Memory ceiling for the running app, in whole MiB. Defaults to ${defaultDeploymentSettings.memoryLimitMi} on first deploy. Must be at least memoryRequestMi.`,
+            }),
+          ),
+          cpuRequestMilli: Type.Optional(
+            Type.Integer({
+              minimum: 1,
+              maximum: artifactLimits.cpuMilli,
+              description: `CPU Kubernetes uses to schedule the app, in whole millicores (1000 = one CPU). Defaults to ${defaultDeploymentSettings.cpuRequestMilli} on first deploy. Cannot exceed cpuLimitMilli.`,
+            }),
+          ),
+          cpuLimitMilli: Type.Optional(
+            Type.Integer({
+              minimum: 1,
+              maximum: artifactLimits.cpuMilli,
+              description: `CPU ceiling before Kubernetes throttles the running app, in whole millicores (1000 = one CPU). Defaults to ${defaultDeploymentSettings.cpuLimitMilli} on first deploy. Must be at least cpuRequestMilli.`,
             }),
           ),
           env: variables(

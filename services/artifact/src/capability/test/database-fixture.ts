@@ -4,7 +4,7 @@ import type { DataSource } from "typeorm";
 import {
   defaultDeploymentSettings,
   type ArtifactCapability,
-  type DeploymentMemory,
+  type DeploymentResources,
 } from "@everything/artifact-contracts";
 import { PostgresArtifactRepository } from "../../artifact/repository/postgres-artifact-repository.js";
 import { PostgresReleaseStore } from "../../deployment/repository/postgres-release-store.js";
@@ -121,7 +121,7 @@ export function records(source: DataSource) {
       options: {
         running?: boolean;
         revokeAppApiClient?: boolean;
-        memory?: DeploymentMemory;
+        resources?: Partial<DeploymentResources>;
       } = {},
     ) =>
       releases.commit(scope, {
@@ -136,7 +136,7 @@ export function records(source: DataSource) {
           build: 1,
           imageDigest: `sha256:${"a".repeat(64)}`,
           ...defaultDeploymentSettings,
-          ...options.memory,
+          ...options.resources,
           capabilities,
         },
         changes: {

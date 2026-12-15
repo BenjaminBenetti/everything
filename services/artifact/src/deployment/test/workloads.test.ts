@@ -90,21 +90,29 @@ test("artifact pods run unprivileged, with the service's variables last and a pu
   );
 });
 
-test("both workload kinds keep exact MiB counts and the existing CPU settings", () => {
+test("both workload kinds render exact memory and CPU quantities", () => {
   for (const diskGi of [null, 1]) {
-    const desired = workload({
-      diskGi,
-      memoryRequestMi: 73,
-      memoryLimitMi: 2051,
-    });
-    const manifest =
-      diskGi === null
-        ? deploymentManifest(desired, settings)
-        : statefulSetManifest(desired, settings);
-    assert.deepEqual(manifest.spec!.template.spec!.containers[0]!.resources, {
-      requests: { cpu: "50m", memory: "73Mi" },
-      limits: { cpu: "1", memory: "2051Mi" },
-    });
+    for (const [cpu, request, limit] of [
+      [{}, "50m", "1"],
+      [{ cpuRequestMilli: 1, cpuLimitMilli: 995 }, "1m", "995m"],
+      [{ cpuRequestMilli: 1375, cpuLimitMilli: 2750 }, "1375m", "2750m"],
+      [{ cpuRequestMilli: 2000, cpuLimitMilli: 64000 }, "2", "64"],
+    ] as const) {
+      const desired = workload({
+        diskGi,
+        ...cpu,
+        memoryRequestMi: 73,
+        memoryLimitMi: 2051,
+      });
+      const manifest =
+        diskGi === null
+          ? deploymentManifest(desired, settings)
+          : statefulSetManifest(desired, settings);
+      assert.deepEqual(manifest.spec!.template.spec!.containers[0]!.resources, {
+        requests: { cpu: request, memory: "73Mi" },
+        limits: { cpu: limit, memory: "2051Mi" },
+      });
+    }
   }
 });
 

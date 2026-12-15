@@ -36,12 +36,12 @@ export interface CatalogPolicy {
   };
   /** Tables a service creates only once it adopts a feature, not when it starts. */
   deferred?: DeferredLayout;
-  /** Also accept the exact archive layout before the last regular migration added defaulted columns. */
-  columnAddition?: {
+  /** Consecutive regular migrations that added defaulted columns, newest first. */
+  columnAdditions?: readonly {
     migration: string;
     table: string;
     columns: readonly string[];
-  };
+  }[];
 }
 
 /**
@@ -383,27 +383,26 @@ export class PostgresCatalog {
    */
   private archiveSchema(record: string, current: Header): SchemaRecord[] {
     if (record === JSON.stringify(current)) return current.schema;
-    const addition = this.policy.columnAddition;
-    const last = current.migrations.findLast(
-      (name) => name !== this.policy.deferred?.migration,
-    );
-    if (addition && last === addition.migration) {
-      const previous = structuredClone(current);
+    const previous = structuredClone(current);
+    // Walk back one regular migration at a time. The deferred layout is independent and stays put.
+    for (const addition of this.policy.columnAdditions ?? []) {
+      const last = previous.migrations.findLastIndex(
+        (name) => name !== this.policy.deferred?.migration,
+      );
+      if (previous.migrations[last] !== addition.migration) break;
       const table = previous.schema.find(
         (entry) => entry.table === addition.table,
       );
       if (
-        table &&
-        addition.columns.every((name) => table.columns.includes(name))
-      ) {
-        table.columns = table.columns.filter(
-          (name) => !addition.columns.includes(name),
-        );
-        previous.migrations = previous.migrations.filter(
-          (name) => name !== addition.migration,
-        );
-        if (record === JSON.stringify(previous)) return previous.schema;
-      }
+        !table ||
+        !addition.columns.every((name) => table.columns.includes(name))
+      )
+        break;
+      table.columns = table.columns.filter(
+        (name) => !addition.columns.includes(name),
+      );
+      previous.migrations.splice(last, 1);
+      if (record === JSON.stringify(previous)) return previous.schema;
     }
     throw new Error("Incompatible database catalog.");
   }
@@ -524,15 +523,20 @@ export class PostgresCatalog {
         `SELECT name FROM public.${identifier(this.policy.migrations)} ORDER BY id`,
       );
       const migrations = applied.map((r) => r.name);
+      const regular = this.db.migrations.map(
+        (m) => m.name ?? m.constructor.name,
+      );
+      const base = migrations.filter((name) => name !== deferred?.migration);
       if (
         !sameNames(migrations, [
-          ...this.db.migrations.map((m) => m.name ?? m.constructor.name),
+          ...regular,
           ...(live === "deferred" ? [deferred!.migration] : []),
-        ])
+        ]) ||
+        // Only a trusted, ordered history can supply earlier headers.
+        (this.policy.columnAdditions &&
+          base.some((name, i) => name !== regular[i]))
       )
         throw new Error("Unsupported database migrations.");
-      // The deferred migration is listed last whenever it ran, so archives compare alike.
-      const base = migrations.filter((name) => name !== deferred?.migration);
       for (const t of this.layoutTables(live)) {
         const expected = this.db
           .getMetadata(t.name)
@@ -557,6 +561,7 @@ export class PostgresCatalog {
         return {
           version: 1,
           schema,
+          // The deferred migration is listed last whenever it ran, so archives compare alike.
           migrations:
             layout === "deferred" ? [...base, deferred!.migration] : base,
         } as Header;

@@ -1,10 +1,12 @@
 import {
   defaultDeploymentSettings,
+  deploymentCpuProblem,
   deploymentMemoryProblem,
   reservedEnvironmentNames,
   type ArtifactAuthor,
   type ArtifactDeploymentSettings,
   type DeployInput,
+  type DeploymentResources,
 } from "@everything/artifact-contracts";
 import type { Artifact } from "../../artifact/model/artifact.js";
 import type { ArtifactLock } from "../../artifact/service/artifact-lock.js";
@@ -21,6 +23,7 @@ import { BuildNotReadyError } from "../../image/error/build-errors.js";
 import type { BuildRepository } from "../../image/interface/build-repository.js";
 import {
   DiskSizeFixedError,
+  InvalidDeploymentCpuError,
   InvalidDeploymentMemoryError,
   ReservedVariableError,
 } from "../error/deployment-errors.js";
@@ -35,6 +38,16 @@ import type { WorkloadReconciler } from "./workload-reconciler.js";
 
 /** Names the artifact service sets in every artifact's environment. */
 const reserved = new Set<string>(reservedEnvironmentNames);
+
+/** Validate the raw request at the API boundary and the merged settings under the app lock. */
+export function requireValidDeploymentResources(
+  input: Partial<DeploymentResources>,
+): void {
+  const memory = deploymentMemoryProblem(input);
+  if (memory) throw new InvalidDeploymentMemoryError(memory);
+  const cpu = deploymentCpuProblem(input);
+  if (cpu) throw new InvalidDeploymentCpuError(cpu);
+}
 
 /** Deploys builds of dynamic apps and reads their container output. */
 export class DeploymentService {
@@ -93,8 +106,7 @@ export class DeploymentService {
         throw new BuildNotReadyError(input.build);
       const live = await this.live(artifact);
       const settings = mergeSettings(live ?? defaultDeploymentSettings, input);
-      const problem = deploymentMemoryProblem(settings);
-      if (problem) throw new InvalidDeploymentMemoryError(problem);
+      requireValidDeploymentResources(settings);
       if (
         settings.diskGi !== null &&
         artifact.diskGi !== null &&
@@ -203,11 +215,15 @@ function mergeSettings(
   const {
     memoryRequestMi = base.memoryRequestMi,
     memoryLimitMi = base.memoryLimitMi,
+    cpuRequestMilli = base.cpuRequestMilli,
+    cpuLimitMilli = base.cpuLimitMilli,
   } = input;
   return {
     port: input.port ?? base.port,
     memoryRequestMi,
     memoryLimitMi,
+    cpuRequestMilli,
+    cpuLimitMilli,
     env: input.env ?? base.env,
     database: input.database ?? base.database,
     capabilities: input.capabilities ?? base.capabilities,

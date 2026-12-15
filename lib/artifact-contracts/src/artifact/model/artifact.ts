@@ -35,6 +35,8 @@ export const artifactLimits = {
   diskGi: 50,
   /** Maximum runtime memory per app container, in MiB. */
   memoryMi: 64 * 1024,
+  /** Maximum runtime CPU per app container, in millicores (1000 per CPU). */
+  cpuMilli: 64_000,
   /** Longest path, with its query, that a view link or teammate pass may open inside an artifact. */
   viewPathLength: 2048,
 } as const;
@@ -148,37 +150,76 @@ export interface DeploymentMemory {
   readonly memoryLimitMi: number;
 }
 
-/** Check supplied values before coercion, and the effective pair when the live settings are known. */
+/** CPU for the running app container, in whole millicores. */
+export interface DeploymentCpu {
+  /** CPU Kubernetes accounts for when scheduling the pod. */
+  readonly cpuRequestMilli: number;
+  /** CPU ceiling enforced by throttling, at least the request. */
+  readonly cpuLimitMilli: number;
+}
+
+/** Resources saved with each release of a dynamic app. */
+export type DeploymentResources = DeploymentMemory & DeploymentCpu;
+
+/** Check raw counts before coercion. Only an omitted field inherits a live value. */
+function resourceProblem(
+  input: Partial<DeploymentResources>,
+  current: Partial<DeploymentResources> | undefined,
+  requestName: keyof DeploymentResources,
+  limitName: keyof DeploymentResources,
+  maximum: number,
+  unit: string,
+): string | undefined {
+  const {
+    [requestName]: request = current?.[requestName],
+    [limitName]: limit = current?.[limitName],
+  } = input;
+  for (const [name, value] of [
+    [requestName, request],
+    [limitName, limit],
+  ] as const)
+    if (
+      value !== undefined &&
+      (!Number.isSafeInteger(value) || value < 1 || value > maximum)
+    )
+      return `${name} must be a whole number between 1 and ${maximum} ${unit}.`;
+  if (request !== undefined && limit !== undefined && request > limit)
+    return `${requestName} (${request} ${unit}) cannot exceed ${limitName} (${limit} ${unit}).`;
+  return undefined;
+}
+
+/** Check the supplied memory settings, including inherited values when known. */
 export function deploymentMemoryProblem(
   input: Partial<DeploymentMemory>,
   current?: DeploymentMemory,
 ): string | undefined {
-  const {
-    memoryRequestMi = current?.memoryRequestMi,
-    memoryLimitMi = current?.memoryLimitMi,
-  } = input;
-  for (const [name, value] of Object.entries({
-    memoryRequestMi,
-    memoryLimitMi,
-  }))
-    if (
-      value !== undefined &&
-      (!Number.isSafeInteger(value) ||
-        value < 1 ||
-        value > artifactLimits.memoryMi)
-    )
-      return `${name} must be a whole number between 1 and ${artifactLimits.memoryMi} MiB.`;
-  if (
-    memoryRequestMi !== undefined &&
-    memoryLimitMi !== undefined &&
-    memoryRequestMi > memoryLimitMi
-  )
-    return `memoryRequestMi (${memoryRequestMi} MiB) cannot exceed memoryLimitMi (${memoryLimitMi} MiB).`;
-  return undefined;
+  return resourceProblem(
+    input,
+    current,
+    "memoryRequestMi",
+    "memoryLimitMi",
+    artifactLimits.memoryMi,
+    "MiB",
+  );
+}
+
+/** Check the supplied CPU settings, including inherited values when known. */
+export function deploymentCpuProblem(
+  input: Partial<DeploymentCpu>,
+  current?: DeploymentCpu,
+): string | undefined {
+  return resourceProblem(
+    input,
+    current,
+    "cpuRequestMilli",
+    "cpuLimitMilli",
+    artifactLimits.cpuMilli,
+    "millicores",
+  );
 }
 
 /** Runtime settings of a dynamic artifact's deployment. */
-export interface ArtifactDeploymentSettings extends DeploymentMemory {
+export interface ArtifactDeploymentSettings extends DeploymentResources {
   /** Port the container listens on; also passed to it as `PORT`. */
   readonly port: number;
   readonly env: Readonly<Record<string, string>>;
@@ -342,7 +383,7 @@ export interface StartBuildInput {
  * Make a build of a dynamic artifact live. Omitted settings keep the live deployment's values, or
  * the defaults for a first deployment. A null disk or health path removes it.
  */
-export interface DeployInput extends Partial<DeploymentMemory> {
+export interface DeployInput extends Partial<DeploymentResources> {
   /** Build number to deploy; the latest successful build when omitted. */
   readonly build?: number;
   readonly port?: number;
@@ -371,6 +412,8 @@ export const defaultDeploymentSettings: ArtifactDeploymentSettings = {
   port: 8080,
   memoryRequestMi: 128,
   memoryLimitMi: 512,
+  cpuRequestMilli: 50,
+  cpuLimitMilli: 1000,
   env: {},
   database: false,
   capabilities: [],

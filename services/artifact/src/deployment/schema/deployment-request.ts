@@ -14,6 +14,11 @@ const memoryMi = Type.Optional(
   Type.Integer({ minimum: 1, maximum: artifactLimits.memoryMi }),
 );
 
+/** CPU is specified in whole millicores, with 1000 millicores per CPU. */
+const cpuMilli = Type.Optional(
+  Type.Integer({ minimum: 1, maximum: artifactLimits.cpuMilli }),
+);
+
 /** Request body deploying a build; omitted settings keep the live deployment's values. */
 export const deployBody = Type.Object(
   {
@@ -21,6 +26,8 @@ export const deployBody = Type.Object(
     port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
     memoryRequestMi: memoryMi,
     memoryLimitMi: memoryMi,
+    cpuRequestMilli: cpuMilli,
+    cpuLimitMilli: cpuMilli,
     env: Type.Optional(
       Type.Record(
         Type.String({ pattern: environmentNamePattern }),
