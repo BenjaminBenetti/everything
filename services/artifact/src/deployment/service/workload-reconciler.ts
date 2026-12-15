@@ -118,6 +118,8 @@ export class WorkloadReconciler {
         port: deployment.port,
         memoryRequestMi: deployment.memoryRequestMi,
         memoryLimitMi: deployment.memoryLimitMi,
+        cpuRequestMilli: deployment.cpuRequestMilli,
+        cpuLimitMilli: deployment.cpuLimitMilli,
         env: deployment.env,
         database: deployment.database,
         capabilities: deployment.capabilities,

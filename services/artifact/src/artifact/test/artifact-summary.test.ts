@@ -63,6 +63,8 @@ test("summaries expose only public capability flags from the owner's current dep
     build: 1,
     imageDigest: `sha256:${"a".repeat(64)}`,
     author: ada,
+    cpuRequestMilli: 175,
+    cpuLimitMilli: 1125,
     database: true,
     capabilities: ["everything-api"],
     env: { PRIVATE_VALUE: "not-public" },
@@ -86,11 +88,16 @@ test("summaries expose only public capability flags from the owner's current dep
   assert.ok(!JSON.stringify(list).includes("not-public"));
   assert.equal("env" in summary, false);
   assert.equal("deployment" in summary, false);
+  assert.equal("cpuLimitMilli" in summary, false);
   for (const item of list.filter((item) => item.id !== app.id)) {
     assert.equal(item.database, false);
     assert.deepEqual(item.capabilities, []);
   }
   const details = await service.details(owner, app.id);
+  assert.equal(details.deployment?.cpuRequestMilli, 175);
+  assert.equal(details.deployment?.cpuLimitMilli, 1125);
+  assert.equal((await service.details(owner, "report")).deployment, null);
+  assert.equal((await service.details(owner, "draft")).deployment, null);
   assert.equal(details.database, summary.database);
   assert.deepEqual(details.capabilities, summary.capabilities);
 

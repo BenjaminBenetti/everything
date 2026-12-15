@@ -140,7 +140,7 @@ Main agents manage apps only through these tools, which call the app service's i
 | `publish_app` | Static | Snapshot a workspace directory as a revision and make it live, or re-activate an earlier revision. |
 | `build_app` | Dynamic | Upload a workspace directory as build source, respecting `.dockerignore`, and start an image build from its Dockerfile. Returns a build ID immediately. |
 | `get_app_build` | Dynamic | Show build status, image digest, and the end of the build log, optionally waiting briefly. |
-| `deploy_app` | Dynamic | Make a build live with its port, environment, database, disk, and health-check settings. Defaults to the latest successful build. |
+| `deploy_app` | Dynamic | Make a build live with its CPU, memory, port, environment, database, disk, and health-check settings. Defaults to the latest successful build. |
 | `stop_app` | Dynamic | Stop the app's pod and keep its database and disk. |
 | `get_app_logs` | Dynamic | Show recent container logs, including those from the last crash. |
 | `view_app` | Both | Return a short-lived pass and in-cluster links that open the app from the main agent's own pod as the user sees it, with ready-to-run curl and headless Chromium commands for reading its HTML, calling its API, or taking a screenshot. |
@@ -167,7 +167,7 @@ Each app pod receives:
 - When it requests a disk, a persistent volume mounted at `/data`.
 - A writable `/tmp`.
 
-Artifact pods run in a separate `everything-artifacts` namespace under the restricted Pod Security Standard: as a non-root user, without a Kubernetes API token, and within fixed CPU and memory limits. Traffic flows in both directions: requests from the internet reach a pod through the app host and the app service, and pods can open connections to the internet. An app's database and disk survive stops and redeployments; deleting the app removes them.
+Artifact pods run in a separate `everything-artifacts` namespace as a non-root user without a Kubernetes API token. Each dynamic app release stores its own CPU and memory requests and limits. Teammates can change them with `deploy_app` and inspect them with `get_app`. Requests from the internet reach a pod through the app host and the app service, and pods can open connections to the internet. An app's database and disk survive stops and redeployments. Deleting the app removes them.
 
 ### Serving and access
 

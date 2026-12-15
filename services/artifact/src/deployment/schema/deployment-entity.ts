@@ -27,6 +27,16 @@ export const DeploymentEntity = new EntitySchema<DeploymentRecord>({
       type: "integer",
       default: defaultDeploymentSettings.memoryLimitMi,
     },
+    cpuRequestMilli: {
+      name: "cpu_request_milli",
+      type: "integer",
+      default: defaultDeploymentSettings.cpuRequestMilli,
+    },
+    cpuLimitMilli: {
+      name: "cpu_limit_milli",
+      type: "integer",
+      default: defaultDeploymentSettings.cpuLimitMilli,
+    },
     env: { type: "jsonb" },
     database: { type: "boolean" },
     capabilities: { type: "jsonb", default: () => "'[]'::jsonb" },

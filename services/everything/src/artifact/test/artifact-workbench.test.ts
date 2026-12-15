@@ -246,7 +246,12 @@ test("deploying resolves named credentials among the owner's own, after reading 
       return {
         id: appId,
         credentialGeneration: 7,
-        deployment: { memoryRequestMi: 384, memoryLimitMi: 768 },
+        deployment: {
+          memoryRequestMi: 384,
+          memoryLimitMi: 768,
+          cpuRequestMilli: 275,
+          cpuLimitMilli: 950,
+        },
       } as unknown as ArtifactDetails;
     },
     deploy: async (actor: unknown, reference: string, input: unknown) => {
@@ -304,11 +309,27 @@ test("deploying resolves named credentials among the owner's own, after reading 
     ["generation"],
     "invalid memory must not resolve credentials",
   );
+  for (const input of [{ cpuLimitMilli: 274 }, { cpuRequestMilli: 951 }]) {
+    events.length = 0;
+    await assert.rejects(
+      workbench.deploy(context, "bot", {
+        ...input,
+        credentials: [{ name: "slack", env: "SLACK_BOT_TOKEN" }],
+      }),
+      { code: "INVALID_APP_CPU", message: /cpuRequestMilli.*cpuLimitMilli/ },
+    );
+    assert.deepEqual(
+      events,
+      ["generation"],
+      "invalid CPU must not resolve credentials",
+    );
+  }
   assert.deepEqual(deployed, []);
   events.length = 0;
   const result = await workbench.deploy(context, "bot", {
     build: 2,
     memoryLimitMi: 1024,
+    cpuRequestMilli: 950,
     credentials: [{ name: "slack", env: "SLACK_BOT_TOKEN" }],
   });
   // The generation is read before the grant is authorized, so a removal in between refuses it,
@@ -321,6 +342,7 @@ test("deploying resolves named credentials among the owner's own, after reading 
       {
         build: 2,
         memoryLimitMi: 1024,
+        cpuRequestMilli: 950,
         credentials: [
           {
             credentialId,

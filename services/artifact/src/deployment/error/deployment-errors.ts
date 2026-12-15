@@ -8,6 +8,14 @@ export class InvalidDeploymentMemoryError extends ApplicationError {
   }
 }
 
+/** The supplied CPU settings conflict or fall outside the supported range. */
+export class InvalidDeploymentCpuError extends ApplicationError {
+  /** Explain which CPU setting needs to change. */
+  constructor(problem: string) {
+    super(400, "INVALID_DEPLOYMENT_CPU", problem);
+  }
+}
+
 /** A deployment tried to set a variable the app service sets itself. */
 export class ReservedVariableError extends ApplicationError {
   /** Name the reserved variable. */

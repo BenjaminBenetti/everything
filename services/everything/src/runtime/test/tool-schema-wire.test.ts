@@ -287,9 +287,14 @@ test("ChatGPT tools say strict: false and keep their declared required fields, w
     }
 });
 
-test("deploy_app sends optional whole MiB counts unchanged and get_app returns the effective settings", async (context) => {
+test("deploy_app sends optional CPU and memory counts unchanged and get_app returns effective settings", async (context) => {
   const requests: unknown[] = [];
-  const deployment = { memoryRequestMi: 192, memoryLimitMi: 1536 };
+  const deployment = {
+    memoryRequestMi: 192,
+    memoryLimitMi: 1536,
+    cpuRequestMilli: 275,
+    cpuLimitMilli: 1750,
+  };
   const gateway = new HttpArtifactGateway(
     {
       url: "http://apps.test",
@@ -306,6 +311,8 @@ test("deploy_app sends optional whole MiB counts unchanged and get_app returns t
   const valid = [
     { name: "deploy_app", input: { ...deployment, basedOn: 2 } },
     { name: "deploy_app", input: { memoryLimitMi: 1536 } },
+    { name: "deploy_app", input: { cpuRequestMilli: 275 } },
+    { name: "deploy_app", input: { cpuLimitMilli: 1750 } },
     { name: "get_app", input: {} },
   ];
   const calls = [
@@ -316,6 +323,13 @@ test("deploy_app sends optional whole MiB counts unchanged and get_app returns t
         input: { memoryRequestMi },
       }),
     ),
+    ...["cpuRequestMilli", "cpuLimitMilli"].flatMap((field) =>
+      ["250", "250m", true, null, 1.5, 0, 64001].map((value) => ({
+        name: "deploy_app",
+        input: { [field]: value },
+      })),
+    ),
+    { name: "deploy_app", input: { cpuRequestMilli: 501, cpuLimitMilli: 500 } },
   ];
   for (const [index, { name, input }] of calls.entries()) {
     const { session, bodies } = await teammate(
@@ -327,7 +341,7 @@ test("deploy_app sends optional whole MiB counts unchanged and get_app returns t
           : responses(),
       workbench,
     );
-    await session.prompt("Check the app's memory");
+    await session.prompt("Check the app's CPU and memory");
     const tool = sentTools(bodies[0]).find(
       (tool) => tool.name === "deploy_app",
     )!;
@@ -336,15 +350,20 @@ test("deploy_app sends optional whole MiB counts unchanged and get_app returns t
       properties: Record<string, Record<string, unknown>>;
     };
     assert.deepEqual(schema.required, ["app"]);
-    for (const [field, initial] of [
-      ["memoryRequestMi", 128],
-      ["memoryLimitMi", 512],
+    for (const [field, initial, maximum, unit] of [
+      ["memoryRequestMi", 128, artifactLimits.memoryMi, "MiB"],
+      ["memoryLimitMi", 512, artifactLimits.memoryMi, "MiB"],
+      ["cpuRequestMilli", 50, 64000, "millicores"],
+      ["cpuLimitMilli", 1000, 64000, "millicores"],
     ] as const) {
       const property = schema.properties[field]!;
       assert.equal(property.type, "integer");
       assert.equal(property.minimum, 1);
-      assert.equal(property.maximum, artifactLimits.memoryMi);
-      assert.match(String(property.description), new RegExp(`MiB.*${initial}`));
+      assert.equal(property.maximum, maximum);
+      assert.match(
+        String(property.description),
+        new RegExp(`${unit}.*Defaults to ${initial}`),
+      );
     }
     const output = (bodies[1]!.input as Record<string, unknown>[]).find(
       (item) => item.type === "function_call_output",
@@ -354,12 +373,20 @@ test("deploy_app sends optional whole MiB counts unchanged and get_app returns t
         JSON.parse(String(output?.output)).deployment,
         deployment,
       );
-    else assert.match(String(output?.output), /memoryRequestMi.*MiB/);
+    else if ("memoryRequestMi" in input)
+      assert.match(String(output?.output), /memoryRequestMi.*MiB/);
+    else
+      assert.match(
+        String(output?.output),
+        /cpu(Request|Limit)Milli.*millicores/,
+      );
   }
   const url = "http://apps.test/internal/v1/owners/owner/artifacts/game";
   assert.deepEqual(requests, [
     [`${url}/deployments`, { ...deployment, basedOn: 2 }],
     [`${url}/deployments`, { memoryLimitMi: 1536 }],
+    [`${url}/deployments`, { cpuRequestMilli: 275 }],
+    [`${url}/deployments`, { cpuLimitMilli: 1750 }],
     [url, undefined],
   ]);
 });

@@ -98,6 +98,8 @@ export function representDetails(
         port: history.deployment.port,
         memoryRequestMi: history.deployment.memoryRequestMi,
         memoryLimitMi: history.deployment.memoryLimitMi,
+        cpuRequestMilli: history.deployment.cpuRequestMilli,
+        cpuLimitMilli: history.deployment.cpuLimitMilli,
         env: history.deployment.env,
         database: history.deployment.database,
         capabilities: history.deployment.capabilities,

@@ -95,6 +95,8 @@ test("a first deployment uses the defaults, runs the latest successful build, an
   assert.equal(deployment?.port, 8080);
   assert.equal(deployment?.memoryRequestMi, 128);
   assert.equal(deployment?.memoryLimitMi, 512);
+  assert.equal(deployment?.cpuRequestMilli, 50);
+  assert.equal(deployment?.cpuLimitMilli, 1000);
   assert.equal(deployment?.database, false);
   assert.deepEqual(deployment?.capabilities, []);
   assert.equal(deployment?.diskGi, null);
@@ -118,28 +120,54 @@ test("each memory setting can first be supplied alone, including equality and th
   }
 });
 
-test("invalid memory never commits, prunes, or reconciles a release", async (t) => {
+test("CPU settings accept partial first deployments, equality and both bounds", async () => {
+  for (const [input, expected] of [
+    [{ cpuRequestMilli: 1 }, [1, 1000]],
+    [{ cpuRequestMilli: 1000 }, [1000, 1000]],
+    [{ cpuLimitMilli: 50 }, [50, 50]],
+    [{ cpuLimitMilli: 64000 }, [50, 64000]],
+    [{ cpuRequestMilli: 1, cpuLimitMilli: 1 }, [1, 1]],
+    [{ cpuRequestMilli: 64000, cpuLimitMilli: 64000 }, [64000, 64000]],
+  ] as const) {
+    const { service, deployments, scope } = await fixture();
+    await service.deploy(owner, ada, "app", input);
+    const first = await deployments.findByRelease(scope, 1);
+    assert.deepEqual([first?.cpuRequestMilli, first?.cpuLimitMilli], expected);
+  }
+});
+
+/** Both boundaries must reject malformed counts before the app changes. */
+const resourceFields = [
+  ["memoryRequestMi", artifactLimits.memoryMi, "INVALID_DEPLOYMENT_MEMORY"],
+  ["memoryLimitMi", artifactLimits.memoryMi, "INVALID_DEPLOYMENT_MEMORY"],
+  ["cpuRequestMilli", artifactLimits.cpuMilli, "INVALID_DEPLOYMENT_CPU"],
+  ["cpuLimitMilli", artifactLimits.cpuMilli, "INVALID_DEPLOYMENT_CPU"],
+] as const;
+
+test("invalid resources never commit, prune, or reconcile a release", async (t) => {
   const { service, releases, deployments, reconciled } = await fixture();
   const commit = t.mock.method(releases, "commit");
   const prune = t.mock.method(deployments, "prune");
-  const invalid = { code: "INVALID_DEPLOYMENT_MEMORY", status: 400 };
-  for (const field of ["memoryRequestMi", "memoryLimitMi"]) {
+  for (const [field, maximum, code] of resourceFields) {
     for (const value of [
       null,
       true,
       "256",
       "1Gi",
+      "50m",
+      [50],
+      {},
       0,
       -1,
       1.5,
       NaN,
       Infinity,
       Number.MAX_SAFE_INTEGER + 1,
-      artifactLimits.memoryMi + 1,
+      maximum + 1,
     ])
       await assert.rejects(
         service.deploy(owner, ada, "app", { [field]: value }),
-        invalid,
+        { code, status: 400, message: new RegExp(field) },
       );
   }
   for (const input of [
@@ -147,13 +175,47 @@ test("invalid memory never commits, prunes, or reconciles a release", async (t) 
     { memoryLimitMi: 127 },
     { memoryRequestMi: 257, memoryLimitMi: 256 },
   ])
-    await assert.rejects(service.deploy(owner, ada, "app", input), invalid);
+    await assert.rejects(service.deploy(owner, ada, "app", input), {
+      code: "INVALID_DEPLOYMENT_MEMORY",
+      status: 400,
+    });
+  for (const input of [
+    { cpuRequestMilli: 1001 },
+    { cpuLimitMilli: 49 },
+    { cpuRequestMilli: 501, cpuLimitMilli: 500 },
+  ])
+    await assert.rejects(service.deploy(owner, ada, "app", input), {
+      code: "INVALID_DEPLOYMENT_CPU",
+      status: 400,
+    });
   assert.equal(commit.mock.callCount(), 0);
   assert.equal(prune.mock.callCount(), 0);
   assert.deepEqual(reconciled, []);
 });
 
-test("the deployment API rejects malformed memory and returns effective numbers on every release", async (t) => {
+test("queued CPU changes check the new live request under the app lock", async () => {
+  const { service, deployments, reconciled } = await fixture();
+  // The second change would fit the initial request of 50, but the first raises it to 250.
+  await Promise.all([
+    service.deploy(owner, ada, "app", { cpuRequestMilli: 250 }),
+    assert.rejects(service.deploy(owner, ada, "app", { cpuLimitMilli: 200 }), {
+      code: "INVALID_DEPLOYMENT_CPU",
+      message: /cpuRequestMilli.*250.*cpuLimitMilli.*200/,
+    }),
+  ]);
+  await assert.rejects(
+    service.deploy(owner, ada, "app", { cpuLimitMilli: 200, basedOn: 0 }),
+    { code: "RELEASE_CONFLICT" },
+  );
+  await assert.rejects(
+    service.deploy("another", ada, "app", { cpuLimitMilli: 200 }),
+    { code: "ARTIFACT_NOT_FOUND" },
+  );
+  assert.equal(reconciled.length, 1);
+  assert.equal(deployments.records.length, 1);
+});
+
+test("the deployment API rejects malformed resources and returns effective numbers on every release", async (t) => {
   const { service, artifacts, deployments, reconciled } = await fixture();
   const api = Fastify({ ajv: strictRequestValidation });
   t.after(() => api.close());
@@ -185,32 +247,60 @@ test("the deployment API rejects malformed memory and returns effective numbers 
         "x-everything-actor-name": ada.name,
       },
     });
-  for (const field of ["memoryRequestMi", "memoryLimitMi"]) {
+  for (const [field, maximum, code] of resourceFields) {
     for (const value of [
       "256",
+      "100m",
+      [50],
+      {},
       true,
       null,
       0,
       -1,
       1.5,
-      artifactLimits.memoryMi + 1,
+      maximum + 1,
     ]) {
       const response = await deploy({ [field]: value });
       assert.equal(response.statusCode, 400);
+      assert.equal(response.json().code, code);
       assert.match(response.json().message, new RegExp(field));
     }
   }
+  assert.equal((await deploy({ cpuLimit: 2 })).statusCode, 400);
+  assert.equal((await deploy({ cpuLimitMilli: 49 })).statusCode, 400);
+  assert.equal(
+    (await deploy({ cpuRequestMilli: 501, cpuLimitMilli: 500 })).statusCode,
+    400,
+  );
   assert.equal(reconciled.length, 0);
+  assert.equal(deployments.records.length, 0);
   for (const [payload, expected] of [
-    [{}, [128, 512]],
-    [{ memoryRequestMi: 601, memoryLimitMi: 1234 }, [601, 1234]],
-    [{ memoryLimitMi: 601 }, [601, 601]],
+    [{}, [128, 512, 50, 1000]],
+    [
+      {
+        memoryRequestMi: 601,
+        memoryLimitMi: 1234,
+        cpuRequestMilli: 300,
+        cpuLimitMilli: 1500,
+      },
+      [601, 1234, 300, 1500],
+    ],
+    [{ memoryLimitMi: 601 }, [601, 601, 300, 1500]],
+    [{ cpuLimitMilli: 300 }, [601, 601, 300, 300]],
+    [{ cpuRequestMilli: 10 }, [601, 601, 10, 300]],
+    [{ cpuLimitMilli: 2500 }, [601, 601, 10, 2500]],
+    [{ cpuRequestMilli: 2500 }, [601, 601, 2500, 2500]],
   ] as const) {
     const response = await deploy(payload);
     assert.equal(response.statusCode, 200);
     const { deployment } = response.json();
     assert.deepEqual(
-      [deployment.memoryRequestMi, deployment.memoryLimitMi],
+      [
+        deployment.memoryRequestMi,
+        deployment.memoryLimitMi,
+        deployment.cpuRequestMilli,
+        deployment.cpuLimitMilli,
+      ],
       expected,
     );
     assert.equal("imageDigest" in deployment, false);
@@ -221,7 +311,14 @@ test("the deployment API rejects malformed memory and returns effective numbers 
     conflict.json().message,
     /memoryRequestMi.*601.*memoryLimitMi.*600/,
   );
-  assert.equal(reconciled.length, 3);
+  const cpuConflict = await deploy({ cpuLimitMilli: 2499 });
+  assert.equal(cpuConflict.statusCode, 400);
+  assert.match(
+    cpuConflict.json().message,
+    /cpuRequestMilli.*2500.*cpuLimitMilli.*2499/,
+  );
+  assert.equal(reconciled.length, 7);
+  assert.equal(deployments.records.length, 7);
 });
 
 test("later deployments keep omitted settings and replace given ones", async () => {

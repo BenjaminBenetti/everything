@@ -115,6 +115,11 @@ function readinessProbe(workload: ArtifactWorkload): V1Probe {
     : { tcpSocket: { port: "http" }, ...timing };
 }
 
+/** Express whole CPUs without a suffix and keep fractional CPUs exact in millicores. */
+function cpuQuantity(millicores: number): string {
+  return millicores % 1000 === 0 ? String(millicores / 1000) : `${millicores}m`;
+}
+
 /** The artifact's pod: unprivileged, with writable `/tmp`, and `/data` when it has a disk. */
 function podTemplate(
   workload: ArtifactWorkload,
@@ -189,11 +194,11 @@ function podTemplate(
           },
           resources: {
             requests: {
-              cpu: "50m",
+              cpu: cpuQuantity(workload.settings.cpuRequestMilli),
               memory: `${workload.settings.memoryRequestMi}Mi`,
             },
             limits: {
-              cpu: "1",
+              cpu: cpuQuantity(workload.settings.cpuLimitMilli),
               memory: `${workload.settings.memoryLimitMi}Mi`,
             },
           },

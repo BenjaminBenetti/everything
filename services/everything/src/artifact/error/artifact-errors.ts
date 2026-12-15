@@ -8,6 +8,14 @@ export class InvalidAppMemoryError extends ApplicationError {
   }
 }
 
+/** The teammate's CPU settings conflict or fall outside the supported range. */
+export class InvalidAppCpuError extends ApplicationError {
+  /** Tell the teammate which setting to change. */
+  constructor(problem: string) {
+    super(400, "INVALID_APP_CPU", problem);
+  }
+}
+
 /** The app service answered with a failure; its message is written for teammates and users. */
 export class ArtifactRequestFailure extends Error {
   /** Keep the app service's status and code for callers that map them. */
