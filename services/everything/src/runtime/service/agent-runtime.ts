@@ -59,6 +59,15 @@ export class AgentRuntime {
     return this.session.subagents;
   }
 
+  /** Include queued wakeups and native compaction, excluding the display-only idle grace period. */
+  get busy(): boolean {
+    return (
+      this.current.status === "running" ||
+      !!this.session.background?.running ||
+      this.session.compacting
+    );
+  }
+
   /** Combine the latest turn state with live activity and background teammate counts. */
   get status(): SessionRuntimeStatus {
     const background = this.session.background;

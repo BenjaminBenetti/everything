@@ -24,4 +24,6 @@ export interface ConversationClient {
   send(agentId: string, input: MessageInput): Promise<MessageReceipt>;
   /** Acknowledge exact messages received in the open chat or read from older history. */
   read(agentId: string, messageIds: readonly string[]): Promise<void>;
+  /** Clear the main thread only if its latest message still matches the owner's confirmation. */
+  reset(agentId: string, lastMessageId: string | null): Promise<void>;
 }

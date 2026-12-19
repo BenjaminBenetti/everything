@@ -29,6 +29,7 @@ import { AgentEditingService } from "../../agent/service/agent-editing-service.j
 import { AgentModelInfoService } from "../../agent/service/agent-model-info-service.js";
 import { PostgresMessageRepository } from "../../conversation/repository/postgres-message-repository.js";
 import { ConversationService } from "../../conversation/service/conversation-service.js";
+import { PiMainThreadReset } from "../../runtime/adapter/pi-main-thread-reset.js";
 import { PostgresAttachmentRepository } from "../../attachment/repository/postgres-attachment-repository.js";
 import { WorkspaceAttachmentFiles } from "../../attachment/adapter/workspace-attachment-files.js";
 import { AttachmentService } from "../../attachment/service/attachment-service.js";
@@ -324,6 +325,7 @@ async function main(): Promise<void> {
     ),
     workspaces,
     monitors,
+    new PiMainThreadReset(workspaces, messages),
   );
   const attachmentRepository = new PostgresAttachmentRepository(database);
   // Uploads land in the same volume folders the teammate pods mount, at the paths they see.

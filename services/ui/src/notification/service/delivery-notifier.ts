@@ -60,6 +60,8 @@ export class DeliveryNotifier {
   /** Changes on every activation and deactivation; deliveries from an earlier one are dropped. */
   private generation = 0;
   private readonly feed = new DeliveryHighWater();
+  /** Ignore delivery claims made from a page fetched before this teammate's reset. */
+  private readonly resetAt = new Map<string, number>();
   /** Chats open in this tab, with when each opened and what it has delivered since. */
   private readonly conversations = new Map<
     string,
@@ -102,6 +104,7 @@ export class DeliveryNotifier {
     this.generation++;
     this.activeSince = undefined;
     this.feed.reset();
+    this.resetAt.clear();
     for (const notification of this.shown.keys()) notification.close();
     this.shown.clear();
   }
@@ -133,7 +136,7 @@ export class DeliveryNotifier {
             ]
           : [],
       );
-    await this.deliver(deliveries, agents);
+    await this.deliver(deliveries, agents, fetchedAt);
   }
 
   /** Start following a chat opened in this tab, replacing any earlier baseline. */
@@ -168,12 +171,19 @@ export class DeliveryNotifier {
         text: message.text,
       })),
       [agent],
+      fetchedAt,
     );
   }
 
   /** Stop following a chat that closed; reopening it starts a new baseline. */
   forgetConversation(agentId: string): void {
     this.conversations.delete(agentId);
+  }
+
+  /** Retire already shown and pending notifications for this chat alone. */
+  resetConversation(agentId: string): void {
+    this.resetAt.set(agentId, this.now());
+    this.attend(agentId);
   }
 
   /** Close this tab's notifications about a teammate whose chat the user is now looking at. */
@@ -214,15 +224,19 @@ export class DeliveryNotifier {
   private async deliver(
     deliveries: readonly DeliveredMessage[],
     agents: readonly Agent[],
+    fetchedAt: number,
   ): Promise<void> {
     const generation = this.generation;
-    const due: DeliveredMessage[] = [];
+    const pending: DeliveredMessage[] = [];
     for (const delivery of deliveries) {
       // Attention is read before claiming, so a reply the user is watching is consumed, not shown.
       const attended = this.options.attending(delivery.agentId);
       const claimed = await this.options.claims.claim(delivery.messageId);
-      if (claimed && !attended) due.push(delivery);
+      if (claimed && !attended) pending.push(delivery);
     }
+    const due = pending.filter(
+      ({ agentId }) => fetchedAt > (this.resetAt.get(agentId) ?? -Infinity),
+    );
     // Turning notifications off, even if they're turned on again or another user signs in, while
     // claims were pending wins: nothing observed before that change is shown afterward.
     if (generation !== this.generation || !this.active || !due.length) return;

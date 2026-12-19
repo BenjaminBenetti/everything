@@ -16,4 +16,10 @@ export interface ConversationOperations {
   status(ownerId: string, agentId: string): Promise<RuntimeStatus>;
   /** Interrupt the current turn and retain the conversation. */
   interrupt(ownerId: string, agentId: string): Promise<void>;
+  /** Clear only the idle main thread the owner confirmed. */
+  reset(
+    ownerId: string,
+    agentId: string,
+    lastMessageId: string | null,
+  ): Promise<void>;
 }

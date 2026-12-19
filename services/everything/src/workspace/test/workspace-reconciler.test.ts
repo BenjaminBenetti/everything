@@ -121,3 +121,36 @@ test("stale listings do not recreate deleted teammates and directory-only orphan
   assert.equal(f.pods.has(first), false);
   assert.deepEqual(await f.files.list(), [second]);
 });
+
+test("maintenance waits for an admitted main reset and refuses later workspace writes", async (context) => {
+  const { reconciler } = await fixture(context);
+  let finish!: () => void;
+  const reset = reconciler.withWrite(
+    first,
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  let parked = false;
+  const barrier = reconciler.park().then(() => {
+    parked = true;
+  });
+  await new Promise((resume) => setImmediate(resume));
+  assert.equal(parked, false);
+  await assert.rejects(
+    reconciler.withWrite(second, async () => assert.fail()),
+    {
+      code: "WORKSPACE_UNAVAILABLE",
+    },
+  );
+  finish();
+  await Promise.all([reset, barrier]);
+  assert.equal(parked, true);
+  await assert.rejects(reconciler.remove(first), {
+    code: "WORKSPACE_UNAVAILABLE",
+  });
+  reconciler.unpark();
+  await reconciler.refresh();
+  await reconciler.withWrite(first, async () => {});
+});

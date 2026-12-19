@@ -230,7 +230,9 @@ function protectedApi(
     await credentialController(scope, dependencies.credentialGrants);
     await providerController(scope, dependencies.providers);
     await providerModelController(scope, dependencies.models);
-    await conversationController(scope, dependencies.conversations);
+    await conversationController(scope, dependencies.conversations, (request) =>
+      cookie.requireSignedInUser(request),
+    );
     await attachmentController(scope, dependencies.attachments);
     if (dependencies.workspaceImages)
       await workspaceImageController(scope, dependencies.workspaceImages);

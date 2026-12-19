@@ -55,6 +55,35 @@ export class HttpConversationClient implements ConversationClient {
     );
   }
 
+  /** Submit one confirmation, distinguishing work in progress from a change in history. */
+  async reset(agentId: string, lastMessageId: string | null): Promise<void> {
+    try {
+      await this.transport.request<void>(
+        `/v1/agents/${encodeURIComponent(agentId)}/messages/reset`,
+        { method: "POST", body: JSON.stringify({ lastMessageId }) },
+      );
+    } catch (error) {
+      if (error instanceof HttpRequestError) {
+        if (error.code === "CONVERSATION_BUSY")
+          throw new HttpRequestError(
+            error.status,
+            "This teammate still has work in progress. Wait for it to finish, then try again.",
+            error.code,
+          );
+        if (error.code === "CONVERSATION_CHANGED")
+          throw new HttpRequestError(
+            error.status,
+            "The main thread changed. Review the latest messages before resetting it.",
+            error.code,
+          );
+        throw error;
+      }
+      throw new Error(
+        "We couldn’t confirm the reset. Check the chat before trying again.",
+      );
+    }
+  }
+
   /**
    * Accept one deliberate submission; never automatically retry a POST. Blank text is left out, so a
    * message of only files is sent as attachments alone.

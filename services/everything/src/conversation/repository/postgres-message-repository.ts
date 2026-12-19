@@ -4,6 +4,7 @@ import {
   LessThan,
   MoreThan,
   ILike,
+  In,
   type DataSource,
   type EntityManager,
   type FindOptionsWhere,
@@ -15,7 +16,15 @@ import {
 import { BaseRepository } from "@everything/persistence/repository";
 import { serializableTransaction } from "@everything/persistence/transaction";
 import { AgentNotFoundError } from "../../agent/error/agent-errors.js";
+import type { AgentRecord } from "../../agent/model/agent-record.js";
 import { AgentEntity } from "../../agent/schema/agent-entity.js";
+import { activeJobRunStatuses } from "../../job/model/job.js";
+import { AgentJobEntity } from "../../job/schema/job-entity.js";
+import { JobRunEntity } from "../../job/schema/job-run-entity.js";
+import {
+  ConversationBusyError,
+  ConversationChangedError,
+} from "../error/conversation-errors.js";
 import type {
   MessageRepository,
   MessageScope,
@@ -85,6 +94,58 @@ export class PostgresMessageRepository
         messageId: message.id,
       });
       return this.toEntity(message);
+    });
+  }
+
+  /**
+   * Take the same parent lock as sends, then the job locks used by both manual and scheduled
+   * claims. READ COMMITTED sees a writer that finished while waiting. Never retry this transaction
+   * automatically, since its final step stages a replacement for the private Pi transcript.
+   */
+  async reset(
+    scope: MessageScope,
+    lastMessageId: string | null,
+    prepare: () => Promise<void>,
+  ): Promise<void> {
+    await this.orm.manager.transaction("READ COMMITTED", async (manager) => {
+      const { id: agentId } = await this.lockAgent(manager, scope);
+      const jobs = await manager.getRepository(AgentJobEntity).find({
+        where: { agentId },
+        select: { id: true },
+        order: { id: "ASC" },
+        lock: { mode: "pessimistic_read" },
+      });
+      if (
+        jobs.length &&
+        (await manager.getRepository(JobRunEntity).existsBy({
+          jobId: In(jobs.map((job) => job.id)),
+          status: In([...activeJobRunStatuses]),
+        }))
+      )
+        throw new ConversationBusyError();
+
+      const messages = manager.getRepository(MessageEntity);
+      const last = await messages.findOne({
+        where: { agentId },
+        select: { id: true },
+        order: { sequence: "DESC" },
+      });
+      if ((last?.id ?? null) !== lastMessageId)
+        throw new ConversationChangedError();
+      // Foreign keys remove only these messages' updates and sent attachment references.
+      // Unsent uploads stay in the composer and no workspace file is removed.
+      await messages.delete({ agentId });
+      await prepare();
+    });
+  }
+
+  /** Wait out an ambiguous commit before deciding whether to install a staged context. */
+  isEmpty(scope: MessageScope): Promise<boolean> {
+    return this.orm.manager.transaction("READ COMMITTED", async (manager) => {
+      const { id: agentId } = await this.lockAgent(manager, scope);
+      return !(await manager
+        .getRepository(MessageEntity)
+        .existsBy({ agentId }));
     });
   }
 
@@ -181,20 +242,33 @@ export class PostgresMessageRepository
   // Persistence
   // ===========================================
 
+  /** Serialize reset with all message writers and recheck ownership inside the transaction. */
+  private async lockAgent(
+    manager: EntityManager,
+    { ownerId, agentId }: MessageScope,
+    mode: "pessimistic_read" | "pessimistic_write" = "pessimistic_write",
+  ): Promise<Pick<AgentRecord, "id" | "lastInteractedAt">> {
+    const agent = await manager.getRepository(AgentEntity).findOne({
+      where: { id: agentId, ownerId },
+      select: { id: true, lastInteractedAt: true },
+      lock: { mode },
+    });
+    if (!agent) throw new AgentNotFoundError();
+    return agent;
+  }
+
   /** Insert under the owned teammate's lock, advancing recency only for a user's sent message. */
   private async insert(
     manager: EntityManager,
-    { ownerId, agentId }: MessageScope,
+    scope: MessageScope,
     role: MessageRole,
     text: string,
   ): Promise<MessageRecord> {
-    const agent = await manager.getRepository(AgentEntity).findOne({
-      where: { id: agentId, ownerId },
-      lock: {
-        mode: role === "user" ? "pessimistic_write" : "pessimistic_read",
-      },
-    });
-    if (!agent) throw new AgentNotFoundError();
+    const agent = await this.lockAgent(
+      manager,
+      scope,
+      role === "user" ? "pessimistic_write" : "pessimistic_read",
+    );
     const repository = manager.getRepository(MessageEntity);
     const message = await repository.save(
       repository.create({ id: randomUUID(), agentId: agent.id, role, text }),
@@ -207,7 +281,7 @@ export class PostgresMessageRepository
       await manager
         .getRepository(AgentEntity)
         .update(
-          { id: agent.id, ownerId },
+          { id: agent.id, ownerId: scope.ownerId },
           { lastInteractedAt: message.createdAt },
         );
     return message;

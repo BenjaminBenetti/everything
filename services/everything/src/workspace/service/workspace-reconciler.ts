@@ -4,6 +4,7 @@ import AsyncLock from "async-lock";
 import type { AgentWorkspaces } from "../interface/agent-workspaces.js";
 import type { WorkspacePods } from "../interface/workspace-pods.js";
 import type { WorkspaceTargetSource } from "../interface/workspace-target-repository.js";
+import { WorkspaceUnavailableError } from "../error/workspace-errors.js";
 
 /** Reconcile durable teammate records to always-running pods and recover after partial failures. */
 export class WorkspaceReconciler implements AgentWorkspaces {
@@ -16,13 +17,13 @@ export class WorkspaceReconciler implements AgentWorkspaces {
   private running: Promise<void> | undefined;
   private stopped = false;
   private parked = false;
-  private readonly removals = new Set<Promise<void>>();
+  private readonly writes = new Set<Promise<void>>();
 
-  /** Drain controller and explicit file removals before the PVC owner copies or swaps data. */
+  /** Drain reconciliation, removals and main thread resets before copying or swapping the volume. */
   async park(): Promise<void> {
     this.parked = true;
     await this.running;
-    await Promise.all(this.removals);
+    await Promise.all(this.writes);
   }
   unpark() {
     this.parked = false;
@@ -84,21 +85,28 @@ export class WorkspaceReconciler implements AgentWorkspaces {
     return this.files.directory(agentId);
   }
 
+  /** Admit a scoped storage change only while ordinary workspace writes are allowed. */
+  async withWrite(agentId: string, work: () => Promise<void>): Promise<void> {
+    if (this.parked || this.stopped) throw new WorkspaceUnavailableError();
+    const write = this.locks.acquire(agentId, work);
+    this.writes.add(write);
+    try {
+      await write;
+    } finally {
+      this.writes.delete(write);
+    }
+  }
+
   /** Remove infrastructure before deleting files, serialized against stale reconciliation snapshots. */
   async remove(agentId: string): Promise<void> {
-    if (this.parked) throw new Error("Teammate storage is being restored.");
-    const removal = this.locks
-      .acquire(agentId, async () => {
+    await this.withWrite(agentId, async () => {
+      try {
         await this.pods.remove(agentId);
         await this.files.remove(agentId);
-      })
-      .catch(() => this.reportFailure(agentId));
-    this.removals.add(removal);
-    try {
-      await removal;
-    } finally {
-      this.removals.delete(removal);
-    }
+      } catch {
+        this.reportFailure(agentId);
+      }
+    });
   }
 
   /** Re-read desired state under each lock so deleted teammates cannot be resurrected by old listings. */

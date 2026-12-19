@@ -15,3 +15,27 @@ export class EmptyMessageError extends ApplicationError {
     super(400, "MESSAGE_EMPTY", "Write a message or attach a file to send.");
   }
 }
+
+/** Reset never stops a turn, discards queued work, or interrupts a monitor. */
+export class ConversationBusyError extends ApplicationError {
+  /** Ask the owner to retry when the teammate is idle. */
+  constructor() {
+    super(
+      409,
+      "CONVERSATION_BUSY",
+      "This teammate still has work in progress. Wait for it to finish, then try again.",
+    );
+  }
+}
+
+/** Another client may have sent or received a message since the owner chose Reset. */
+export class ConversationChangedError extends ApplicationError {
+  /** Require a new confirmation before clearing a different history. */
+  constructor() {
+    super(
+      409,
+      "CONVERSATION_CHANGED",
+      "The main thread changed. Review the latest messages before resetting it.",
+    );
+  }
+}

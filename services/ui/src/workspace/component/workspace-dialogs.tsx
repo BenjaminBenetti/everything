@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { Agent } from "@everything/agent-contracts";
 import { AgentEditor } from "../../agent/component/agent-editor.js";
+import { useConversationResets } from "../../conversation/hook/use-conversation-resets.js";
 import { AgentDetails } from "../../agent/component/agent-details.js";
 import { AgentDeletionDialog } from "../../agent/component/agent-deletion-dialog.js";
 import { NotificationDialog } from "../../notification/component/notification-dialog.js";
@@ -40,6 +41,7 @@ export function WorkspaceDialogsProvider({
       : null,
   );
   const [notice, setNotice] = useState("");
+  const resetConversation = useConversationResets();
   useEffect(() => {
     if (!notice) return;
     const timeout = window.setTimeout(() => setNotice(""), 4000);
@@ -66,6 +68,7 @@ export function WorkspaceDialogsProvider({
           {...(dialog.agent ? { agent: dialog.agent } : {})}
           onClose={close}
           onSaved={setNotice}
+          onReset={resetConversation}
         />
       )}
       {dialog?.kind === "details" && (
