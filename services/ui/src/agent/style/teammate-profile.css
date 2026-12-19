@@ -53,8 +53,51 @@
 .teammate-editor .field:last-of-type {
   margin-bottom: 0;
 }
-.teammate-delete-action {
+.teammate-delete-action,
+.teammate-reset-action {
   margin-right: auto;
+}
+.teammate-reset-action {
+  padding-inline: 8px;
+}
+.teammate-editor-actions:has(.teammate-reset-action) {
+  flex-wrap: wrap;
+}
+.teammate-editor-actions .teammate-reset-feedback {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+}
+@media (max-width: 480px) {
+  .teammate-reset-action {
+    width: 100%;
+  }
+}
+/* Leave room for the full name and a retry message on a landscape phone. */
+@media (max-height: 420px) {
+  .teammate-editor:has(.teammate-reset-action),
+  .dialog-content.teammate-reset-confirmation {
+    padding-block: 12px;
+    overflow-y: auto;
+  }
+  .teammate-editor-actions:has(.teammate-reset-action) {
+    margin-top: 12px;
+    padding-top: 12px;
+  }
+  .dialog-content.teammate-reset-confirmation {
+    width: 540px;
+    display: block;
+  }
+  .teammate-reset-confirmation .dialog-head {
+    margin-bottom: 6px;
+  }
+  .teammate-reset-confirmation .dialog-copy,
+  .teammate-reset-confirmation .form-error {
+    margin: 0 0 12px;
+  }
+  .teammate-reset-confirmation .confirmation-actions {
+    padding-top: 12px;
+  }
 }
 
 /* ===========================================

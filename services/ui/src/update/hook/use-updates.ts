@@ -23,7 +23,9 @@ export function useUpdates(seen = false) {
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: !!profile,
     staleTime: 5_000,
-    refetchInterval: seen ? false : 5_000,
+    // A reset on another device also removes the messages in an open Seen history.
+    refetchInterval: 5_000,
+    gcTime: 0,
     retry: false,
   });
 }

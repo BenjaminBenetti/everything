@@ -50,3 +50,10 @@ export const messageHistoryQuery = Type.Object(
   { additionalProperties: false },
 );
 export type MessageHistoryQuery = Static<typeof messageHistoryQuery>;
+
+/** Bind a destructive confirmation to the last message present when the dialog opened. */
+export const resetMainThreadBody = Type.Object(
+  { lastMessageId: Type.Union([Type.String({ format: "uuid" }), Type.Null()]) },
+  { additionalProperties: false },
+);
+export type ResetMainThreadBody = Static<typeof resetMainThreadBody>;

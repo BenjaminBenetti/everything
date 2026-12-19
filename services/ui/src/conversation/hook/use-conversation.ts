@@ -24,6 +24,8 @@ export function useConversation(agentId: string, targetMessageId?: string) {
       return { runtime, page };
     },
     enabled: !!profile,
+    // Returning to a closed chat must not briefly render messages reset on another device.
+    gcTime: 0,
     retry: false,
     // An open conversation receives replies even when another tab or window has focus.
     refetchIntervalInBackground: true,
@@ -37,8 +39,8 @@ export function useConversation(agentId: string, targetMessageId?: string) {
     },
   });
   useEffect(() => {
-    if (snapshot.data)
-      setHistory((current) => refreshHistory(current, snapshot.data.page));
+    const page = snapshot.data?.page;
+    setHistory((current) => (page ? refreshHistory(current, page) : undefined));
   }, [snapshot.data]);
   const send = useMutation({
     mutationFn: (input: MessageInput) => client.send(agentId, input),
@@ -62,6 +64,10 @@ export function useConversation(agentId: string, targetMessageId?: string) {
           : current,
       ),
   });
+  // Detach pending pagination and any previous load error when the live chat has no older page.
+  useEffect(() => {
+    if (!snapshot.data?.page.nextCursor) older.reset();
+  }, [snapshot.data?.page.nextCursor, older.reset]);
   const targetFound = !!history?.messages.some(
     (message) => message.id === targetMessageId,
   );

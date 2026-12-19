@@ -11,10 +11,13 @@ import { AgentRuntime } from "../../runtime/service/agent-runtime.js";
 import { ReplyingAgentSession } from "../../runtime/service/replying-agent-session.js";
 import type { AgentWorkspaces } from "../../workspace/interface/agent-workspaces.js";
 import {
+  ConversationBusyError,
+  ConversationChangedError,
   EmptyMessageError,
   ServiceShuttingDownError,
 } from "../error/conversation-errors.js";
 import type { ConversationOperations } from "../interface/conversation-operations.js";
+import type { MainThreadReset } from "../interface/main-thread-reset.js";
 import type { ConversationMessageStore } from "../interface/message-repository.js";
 import type { MessagePage, MessageReceipt } from "../model/message.js";
 import type { SendMessageBody } from "../schema/message-request.js";
@@ -28,6 +31,7 @@ import type {
 import type {
   MonitorActivity,
   MonitorLifecycle,
+  MonitorOperations,
 } from "../../monitor/interface/monitor-operations.js";
 
 /** Coordinates durable chat and interruptible execution through runtime and storage interfaces. */
@@ -48,14 +52,16 @@ export class ConversationService
   // Construction
   // ===========================================
 
-  /** Inject agent ownership, visible-message storage, the runtime factory, agent working directories, and optional monitors to stop and count. */
+  /** Inject ownership, chat storage, runtime and workspace lifecycles, monitors and durable reset support. */
   constructor(
     private readonly agents: Pick<AgentCatalog, "get" | "delete">,
     private readonly messages: ConversationMessageStore,
     private readonly sessions: AgentSessionFactory,
     private readonly workspaces: Pick<AgentWorkspaces, "remove">,
     private readonly monitors?: Pick<MonitorLifecycle, "stopAgent"> &
+      Pick<MonitorOperations, "list"> &
       MonitorActivity,
+    private readonly mainThread?: MainThreadReset,
   ) {}
 
   // ===========================================
@@ -149,6 +155,34 @@ export class ConversationService
     });
   }
 
+  /** Reset only an idle teammate. The same lock admits sends, private messages and wakeups. */
+  async reset(
+    ownerId: string,
+    agentId: string,
+    lastMessageId: string | null,
+  ): Promise<void> {
+    await this.locks.run(agentId, async () => {
+      if (this.closing) throw new ServiceShuttingDownError();
+      const agent = await this.agents.get(ownerId, agentId);
+      const scope = { ownerId, agentId: agent.id };
+      const runtime = this.runtimes.get(agent.id);
+      // list includes completed commands whose event is still waiting for delivery.
+      const requireIdle = () => {
+        if (runtime?.busy || this.monitors?.list(scope).length)
+          throw new ConversationBusyError();
+      };
+      requireIdle();
+      if (!this.mainThread) throw new Error("Main thread storage unavailable");
+      await this.mainThread.reset(scope, lastMessageId, (sessionId) => {
+        // An internal completion may have woken the main session while we waited for storage.
+        requireIdle();
+        if (runtime && sessionId && runtime.status.sessionId !== sessionId)
+          throw new ConversationChangedError();
+        return this.unloadRuntime(agent.id);
+      });
+    });
+  }
+
   /** Stop work, remove desired state, then clean up its pod and files; reconciliation retries interrupted cleanup. */
   async delete(ownerId: string, agentId: string): Promise<void> {
     await this.locks.run(agentId, async () => {
@@ -186,8 +220,15 @@ export class ConversationService
     if (loaded && this.runtimeDefinitions.get(agent.id) === definition)
       return loaded;
     if (loaded) await this.unloadRuntime(agent.id);
+    await this.mainThread?.recover({
+      ownerId: agent.ownerId,
+      agentId: agent.id,
+    });
     let delivered = 0;
     const session = await this.sessions.create(agent, async (text) => {
+      // A delayed tool callback from a released session cannot repopulate a reset conversation.
+      if (this.runtimes.get(agent.id) !== runtime || !runtime.busy)
+        throw new Error("Session closed");
       await this.appendReply(agent, text);
       delivered++;
     });

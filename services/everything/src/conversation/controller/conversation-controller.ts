@@ -1,5 +1,6 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { subject } from "@everything/security/fastify";
+import { noContentResponse } from "../../http/schema/http-response.js";
 import {
   agentParams,
   type AgentParams,
@@ -13,7 +14,9 @@ import {
 import {
   sendMessageBody,
   messageHistoryQuery,
+  resetMainThreadBody,
   type MessageHistoryQuery,
+  type ResetMainThreadBody,
   type SendMessageBody,
 } from "../schema/message-request.js";
 
@@ -21,6 +24,7 @@ import {
 export async function conversationController(
   app: FastifyInstance,
   conversations: ConversationOperations,
+  requireSignedInUser: (request: FastifyRequest) => void,
 ): Promise<void> {
   app.get<{ Params: AgentParams; Querystring: MessageHistoryQuery }>(
     "/agents/:agentId/messages",
@@ -64,6 +68,29 @@ export async function conversationController(
             request.body,
           ),
         ),
+  );
+
+  app.post<{ Params: AgentParams; Body: ResetMainThreadBody }>(
+    "/agents/:agentId/messages/reset",
+    {
+      schema: {
+        summary: "Reset a teammate's main thread",
+        description:
+          "Only the signed-in owner in Everything can clear the main chat and its model context. Pass the last visible message ID, or null for an empty chat. Returns 409 if the history changed or work is still in progress. Settings, files, jobs and private sessions stay in place.",
+        params: agentParams,
+        body: resetMainThreadBody,
+        response: { 204: noContentResponse },
+      },
+      onRequest: async (request) => requireSignedInUser(request),
+    },
+    async (request, reply) => {
+      await conversations.reset(
+        subject(request),
+        request.params.agentId,
+        request.body.lastMessageId,
+      );
+      return reply.code(204).send();
+    },
   );
 
   app.get<{ Params: AgentParams }>(

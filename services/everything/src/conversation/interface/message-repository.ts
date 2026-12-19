@@ -28,6 +28,14 @@ export interface MessageRepository extends Repository<
   ): Promise<ConversationMessage>;
   /** Append a teammate's send_message reply and its unread update in one transaction. */
   deliver(scope: MessageScope, text: string): Promise<ConversationMessage>;
+  /** Lock the confirmed, idle conversation and stage its empty model context before committing. */
+  reset(
+    scope: MessageScope,
+    lastMessageId: string | null,
+    prepare: () => Promise<void>,
+  ): Promise<void>;
+  /** Resolve an interrupted reset after any previous transaction on the teammate has settled. */
+  isEmpty(scope: MessageScope): Promise<boolean>;
   /** Read a bounded chronological page, with an owner-scoped message ID as its cursor. */
   page(scope: MessageScope, before?: string): Promise<MessagePage>;
   /** Find literal text matches in insertion order, with a scoped cursor and explicit bound. */

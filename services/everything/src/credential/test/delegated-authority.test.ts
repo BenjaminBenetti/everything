@@ -8,6 +8,7 @@ import { ArtifactWorkbench } from "../../artifact/service/artifact-workbench.js"
 import { conversationController } from "../../conversation/controller/conversation-controller.js";
 import type { ConversationOperations } from "../../conversation/interface/conversation-operations.js";
 import { strictRequestValidation } from "../../http/config/request-validation.js";
+import { SessionCookie } from "../../session/handler/session-cookie.js";
 import { credentialController } from "../controller/credential-controller.js";
 import { CredentialGrants } from "../service/credential-grants.js";
 import { noCredentialGrants } from "./credential-fixture.js";
@@ -25,8 +26,10 @@ async function asApp() {
   const app = Fastify({ ajv: strictRequestValidation });
   app.setErrorHandler(errorHandler);
   app.decorateRequest("identity", null);
+  app.decorateRequest("credentialSource", null);
   app.addHook("onRequest", async (request) => {
     request.identity = { subject: "owner", app: appId };
+    request.credentialSource = "bearer";
   });
   return app;
 }
@@ -48,12 +51,25 @@ test("an app's own token can't attach credentials directly, but can message the 
       unused as never,
     ),
   );
-  await conversationController(app, {
-    send: async (ownerId: string, id: string, input: { text: string }) => {
-      sent.push(`${ownerId}:${id}:${input.text}`);
-      return { messageId: "message", runId: "run" };
-    },
-  } as unknown as ConversationOperations);
+  const cookie = new SessionCookie("https://everything.test");
+  await conversationController(
+    app,
+    {
+      send: async (ownerId: string, id: string, input: { text: string }) => {
+        sent.push(`${ownerId}:${id}:${input.text}`);
+        return { messageId: "message", runId: "run" };
+      },
+    } as unknown as ConversationOperations,
+    (request) => cookie.requireSignedInUser(request),
+  );
+  const reset = await app.inject({
+    method: "POST",
+    url: `/agents/${agentId}/messages/reset`,
+    headers: { origin: "https://everything.test" },
+    payload: { lastMessageId: null },
+  });
+  assert.equal(reset.statusCode, 403);
+  assert.equal(reset.json().code, "SIGNED_IN_USER_REQUIRED");
   const attached = await app.inject({
     method: "POST",
     url: `/artifacts/${appId}/credentials`,

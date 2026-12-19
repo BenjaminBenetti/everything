@@ -5,6 +5,7 @@ import { Dialog } from "./dialog.js";
 export function ConfirmationDialog({
   title,
   description,
+  className = "",
   confirmLabel,
   pendingLabel,
   pending = false,
@@ -14,6 +15,7 @@ export function ConfirmationDialog({
 }: {
   title: string;
   description: string;
+  className?: string;
   confirmLabel: string;
   pendingLabel: string;
   pending?: boolean;
@@ -24,6 +26,7 @@ export function ConfirmationDialog({
   return (
     <Dialog
       role="alertdialog"
+      className={className}
       title={title}
       description={description}
       onClose={onCancel}

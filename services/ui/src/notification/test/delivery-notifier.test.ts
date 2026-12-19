@@ -499,6 +499,31 @@ test("after many deliveries, turning notifications off or signing out still leav
 // Pending claims across changes
 // ===========================================
 
+test("a main thread reset closes only its own notifications and suppresses pending claims from the old history", async () => {
+  const claims = new DeferredClaims();
+  const browser = tab({ claims });
+  browser.notifier.activate();
+  await browser.feed([]);
+  await browser.chat(avery, []);
+  const shown = browser.feed([update("shown", 1)]);
+  claims.release();
+  await shown;
+  const pending = browser.chat(avery, [message("late", 2)]);
+  const sibling = browser.feed([update("other", 3, blake.id)]);
+  browser.notifier.resetConversation(avery.id);
+  claims.release();
+  await Promise.all([pending, sibling]);
+  assert.equal(browser.notifications.shown[0]?.closed, true);
+  assert.deepEqual(browser.titles(), [
+    "Avery: Summary of shown",
+    "Blake: Summary of other",
+  ]);
+  const fresh = browser.chat(avery, [message("fresh", 4)]);
+  claims.release();
+  await fresh;
+  assert.equal(browser.titles().at(-1), "Avery: Reply fresh");
+});
+
 test("a claim that finishes after notifications were turned off and on again shows nothing", async () => {
   const claims = new DeferredClaims();
   const browser = tab({ claims });

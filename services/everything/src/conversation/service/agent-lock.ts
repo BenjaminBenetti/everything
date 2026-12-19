@@ -14,6 +14,7 @@ export class AgentLock {
 
   /** Serialize one agent's work while allowing unrelated agents to proceed concurrently. */
   run<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
-    return this.lock.acquire(agentId, operation);
+    // PostgreSQL UUIDs are case insensitive. Spelling the same ID differently must share the lock.
+    return this.lock.acquire(agentId.toLowerCase(), operation);
   }
 }
