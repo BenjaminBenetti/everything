@@ -51,8 +51,16 @@ export async function openChannelHistory(cwd: string, scope: MemberScope) {
     )
       throw new Error("Channel session does not match this member");
   } else manager.appendCustomEntry(scopeEntry, identity);
+  // Pi saves each incoming prompt before inference. Count it even if the turn was interrupted,
+  // but ignore a checkpoint left by a failure before the input itself reached the file.
+  const input = entries.findLastIndex(
+    (entry) => entry.type === "message" && entry.message.role === "user",
+  );
   const last = entries.findLast(
-    (entry) => entry.type === "custom" && entry.customType === cursorEntry,
+    (entry, index) =>
+      index < input &&
+      entry.type === "custom" &&
+      entry.customType === cursorEntry,
   );
   const after =
     last?.type === "custom" &&
@@ -63,8 +71,8 @@ export async function openChannelHistory(cwd: string, scope: MemberScope) {
   return {
     manager,
     after,
-    /** Record delivery in the same private append-only history, outside model-visible messages. */
-    advance(through: string) {
+    /** Precede the next input with its public boundary, outside model-visible messages. */
+    begin(through: string) {
       manager.appendCustomEntry(cursorEntry, through);
     },
   };

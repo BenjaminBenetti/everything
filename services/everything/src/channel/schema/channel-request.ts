@@ -45,7 +45,11 @@ export type DeleteChannelQuery = Static<typeof deleteChannelQuery>;
 
 /** The user cannot set a sender, target, role, session or attachment. */
 export const channelPostBody = Type.Object(
-  { text: nonBlankText(messageTextMaxLength) },
+  {
+    text: nonBlankText(messageTextMaxLength),
+    // A browser composing against a displayed roster can refuse delivery after a concurrent edit.
+    revision: Type.Optional(id),
+  },
   { additionalProperties: false },
 );
 export type ChannelPostBody = Static<typeof channelPostBody>;

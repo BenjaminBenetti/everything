@@ -236,9 +236,9 @@ export class PiSessionFactory implements AgentSessionFactory, ChannelSessions {
     signal.addEventListener("abort", abort, { once: true });
     try {
       signal.throwIfAborted();
+      history.begin(turn.through);
       await session.prompt(input);
       signal.throwIfAborted();
-      history.advance(turn.through);
     } finally {
       signal.removeEventListener("abort", abort);
       await stopping;

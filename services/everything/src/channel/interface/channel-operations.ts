@@ -19,8 +19,8 @@ export interface ChannelOperations {
   ): Promise<Channel>;
   /** Read settings, activity and a page of public messages. */
   snapshot(scope: ChannelScope, before?: string): Promise<ChannelSnapshot>;
-  /** Publish a user message and start a fresh reply budget. */
-  send(scope: ChannelScope, text: string): Promise<string>;
+  /** Publish against the displayed settings and start a fresh reply budget. */
+  send(scope: ChannelScope, text: string, revision?: string): Promise<string>;
   /** End outstanding work without changing history. */
   stop(scope: ChannelScope): Promise<void>;
   /** Delete one channel, including its public and private histories. */

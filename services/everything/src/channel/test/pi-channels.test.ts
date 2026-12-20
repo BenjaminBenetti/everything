@@ -10,6 +10,7 @@ import type { ArtifactWorkbench } from "../../artifact/service/artifact-workbenc
 import type { JobToolOperations } from "../../job/tool/job-tools.js";
 import type { MonitorOperations } from "../../monitor/interface/monitor-operations.js";
 import { PiInferenceRuntimeFactory } from "../../runtime/adapter/pi-inference-runtime.js";
+import { openChannelHistory } from "../../runtime/adapter/pi-channel-history.js";
 import { PiMainThreadReset } from "../../runtime/adapter/pi-main-thread-reset.js";
 import { PiModelCapabilities } from "../../runtime/adapter/pi-model-capabilities.js";
 import { PiSessionFactory } from "../../runtime/adapter/pi-session-factory.js";
@@ -88,6 +89,7 @@ test("native Pi keeps each pair private across reload, compaction, channel chang
   const calls: RequestBody[] = [];
   const summaries: RequestBody[] = [];
   const script: Response[] = [];
+  const interrupted = new AbortController();
   const inference = new PiInferenceRuntimeFactory(
     {
       access: async () => ({
@@ -112,6 +114,11 @@ test("native Pi keeps each pair private across reload, compaction, channel chang
         return response("ALPHA_PRIVATE_CHECKPOINT");
       }
       calls.push(request);
+      if (
+        !interrupted.signal.aborted &&
+        JSON.stringify(request).includes("INTERRUPTED_INPUT")
+      )
+        interrupted.abort();
       return script.shift() ?? response("UNEXPECTED");
     },
   );
@@ -289,6 +296,29 @@ test("native Pi keeps each pair private across reload, compaction, channel chang
   assert.equal(alpha.messages.length, 5);
   assert.equal(beta.messages.length, 2);
   assert.deepEqual(dm, ["DM_REPLY"]);
+
+  // A stopped request may already have persisted its input. Reopening must not add it again.
+  beta.post("INTERRUPTED_INPUT");
+  script.push(response("PRIVATE_INTERRUPTED_FINAL"));
+  await assert.rejects(sessions().respond(a, beta.turn(a), interrupted.signal));
+  beta.post("RESUME_AFTER_STOP");
+  script.push(response("Silent again"));
+  await sessions().respond(a, beta.turn(a), signal);
+  const resumed = JSON.stringify(calls.at(-1)!.input);
+  assert.equal(resumed.match(/INTERRUPTED_INPUT/g)?.length, 1);
+  assert.match(resumed, /RESUME_AFTER_STOP/);
+  assert.doesNotMatch(resumed, /ALPHA_PRIVATE_CHECKPOINT|DM_USER/);
+  assert.deepEqual(script, []);
+  assert.equal(beta.messages.length, 4);
+  // A preflight failure left a marker without an input. That marker must never skip posts.
+  const pair = { ownerId: a.ownerId, agentId: a.id, channelId: beta.channelId };
+  const directory = workspaces.directory(a.id);
+  const prior = await openChannelHistory(directory, pair);
+  prior.begin(randomUUID());
+  assert.equal(
+    (await openChannelHistory(directory, pair)).after,
+    beta.messages.at(-1)!.id,
+  );
 
   await sessions().forget({
     ownerId: a.ownerId,

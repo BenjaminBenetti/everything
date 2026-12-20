@@ -141,6 +141,7 @@ export async function channelController(
       const messageId = await channels.send(
         { ownerId: subject(request), channelId: request.params.channelId },
         request.body.text,
+        request.body.revision,
       );
       return reply.code(202).send({ messageId });
     },

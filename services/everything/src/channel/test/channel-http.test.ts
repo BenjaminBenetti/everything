@@ -212,6 +212,7 @@ test(
       { text: "x", senderId: a.id },
       { text: "x", agentId: a.id },
       { text: "x", role: "user" },
+      { text: "x", revision: "invalid" },
     ])
       assert.equal(
         (await app.inject({ ...send, payload: invalid })).statusCode,
@@ -257,6 +258,13 @@ test(
     });
     assert.equal(changed.statusCode, 200);
     assert.equal(changed.json<Channel>().followUpLimit, 0);
+    const stale = await app.inject({
+      ...send,
+      payload: { text: "Stale tab", revision: channel.revision },
+    });
+    assert.equal(stale.statusCode, 409);
+    assert.equal(stale.json().code, "CHANNEL_CHANGED");
+    assert.equal((await read()).messages.length, 2);
     assert.equal(
       (await app.inject({ url: detail + "/stop", headers, method: "POST" }))
         .statusCode,

@@ -130,9 +130,11 @@ export class ChannelService implements ChannelOperations, ChannelRetirement {
   }
 
   /** Commit the user post before superseding existing work, then return without awaiting inference. */
-  send(scope: ChannelScope, text: string): Promise<string> {
+  send(scope: ChannelScope, text: string, revision?: string): Promise<string> {
     return this.change(scope.ownerId, async () => {
       const channel = await this.requireChannel(scope);
+      if (revision !== undefined && revision !== channel.revision)
+        throw new ChannelChangedError();
       this.requireAvailable(channel.memberIds);
       const post = await this.messages.post(scope, text);
       const previous = this.active.get(channel.id);

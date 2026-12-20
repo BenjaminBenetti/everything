@@ -40,7 +40,7 @@ export class ChannelChangedError extends ApplicationError {
     super(
       409,
       "CHANNEL_CHANGED",
-      "Channel settings changed. Reopen settings to review them and try again.",
+      "Channel settings changed. Review the channel and try again.",
     );
   }
 }
