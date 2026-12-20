@@ -32,6 +32,8 @@ export const AgentEntity = new EntitySchema<AgentRecord>({
       default: defaultAgentAvatarId,
     },
   },
+  // Channel membership references the owner and ID together.
+  uniques: [{ name: "agents_owner_id_key", columns: ["ownerId", "id"] }],
   indices: [
     { name: "agents_owner", columns: ["ownerId"] },
     {

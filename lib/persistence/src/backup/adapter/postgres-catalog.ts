@@ -36,6 +36,11 @@ export interface CatalogPolicy {
   };
   /** Tables a service creates only once it adopts a feature, not when it starts. */
   deferred?: DeferredLayout;
+  /** A final regular migration that added whole tables. Earlier archives lack all of them. */
+  tableAddition?: {
+    migration: string;
+    tables: readonly string[];
+  };
   /** Consecutive regular migrations that added defaulted columns, newest first. */
   columnAdditions?: readonly {
     migration: string;
@@ -226,14 +231,7 @@ export class PostgresCatalog {
     if (!!action !== !!this.releaseDatabase)
       throw new Error("Unexpected catalog staging mode.");
     const files = await readdir(directory);
-    const archive = (["base", "deferred"] as const).find(
-      (layout) =>
-        (layout === "base" || this.policy.deferred) &&
-        sameNames(files, [
-          "catalog",
-          ...this.layoutTables(layout).map((t) => t.name + ".rows"),
-        ]),
-    );
+    const archive = this.archiveLayout(files);
     if (!archive) throw new Error("Unrecognized catalog contents.");
     let vote: string | undefined;
     await this.transaction(
@@ -243,10 +241,22 @@ export class PostgresCatalog {
         try {
           const record = await meta.next();
           if (record.done) throw new Error("Incompatible database catalog.");
-          const schema = this.archiveSchema(
-            record.value,
-            state.header(archive),
-          );
+          const header = state.header(archive.layout);
+          if (archive.previous) {
+            // Only the exact preceding catalog may omit the new files. Current destinations
+            // still validate the full migrated layout and clear it on replacement.
+            const addition = this.policy.tableAddition!;
+            const last = header.migrations.findLastIndex(
+              (name) => name !== this.policy.deferred?.migration,
+            );
+            if (header.migrations[last] !== addition.migration)
+              throw new Error("Incompatible database catalog.");
+            header.migrations.splice(last, 1);
+            header.schema = header.schema.filter(
+              (entry) => !addition.tables.includes(entry.table),
+            );
+          }
+          const schema = this.archiveSchema(record.value, header);
           const names = [
             ...this.layoutTables(state.live).map((t) => t.name),
             ...this.policy.exclude,
@@ -254,7 +264,7 @@ export class PostgresCatalog {
           const preview = !!action && "validate" in action;
           // An archive with the deferred tables into a database without them: a preview adds
           // transaction-local copies; a restore adopts them in the transaction it commits with.
-          const adopt = archive === "deferred" && state.live === "base";
+          const adopt = archive.layout === "deferred" && state.live === "base";
           if (preview) {
             await this.previewTables(runner, names);
             if (adopt) await this.policy.deferred!.preview(runner);
@@ -292,7 +302,7 @@ export class PostgresCatalog {
                 throw new Error("Expected an empty shadow database.");
             }
           }
-          for (const [index, table] of this.layoutTables(archive).entries()) {
+          for (const [index, table] of archive.tables.entries()) {
             const columns = schema[index]!.columns;
             const names = columns.map(identifier);
             const selected = names.map((n) => "r." + n);
@@ -375,6 +385,26 @@ export class PostgresCatalog {
       action,
     );
     return vote;
+  }
+
+  /** Match complete file sets before opening anything. No archive path becomes an identifier. */
+  private archiveLayout(files: string[]) {
+    const addition = this.policy.tableAddition;
+    const matches = (tables: readonly CatalogTable[]) =>
+      sameNames(files, ["catalog", ...tables.map((t) => t.name + ".rows")]);
+    for (const layout of ["base", "deferred"] as const) {
+      if (layout === "deferred" && !this.policy.deferred) continue;
+      const tables = this.layoutTables(layout);
+      if (matches(tables)) return { layout, tables, previous: false };
+      if (!addition) continue;
+      const previous = tables.filter((t) => !addition.tables.includes(t.name));
+      if (
+        previous.length + addition.tables.length === tables.length &&
+        matches(previous)
+      )
+        return { layout, tables: previous, previous: true };
+    }
+    return undefined;
   }
 
   /**
@@ -533,7 +563,7 @@ export class PostgresCatalog {
           ...(live === "deferred" ? [deferred!.migration] : []),
         ]) ||
         // Only a trusted, ordered history can supply earlier headers.
-        (this.policy.columnAdditions &&
+        ((this.policy.columnAdditions || this.policy.tableAddition) &&
           base.some((name, i) => name !== regular[i]))
       )
         throw new Error("Unsupported database migrations.");
@@ -563,7 +593,7 @@ export class PostgresCatalog {
           schema,
           // The deferred migration is listed last whenever it ran, so archives compare alike.
           migrations:
-            layout === "deferred" ? [...base, deferred!.migration] : base,
+            layout === "deferred" ? [...base, deferred!.migration] : [...base],
         } as Header;
       };
       await work(runner, { live, header });
