@@ -8,6 +8,8 @@ export interface ChannelTurn {
   readonly channelId: string;
   readonly name: string;
   readonly members: readonly Pick<AgentDefinition, "id" | "name">[];
+  /** Additional passes available after this turn, even if several teammates publish. */
+  readonly remainingFollowUps: number;
   /** The last message visible at the start of this pass. */
   readonly through: string;
   readonly sendMessage: MessageDelivery;

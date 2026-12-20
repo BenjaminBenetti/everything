@@ -140,6 +140,7 @@ export class ChannelRun {
           name,
           members,
           through,
+          remainingFollowUps: this.channel.followUpLimit - this.round,
           history: async (before, after) => {
             requireOpen();
             const page = await this.messages.history(scope, {

@@ -25,8 +25,8 @@ import {
   channelSnapshotResponse,
 } from "../schema/channel-response.js";
 
-const browserOnly =
-  "Only the signed-in owner in Everything can use this endpoint. App and teammate credentials are refused.";
+/** The generated API reference is for apps using bearer tokens. Channels require a browser session. */
+const browserOnly = { hide: true };
 
 /** Register the shared directory and message operations inside the browser-only scope. */
 export async function channelController(
@@ -38,7 +38,7 @@ export async function channelController(
     {
       schema: {
         summary: "List your channels",
-        description: browserOnly,
+        ...browserOnly,
         response: {
           200: Type.Object({ channels: Type.Array(channelResponse) }),
         },
@@ -52,7 +52,7 @@ export async function channelController(
     {
       schema: {
         summary: "Create a channel",
-        description: browserOnly,
+        ...browserOnly,
         body: createChannelBody,
         response: { 201: channelResponse },
       },
@@ -72,7 +72,7 @@ export async function channelController(
     {
       schema: {
         summary: "Change channel settings and stop ongoing replies",
-        description: browserOnly,
+        ...browserOnly,
         params: channelParams,
         body: editChannelBody,
         response: { 200: channelResponse },
@@ -91,7 +91,7 @@ export async function channelController(
     {
       schema: {
         summary: "Delete a channel and its history",
-        description: browserOnly,
+        ...browserOnly,
         params: channelParams,
         querystring: deleteChannelQuery,
         response: { 204: noContentResponse },
@@ -111,7 +111,7 @@ export async function channelController(
     {
       schema: {
         summary: "Read public channel messages and current activity",
-        description: browserOnly,
+        ...browserOnly,
         params: channelParams,
         querystring: messageHistoryQuery,
         response: { 200: channelSnapshotResponse },
@@ -129,7 +129,7 @@ export async function channelController(
     {
       schema: {
         summary: "Post to the channel and start a fresh reply budget",
-        description: browserOnly,
+        ...browserOnly,
         params: channelParams,
         body: channelPostBody,
         response: {
@@ -152,7 +152,7 @@ export async function channelController(
     {
       schema: {
         summary: "Stop further channel replies without changing history",
-        description: browserOnly,
+        ...browserOnly,
         params: channelParams,
         response: { 204: noContentResponse },
       },

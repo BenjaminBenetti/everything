@@ -228,6 +228,7 @@ test(
     const turn: ChannelTurn = {
       name: first.name,
       channelId: first.id,
+      remainingFollowUps: 4,
       members: [a, b].map(({ id, name }) => ({ id, name })),
       through: boundary.id,
       sendMessage: async () => assert.fail("read-only prompt"),
@@ -242,6 +243,7 @@ test(
         ),
     };
     const full = JSON.parse(await channelInput(turn, undefined, 256000));
+    assert.equal(full.remainingFollowUps, 4);
     assert.deepEqual(full.messages, saved);
     const incremental = JSON.parse(
       await channelInput(turn, saved[50]!.id, 256000),

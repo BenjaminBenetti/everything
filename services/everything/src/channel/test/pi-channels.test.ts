@@ -67,6 +67,7 @@ function transcript(name: string, agents: AgentDefinition[]) {
     return {
       name,
       channelId,
+      remainingFollowUps: 128,
       through: visible.at(-1)!.id,
       members: agents.map(({ id, name }) => ({ id, name })),
       history: async (before, after) => ({
@@ -195,6 +196,7 @@ test("native Pi keeps each pair private across reload, compaction, channel chang
   const first = JSON.stringify(channelCalls[0]);
   assert.match(first, /read_channel_history/);
   assert.match(first, /stay completely silent/);
+  assert.match(first, /no automatic replies/);
   assert.doesNotMatch(
     first,
     /Reply to every user message|DM_USER|DM_REPLY|DM_FINAL|conversation_search|send_fork_message|create_job|list_monitors|PROFILE_Blair/,

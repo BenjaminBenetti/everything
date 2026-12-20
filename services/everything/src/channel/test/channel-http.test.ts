@@ -58,10 +58,11 @@ test(
       },
     );
     const origin = "https://everything.test";
+    const documentation = new ApiDocumentationService();
     const app = await createHttpApplication({
       publicOrigin: origin,
       chatGptRedirectUri: "http://127.0.0.1/callback",
-      apiDocumentation: new ApiDocumentationService(),
+      apiDocumentation: documentation,
       channels,
       runtimeAdmission: gate,
       verifier: { verify: async (token: string) => ({ subject: token }) },
@@ -111,6 +112,7 @@ test(
     const payload = { name: "Planning", memberIds: [a.id] };
     const post = { url, method: "POST" as const, headers, payload };
     assert.equal((await app.inject(url)).statusCode, 401);
+    assert.deepEqual(documentation.read({ path: url }).paths, {});
     for (const invalid of [
       { authorization: "Bearer owner" },
       { ...headers, authorization: "Bearer owner" },

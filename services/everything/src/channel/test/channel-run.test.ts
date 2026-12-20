@@ -151,10 +151,12 @@ test("zero, one, default 128 and maximum budgets count complete passes, includin
     channelLimits.maxFollowUpLimit,
   ]) {
     const roster = ["A", "B", "C", "D", "E"];
+    const available: number[] = [];
     const { run, turns, messages, peak } = fixture(
       roster,
       limit,
       async (name, turn) => {
+        available.push(turn.remainingFollowUps);
         await turn.sendMessage(name);
         await turn.sendMessage(name + " again");
       },
@@ -176,6 +178,10 @@ test("zero, one, default 128 and maximum budgets count complete passes, includin
         roster,
       );
       assert.equal(new Set(pass.map((item) => item.through)).size, 1);
+      assert.deepEqual(
+        available.slice(i * roster.length, (i + 1) * roster.length),
+        roster.map(() => limit - i),
+      );
     }
   }
 });
