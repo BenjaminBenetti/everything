@@ -8,7 +8,10 @@ import sharp from "sharp";
 import { workspacePath } from "@everything/workspace-contracts/mount";
 import type { AgentWorkspaces } from "../interface/agent-workspaces.js";
 import type { WorkspaceImage } from "../interface/workspace-images.js";
-import { WorkspaceImageContentError } from "../error/workspace-image-content-error.js";
+import {
+  WorkspaceImageBusyError,
+  WorkspaceImageContentError,
+} from "../error/workspace-image-content-error.js";
 import { maxImageBytes } from "./file-system-workspace-images.js";
 import {
   imageDimensions,
@@ -22,7 +25,7 @@ export class FileSystemWorkspaceImageContent implements WorkspaceImageFiles {
   // State
   // ===========================================
 
-  private readonly reads = new AsyncLock({ maxPending: 4, timeout: 5_000 });
+  private readonly reads = new AsyncLock({ maxPending: 256, timeout: 5_000 });
 
   // ===========================================
   // Construction
@@ -37,11 +40,17 @@ export class FileSystemWorkspaceImageContent implements WorkspaceImageFiles {
   // Operations
   // ===========================================
 
-  /** Bound concurrent byte buffers and raster validation, without keeping a file cache or writing copies. */
+  /** Serialize reads across teammates so waiting requests hold no file descriptors or image buffers. */
   async read(agentId: string, requested: string): Promise<WorkspaceImage> {
+    let started = false;
     return this.reads
-      .acquire("image", () => this.readFile(agentId, requested))
+      .acquire("image", () => {
+        started = true;
+        return this.readFile(agentId, requested);
+      })
       .catch(() => {
+        // async-lock rejects before invoking the callback on overflow or acquisition timeout.
+        if (!started) throw new WorkspaceImageBusyError();
         throw new WorkspaceImageContentError();
       });
   }

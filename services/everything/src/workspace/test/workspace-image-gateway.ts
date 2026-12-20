@@ -149,6 +149,7 @@ export async function createWorkspaceImageGateway(
       };
     },
   };
+  const imageFiles = new FileSystemWorkspaceImageContent(workspaces);
   const dependencies: HttpDependencies = {
     ...unused<HttpDependencies>(),
     apiDocumentation: new ApiDocumentationService(),
@@ -174,10 +175,7 @@ export async function createWorkspaceImageGateway(
     conversations: new ConversationService(agents, store, sessions, {
       async remove() {},
     }),
-    workspaceImages: new WorkspaceImageContentService(
-      agents,
-      new FileSystemWorkspaceImageContent(workspaces),
-    ),
+    workspaceImages: new WorkspaceImageContentService(agents, imageFiles),
     keys: unused(),
     credentialGrants: unused(),
     credentialRollouts: unused(),
@@ -210,5 +208,5 @@ export async function createWorkspaceImageGateway(
     histories.clear();
     return reply.code(204).send();
   });
-  return { app, volume, workspaces, histories };
+  return { app, volume, workspaces, histories, imageFiles };
 }
