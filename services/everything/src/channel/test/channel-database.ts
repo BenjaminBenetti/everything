@@ -7,19 +7,30 @@ import { createApplicationDatabase } from "../../persistence/factory/application
 const server = process.env.CHANNELS_TEST_DATABASE_URL;
 export const skipDatabase = !server;
 
-/** Create a migrated, disposable source or shadow, optionally at the preceding release. */
+/** Create a migrated disposable database, optionally at the preceding release. */
 export async function channelDatabase(
   context: TestContext,
-  role: "source" | "stage" = "source",
+  role: "source" | "stage" | "release" = "source",
   previous = false,
 ) {
   const address = new URL(server!);
   if (!["127.0.0.1", "localhost"].includes(address.hostname))
     throw new Error("Use an isolated loopback test server.");
+  if (role === "release" && process.env.CHANNELS_TEST_PREPARED !== "1")
+    throw new Error("Prepared transactions require an isolated test server.");
   const admin = new pg.Client({ connectionString: server });
   await admin.connect();
-  const name = "backup_" + role + "_" + randomUUID().replaceAll("-", "");
-  await admin.query(`CREATE DATABASE "${name}"`);
+  // Release-mode validation requires this exact database name. Never adopt or replace an existing one.
+  const name =
+    role === "release"
+      ? "everything"
+      : "backup_" + role + "_" + randomUUID().replaceAll("-", "");
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+  } catch (error) {
+    await admin.end();
+    throw error;
+  }
   address.pathname = "/" + name;
   const database = createApplicationDatabase({
     databaseUrl: address.href,

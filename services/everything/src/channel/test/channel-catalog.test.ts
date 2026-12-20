@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { copyFile, cp, mkdtemp, rename, rm } from "node:fs/promises";
+import { copyFile, cp, mkdtemp, open, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { PostgresCatalog } from "@everything/persistence/backup";
+import { records, writeRecord } from "@everything/persistence/backup-records";
 import { PostgresAgentRepository } from "../../agent/repository/postgres-agent-repository.js";
 import { releaseCatalog } from "../../backup/adapter/release-catalog.js";
 import { PostgresMessageRepository } from "../../conversation/repository/postgres-message-repository.js";
@@ -141,6 +142,116 @@ test(
     assert.deepEqual(
       (await direct.page({ ...owner, agentId: agent.id })).messages,
       [dm],
+    );
+  },
+);
+
+test(
+  "release preview enforces owner keys and both catalog generations replace atomically",
+  { skip: skipDatabase || process.env.CHANNELS_TEST_PREPARED !== "1" },
+  async (context) => {
+    const root = await mkdtemp(join(tmpdir(), "channel-preview-"));
+    context.after(() => rm(root, { recursive: true, force: true }));
+    const previous = join(root, "previous");
+    const current = join(root, "current");
+    const corrupt = join(root, "corrupt");
+    const key = randomBytes(32).toString("base64url");
+    const local = randomBytes(32).toString("base64");
+    const owner = { ownerId: "fixture-owner" };
+
+    const old = await channelDatabase(context, "source", true);
+    await new PostgresAgentRepository(old).create(owner, {
+      name: "Old roster",
+      systemPrompt: "Prior release",
+    });
+    await new PostgresCatalog(old, preceding).capture(previous);
+    const source = await channelDatabase(context);
+    const agent = await new PostgresAgentRepository(source).create(owner, {
+      name: "Maya",
+      systemPrompt: "Current release",
+    });
+    const channel = await new PostgresChannelRepository(source).create(owner, {
+      name: "Release",
+      memberIds: [agent.id],
+      followUpLimit: 128,
+    });
+    const scope = { ...owner, channelId: channel.id };
+    const messages = new PostgresChannelMessageRepository(source);
+    await messages.post(scope, "One");
+    await messages.deliver({ ...scope, agentId: agent.id }, "Two");
+    await releaseCatalog(source, false, "capture", key, local).capture(current);
+
+    const destination = await channelDatabase(context, "release");
+    const channels = new PostgresChannelRepository(destination);
+    const history = new PostgresChannelMessageRepository(destination);
+    const before = await new PostgresAgentRepository(destination).create(
+      owner,
+      { name: "Existing", systemPrompt: "Preserve on rollback" },
+    );
+    const existing = await channels.create(owner, {
+      name: "Keep",
+      memberIds: [before.id],
+      followUpLimit: 0,
+    });
+    const catalog = releaseCatalog(destination, true, "stage", key, local);
+    const preview = releaseCatalog(destination, true, "validate", key, local);
+    const original = await catalog.inspect();
+    await preview.stage(previous, { validate: true });
+    await preview.stage(current, { validate: true });
+
+    // The preview must check the same composite owner constraints as the durable tables.
+    await cp(current, corrupt, { recursive: true });
+    const output = await open(join(corrupt, "channel_members.rows"), "w");
+    try {
+      for await (const row of records(join(current, "channel_members.rows"))) {
+        await writeRecord(
+          output,
+          JSON.stringify({ ...JSON.parse(row), owner_id: "another-owner" }),
+        );
+      }
+    } finally {
+      await output.close();
+    }
+    await assert.rejects(preview.stage(corrupt, { validate: true }), {
+      code: "23503",
+    });
+    assert.deepEqual(await catalog.inspect(), original);
+
+    /** Resolve only the vote this test obtained in its fresh database. */
+    async function replace(archive: string, commit: boolean) {
+      const id = randomBytes(16).toString("hex");
+      const vote = await catalog.stage(archive, { id });
+      try {
+        assert.ok(vote);
+        await catalog.resolve(id, commit, vote);
+      } catch (error) {
+        await catalog.resolve(id, false);
+        throw error;
+      }
+    }
+    await replace(current, false);
+    assert.deepEqual(await catalog.inspect(), original);
+    assert.deepEqual(await channels.list(owner), [existing]);
+    await replace(current, true);
+    assert.deepEqual(await channels.list(owner), [channel]);
+    assert.deepEqual(await history.page(scope), await messages.page(scope));
+    await history.post(scope, "Three");
+    assert.deepEqual(
+      (await history.page(scope)).messages.map((message) => message.text),
+      ["One", "Two", "Three"],
+    );
+
+    // Restoring an archive from before channels clears all new tables in the same transaction.
+    await replace(previous, false);
+    assert.deepEqual(await channels.list(owner), [channel]);
+    await replace(previous, true);
+    assert.deepEqual(await channels.list(owner), []);
+    assert.deepEqual(await history.list(scope), []);
+    assert.deepEqual(
+      (await new PostgresAgentRepository(destination).list(owner)).map(
+        (agent) => agent.name,
+      ),
+      ["Old roster"],
     );
   },
 );
