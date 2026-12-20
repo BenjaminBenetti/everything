@@ -29,13 +29,16 @@ export function AgentDeletionDialog({
         agents?.filter((item) => item.id !== agent.id),
       );
       await cache.invalidateQueries({ queryKey });
+      void cache.invalidateQueries({
+        queryKey: ["channels", profile?.subject],
+      });
       onDeleted();
     },
   });
   return (
     <ConfirmationDialog
       title="Delete teammate?"
-      description={`“${agent.name}” and their saved data will be permanently deleted. This can’t be undone.`}
+      description={`This permanently deletes “${agent.name}”, their direct chat and their workspace. Their messages in channels stay visible. This can’t be undone.`}
       confirmLabel="Delete teammate"
       pendingLabel="Deleting…"
       pending={removal.isPending}

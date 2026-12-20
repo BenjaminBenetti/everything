@@ -42,6 +42,7 @@ self.addEventListener("fetch", (event) => {
   const pages = [
     "/",
     "/team",
+    "/channels",
     "/workspaces",
     "/updates",
     "/apps",
@@ -53,7 +54,8 @@ self.addEventListener("fetch", (event) => {
   const publicAssets = ["/offline.html", "/offline.css", "/brand/icon.svg"];
   if (
     (event.request.mode === "navigate" &&
-      (pages.includes(url.pathname) || /^\/team\/[^/]+$/.test(url.pathname))) ||
+      (pages.includes(url.pathname) ||
+        /^\/(?:team|channels)\/[^/]+$/.test(url.pathname))) ||
     publicAssets.includes(url.pathname)
   ) {
     event.respondWith(networkOrOffline(event.request));

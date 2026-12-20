@@ -46,6 +46,10 @@ export function releaseCatalog(
     {
       migrations: "everything_migrations",
       exclude: ["browser_sessions"],
+      tableAddition: {
+        migration: "Channels1793923200000",
+        tables: ["channels", "channel_members", "channel_messages"],
+      },
       ...(localSession
         ? {
             localReset: {
@@ -71,6 +75,9 @@ export function releaseCatalog(
         { name: "updates", sequence: "sequence" },
         { name: "agent_jobs" },
         { name: "agent_job_runs" },
+        { name: "channels" },
+        { name: "channel_members" },
+        { name: "channel_messages", sequence: "sequence" },
         {
           name: "keys",
           transform: async (doc) =>

@@ -82,6 +82,19 @@ export class SessionCookie {
     this.requireOrigin(request);
   }
 
+  /** Same-origin browser reads may omit Origin. Refuse delegated credentials and cross-site reads. */
+  requireSignedInReader(request: FastifyRequest): void {
+    if (credentialSource(request) !== "session")
+      throw new SignedInUserRequired();
+    if (
+      (request.headers.origin !== undefined &&
+        request.headers.origin !== this.publicOrigin) ||
+      (request.headers["sec-fetch-site"] !== undefined &&
+        request.headers["sec-fetch-site"] !== "same-origin")
+    )
+      throw new SessionOriginRejected();
+  }
+
   /**
    * WebSocket upgrades are GET requests that carry the session cookie, so cookie-authenticated
    * upgrades need the exact origin check mutations get; bearer clients remain independent of it.

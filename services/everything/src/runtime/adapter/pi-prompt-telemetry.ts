@@ -40,7 +40,7 @@ type PiMessage = PiSession["messages"][number];
 
 /** Who a session belongs to; its own ID is added when it is known. */
 export type PromptTelemetryScope = TelemetryScope & {
-  readonly sessionKind: "main" | "fork";
+  readonly sessionKind: NonNullable<TelemetryScope["sessionKind"]>;
 };
 
 /** One running prompt's span, diagnostics, and open child spans. */

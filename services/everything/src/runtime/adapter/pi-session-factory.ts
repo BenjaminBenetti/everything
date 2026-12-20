@@ -20,6 +20,20 @@ import type {
   MessageDelivery,
 } from "../interface/agent-session.js";
 import { mainAgentPrompt } from "../prompt/main-agent-prompt.js";
+import type {
+  ChannelSessions,
+  ChannelTurn,
+} from "../../channel/interface/channel-sessions.js";
+import type { MemberScope } from "../../channel/model/channel.js";
+import {
+  channelAgentPrompt,
+  channelInput,
+} from "../prompt/channel-agent-prompt.js";
+import { channelHistoryTool } from "../tool/channel-history-tool.js";
+import {
+  forgetChannelHistory,
+  openChannelHistory,
+} from "./pi-channel-history.js";
 import { appTools } from "../tool/app-tools.js";
 import { sendMessageTool } from "../tool/send-message-tool.js";
 import { PiAgentSession } from "./pi-agent-session.js";
@@ -64,8 +78,18 @@ interface AgentDirectories {
   readonly sessionDir: string;
 }
 
+/** A channel has no parent, fork mailbox or implicit delivery route to main. */
+type SessionRouting =
+  | { kind: "channel"; turn: ChannelTurn }
+  | {
+      kind: "family";
+      messaging: SessionForkOperations;
+      sendMessage: MessageDelivery;
+      parentId?: string;
+    };
+
 /** Adapts Pi's native session persistence and explicit messaging to the application interface. */
-export class PiSessionFactory implements AgentSessionFactory {
+export class PiSessionFactory implements AgentSessionFactory, ChannelSessions {
   // ===========================================
   // Construction
   // ===========================================
@@ -130,17 +154,15 @@ export class PiSessionFactory implements AgentSessionFactory {
     const open = (manager: SessionManager, parentId?: string) => {
       const sender = parentId === undefined ? "main" : manager.getSessionId();
       const messaging = operations(sender);
-      return this.openSession(
-        agent,
-        directories,
-        inference,
-        manager,
+      return this.openSession(agent, directories, inference, manager, {
+        kind: "family",
         messaging,
-        parentId === undefined
-          ? sendMessage
-          : async (text) => messaging.send("parent", text),
-        parentId,
-      );
+        sendMessage:
+          parentId === undefined
+            ? sendMessage
+            : async (text) => messaging.send("parent", text),
+        ...(parentId !== undefined ? { parentId } : {}),
+      });
     };
     const root = await open(main);
     family = new ForkingAgentSession(
@@ -171,16 +193,80 @@ export class PiSessionFactory implements AgentSessionFactory {
     }
   }
 
-  /** Construct one session with identical settings, changing only private routing and session identity. */
+  // ===========================================
+  // Channel sessions
+  // ===========================================
+
+  /** Run one silent-capable native prompt. A fresh binding per turn fences delayed tool callbacks. */
+  async respond(
+    agent: AgentDefinition,
+    turn: ChannelTurn,
+    signal: AbortSignal,
+  ): Promise<void> {
+    signal.throwIfAborted();
+    if (!agent.inference) throw new ProviderUnavailableError();
+    const directories = this.directoriesFor(agent);
+    const inference = await this.inference.create(
+      agent.ownerId,
+      agent.inference,
+    );
+    signal.throwIfAborted();
+    const history = await openChannelHistory(directories.cwd, {
+      ownerId: agent.ownerId,
+      agentId: agent.id,
+      channelId: turn.channelId,
+    });
+    const input = await channelInput(
+      turn,
+      history.after,
+      inference.model.contextWindow,
+    );
+    signal.throwIfAborted();
+    const session = await this.openSession(
+      agent,
+      directories,
+      inference,
+      history.manager,
+      { kind: "channel", turn },
+    );
+    let stopping: Promise<void> | undefined;
+    const abort = () => {
+      stopping = session.abort().catch(() => undefined);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      signal.throwIfAborted();
+      history.begin(turn.through);
+      await session.prompt(input);
+      signal.throwIfAborted();
+    } finally {
+      signal.removeEventListener("abort", abort);
+      await stopping;
+      await session.dispose();
+    }
+  }
+
+  /** Called after all turn resources for this pair have been released. */
+  forget(scope: MemberScope): Promise<void> {
+    return forgetChannelHistory(
+      this.workspaces.directory(scope.agentId),
+      scope,
+    );
+  }
+
+  // ===========================================
+  // Native sessions
+  // ===========================================
+
+  /** Construct one session with identical settings, changing only routing and session identity. */
   private async openSession(
     agent: AgentDefinition,
     directories: AgentDirectories,
     { models, model, compactionExtension }: InferenceRuntime,
     sessionManager: SessionManager,
-    messaging: SessionForkOperations,
-    sendMessage: MessageDelivery,
-    parentId?: string,
+    routing: SessionRouting,
   ): Promise<PiAgentSession> {
+    const parentId = routing.kind === "family" ? routing.parentId : undefined;
     const settingsManager = SettingsManager.create(
       directories.cwd,
       directories.agentDir,
@@ -190,9 +276,14 @@ export class PiSessionFactory implements AgentSessionFactory {
       directories,
       settingsManager,
       compactionExtension,
-      parentId === undefined
-        ? undefined
-        : { id: sessionManager.getSessionId(), parentId },
+      routing.kind === "channel"
+        ? channelAgentPrompt(agent)
+        : mainAgentPrompt(
+            agent,
+            parentId === undefined
+              ? undefined
+              : { id: sessionManager.getSessionId(), parentId },
+          ),
     );
     // Resource loading reloads settings, so enforce harness policy after it has completed. Pi's
     // retry stays off; each prompt allows it for one passing failure at a time (`ModelRequestRetry`).
@@ -201,17 +292,27 @@ export class PiSessionFactory implements AgentSessionFactory {
       compaction: compactionPolicy(model.contextWindow),
     });
     const tools = [
-      sendMessageTool(sendMessage, parentId !== undefined),
+      ...(routing.kind === "channel"
+        ? [
+            sendMessageTool(routing.turn.sendMessage, "channel"),
+            channelHistoryTool(routing.turn),
+          ]
+        : [
+            sendMessageTool(
+              routing.sendMessage,
+              parentId === undefined ? "user" : "parent",
+            ),
+            conversationSearchTool(this.conversationSearch, {
+              ownerId: agent.ownerId,
+              agentId: agent.id,
+            }),
+            ...forkTools(routing.messaging),
+          ]),
       apiDocumentationTool(this.apiDocumentation, agent.id),
-      conversationSearchTool(this.conversationSearch, {
-        ownerId: agent.ownerId,
-        agentId: agent.id,
-      }),
-      ...forkTools(messaging),
       ...workspaceTools(this.workspace, agent.id),
       ...(this.images ? imageTools(this.images, agent.id) : []),
       // Completion events return to this teammate whichever session in its family started them.
-      ...(this.monitors
+      ...(this.monitors && routing.kind === "family"
         ? monitorTools(
             this.monitors,
             { ownerId: agent.ownerId, agentId: agent.id },
@@ -220,7 +321,7 @@ export class PiSessionFactory implements AgentSessionFactory {
         : []),
       // Only main configures jobs, bound to the saved teammate; background sessions, including
       // event and job runs that read outside content, can't schedule more work.
-      ...(this.jobs && parentId === undefined
+      ...(this.jobs && routing.kind === "family" && parentId === undefined
         ? jobTools(this.jobs, { ownerId: agent.ownerId, agentId: agent.id })
         : []),
       ...appTools(this.artifacts, {
@@ -255,7 +356,12 @@ export class PiSessionFactory implements AgentSessionFactory {
       {
         ownerId: agent.ownerId,
         agentId: agent.id,
-        sessionKind: parentId === undefined ? "main" : "fork",
+        sessionKind:
+          routing.kind === "channel"
+            ? "channel"
+            : parentId === undefined
+              ? "main"
+              : "fork",
         ...(parentId !== undefined ? { parentSessionId: parentId } : {}),
         provider: agent.inference!.provider,
         model: agent.inference!.model,
@@ -285,7 +391,7 @@ export class PiSessionFactory implements AgentSessionFactory {
     { cwd, agentDir }: AgentDirectories,
     settingsManager: SettingsManager,
     compactionExtension: ExtensionFactory,
-    fork?: { id: string; parentId: string },
+    systemPrompt: string,
   ): Promise<DefaultResourceLoader> {
     const resourceLoader = new DefaultResourceLoader({
       cwd,
@@ -334,7 +440,7 @@ export class PiSessionFactory implements AgentSessionFactory {
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      systemPrompt: mainAgentPrompt(agent, fork),
+      systemPrompt,
       appendSystemPromptOverride: () => [],
     });
     await resourceLoader.reload();

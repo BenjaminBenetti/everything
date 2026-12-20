@@ -71,7 +71,7 @@ export async function agentController(
       schema: {
         summary: "Delete a teammate",
         description:
-          "Stops its runtime and removes its saved messages, private sessions, workspace, and tools pod.",
+          "Stops work and removes the teammate, direct messages, private sessions, workspace and tools pod. Messages already posted to channels stay in their history.",
         params: agentParams,
         response: { 204: noContentResponse },
       },

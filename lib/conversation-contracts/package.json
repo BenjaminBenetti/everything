@@ -11,6 +11,10 @@
       "types": "./build/conversation/model/conversation.d.ts",
       "default": "./build/conversation/model/conversation.js"
     },
+    "./channel": {
+      "types": "./build/channel/model/channel.d.ts",
+      "default": "./build/channel/model/channel.js"
+    },
     "./attachment": {
       "types": "./build/attachment/model/attachment.d.ts",
       "default": "./build/attachment/model/attachment.js"

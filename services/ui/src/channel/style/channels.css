@@ -1,0 +1,512 @@
+/* ===========================================
+   Directory and channel navigation
+   =========================================== */
+.channels-index .search-input {
+  width: min(230px, 60%);
+}
+.channel-list {
+  display: grid;
+  gap: 10px;
+  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
+}
+.channel-link,
+.channel-switcher-heading,
+.channel-members,
+.channel-avatars,
+.channel-head,
+.channel-title,
+.channel-running {
+  display: flex;
+  align-items: center;
+}
+.channel-link {
+  gap: 16px;
+  min-width: 0;
+  padding: 17px 20px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  transition: border-color 150ms;
+}
+.channel-link:hover,
+.channel-start:hover {
+  border-color: var(--border-active);
+}
+.channel-link > svg {
+  width: 16px;
+  color: var(--text-secondary);
+}
+.channel-mark {
+  flex: 0 0 42px;
+  display: grid;
+  place-items: center;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--surface-selected);
+  color: var(--text-accent);
+}
+.channel-link-info,
+.channel-identity {
+  flex: 1;
+  min-width: 0;
+}
+.channel-link-info strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 550;
+}
+.channel-members {
+  gap: 8px;
+  min-width: 0;
+  margin-top: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.channel-avatars {
+  flex-shrink: 0;
+  gap: 2px;
+}
+.channel-members-text,
+.channel-title h1,
+.channel-running span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.channel-members .teammate-avatar,
+.channel-chat .chat-message .teammate-avatar,
+.channel-options .teammate-avatar {
+  width: 23px;
+  height: 23px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  flex-shrink: 0;
+}
+.channel-start {
+  display: grid;
+  place-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 42px 18px;
+  border-radius: var(--radius-panel);
+  border: 1px dashed var(--border-field);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.channel-start strong {
+  font-size: 16px;
+  color: var(--text-primary);
+  font-weight: 550;
+}
+.channel-start svg {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 6px;
+  color: var(--text-accent);
+}
+.channel-layout {
+  display: grid;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  grid-template-rows: minmax(0, 1fr);
+}
+.channel-switcher {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px 18px;
+  border-left: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+}
+.channel-switcher-heading {
+  justify-content: space-between;
+  margin: 0 -4px 12px 2px;
+}
+.channel-switcher h2 {
+  font-size: 14px;
+  font-weight: 550;
+}
+.channel-switcher .search-input {
+  width: 100%;
+}
+.channel-switcher .channel-list {
+  overflow-y: auto;
+  gap: 4px;
+  margin: -6px;
+  padding: 6px;
+}
+.channel-switcher .channel-link {
+  padding: 10px;
+  border-radius: var(--radius-control);
+  border: 0;
+  gap: 9px;
+  min-height: 44px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.channel-switcher .channel-link:hover {
+  background: var(--surface-panel);
+}
+.channel-switcher .channel-link[aria-current] {
+  background: var(--surface-selected);
+  color: var(--text-selected);
+}
+.channel-switcher .channel-mark {
+  flex-basis: 16px;
+  height: 16px;
+  color: inherit;
+  background: transparent;
+}
+.channel-switcher .channel-mark svg {
+  width: 16px;
+  height: 16px;
+}
+.channel-switcher .channel-link-info strong {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+/* ===========================================
+   Channel identity, public posts and activity
+   =========================================== */
+.channel-chat {
+  --chat-card-space: 0px;
+  --chat-content-padding: max(28px, calc((100% - 820px) / 2));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "header" "history" "footer";
+  min-height: 0;
+}
+.channel-head {
+  grid-area: header;
+  gap: 16px;
+  padding: 16px var(--chat-content-padding);
+  border-bottom: 1px solid var(--border-default);
+}
+.channel-title {
+  gap: 7px;
+}
+.channel-title > svg {
+  color: var(--text-accent);
+}
+.channel-title h1 {
+  font-size: 20px;
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: -0.4px;
+}
+.channel-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+  margin-left: 7px;
+  color: var(--text-secondary);
+}
+.channel-state::before {
+  content: "";
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.channel-state[data-status="running"] {
+  color: var(--status-connected);
+}
+.channel-state[data-status="limit"] {
+  color: var(--text-accent);
+}
+.channel-chat .chat-messages {
+  gap: 22px;
+}
+.channel-day {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+.channel-day::before,
+.channel-day::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border-default);
+}
+.channel-chat .chat-message.assistant {
+  display: flex;
+  padding: 2px 0;
+  gap: 13px;
+}
+.channel-chat .chat-message .teammate-avatar {
+  width: 42px;
+  height: 42px;
+}
+.channel-post-body {
+  min-width: 0;
+}
+.channel-chat .chat-message-meta {
+  gap: 10px;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+.channel-chat .chat-message-meta time {
+  font-size: 11px;
+}
+.channel-chat .chat-message.user {
+  padding: 12px 18px;
+}
+.channel-chat .chat-composer textarea {
+  min-height: 52px;
+}
+.channel-running {
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding-left: 4px;
+}
+.channel-running > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: 12px;
+}
+.channel-running strong {
+  font-weight: 550;
+}
+.channel-running span {
+  color: var(--text-secondary);
+}
+.channel-running .button {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.channel-running svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+.channel-notice {
+  max-height: 12dvh;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  margin: 0 4px 10px;
+  overflow-wrap: anywhere;
+}
+.channel-failure {
+  color: var(--text-danger);
+}
+
+/* ===========================================
+   Settings
+   =========================================== */
+.channel-dialog {
+  width: 500px;
+}
+.channel-roster {
+  min-width: 0;
+  margin: 0 0 18px;
+}
+.channel-roster legend {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 9px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.channel-roster legend span,
+.channel-budget label span,
+.channel-options small,
+.channel-settings-note {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.channel-roster p {
+  padding: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.channel-roster .search-input {
+  margin-bottom: 8px;
+}
+.channel-options {
+  overflow-y: auto;
+  max-height: clamp(144px, 25dvh, 245px);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+}
+.channel-options label {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  padding: 8px 12px;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  background: var(--surface-panel);
+  overflow-wrap: anywhere;
+}
+.channel-options label + label {
+  border-top: 1px solid var(--border-default);
+}
+.channel-options label:has(input:checked) {
+  background: var(--surface-selected);
+  color: var(--text-selected);
+}
+.channel-options label:hover {
+  box-shadow: inset 3px 0 var(--border-active);
+}
+.channel-options input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--surface-action);
+}
+.channel-options .teammate-avatar {
+  width: 30px;
+  height: 30px;
+}
+.channel-options small {
+  margin-left: auto;
+  text-align: right;
+}
+.channel-budget.field {
+  display: grid;
+  grid-template-columns: 1fr 92px;
+  gap: 6px 12px;
+  align-items: center;
+  margin: 0;
+}
+.channel-budget.field input {
+  padding: 10px 12px;
+  margin: 0;
+}
+.channel-budget label span {
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.channel-budget small,
+.channel-budget .form-error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.channel-settings-note {
+  margin-top: 10px;
+}
+.channel-dialog .dialog-actions {
+  align-items: center;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-default);
+}
+.channel-dialog .danger-quiet {
+  margin-right: auto;
+  padding-inline: 8px;
+}
+.channel-dialog .danger-quiet svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ===========================================
+   Narrow screens and the on-screen keyboard
+   =========================================== */
+@media (max-width: 1100px) {
+  .channel-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .channel-switcher {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .channel-head {
+    gap: 8px;
+    padding: max(10px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right)) 10px
+      max(8px, env(safe-area-inset-left));
+  }
+  .channel-back {
+    flex-shrink: 0;
+  }
+  .channel-title h1 {
+    font-size: 17px;
+  }
+  .channel-title > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .channel-state {
+    margin-left: 2px;
+    font-size: 10px;
+  }
+  .channel-members {
+    font-size: 11px;
+    margin-top: 3px;
+  }
+  .channel-members .teammate-avatar {
+    width: 20px;
+    height: 20px;
+  }
+  .channel-link {
+    gap: 12px;
+    padding: 14px 12px;
+  }
+  .channel-chat .chat-message.assistant {
+    gap: 9px;
+    max-width: 100%;
+  }
+  .channel-chat .chat-message .teammate-avatar {
+    width: 33px;
+    height: 33px;
+  }
+  .channel-chat .chat-message.user {
+    padding: 10px 14px;
+  }
+  .channel-chat .chat-composer textarea {
+    min-height: 44px;
+  }
+  .channel-dialog {
+    padding: 18px;
+  }
+  .channel-dialog .dialog-copy {
+    margin-bottom: 16px;
+  }
+  .channel-dialog .dialog-actions .button {
+    padding-inline: 12px;
+  }
+  .channel-dialog .danger-quiet {
+    min-width: 44px;
+  }
+  .channel-dialog .danger-quiet span {
+    display: none;
+  }
+}
+@media (max-height: 480px) {
+  .channel-dialog.dialog-with-footer {
+    display: block;
+    padding-block: 14px;
+    overflow-y: auto;
+  }
+  .channel-dialog .dialog-body {
+    overflow-y: visible;
+  }
+  .channel-chat .chat-composer textarea {
+    max-height: 72px;
+  }
+}

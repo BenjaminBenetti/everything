@@ -25,6 +25,8 @@ test("serves deep links and probes without swallowing API or asset misses", asyn
     "/",
     "/team",
     "/team/06eb92d4-3ee3-4a6a-93d1-1a984d7691cb",
+    "/channels",
+    "/channels/f9330911-b077-4853-909c-1d82021c9b52",
     "/workspaces",
     "/keys",
     "/telemetry",
@@ -76,6 +78,8 @@ test("serves deep links and probes without swallowing API or asset misses", asyn
     "/unknown",
     "/chat",
     "/team/teammate/messages",
+    "/v1/channels",
+    "/channels/example/messages",
   ])
     assert.equal((await app.inject({ url })).statusCode, 404, url);
   assert.equal(

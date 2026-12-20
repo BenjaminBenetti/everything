@@ -33,6 +33,8 @@ import type { AgentModelInfoReader } from "../../agent/interface/agent-model-inf
 import { agentModelInfoController } from "../../agent/controller/agent-model-info-controller.js";
 import type { AgentRemoval } from "../../agent/interface/agent-removal.js";
 import { conversationController } from "../../conversation/controller/conversation-controller.js";
+import { channelController } from "../../channel/controller/channel-controller.js";
+import type { ChannelOperations } from "../../channel/interface/channel-operations.js";
 import { workspaceImageController } from "../../workspace/controller/workspace-image-controller.js";
 import type { WorkspaceImageContent } from "../../workspace/interface/workspace-image-content.js";
 import { attachmentController } from "../../attachment/controller/attachment-controller.js";
@@ -111,6 +113,7 @@ export interface HttpDependencies {
   readonly profiles: AgentEditing;
   readonly removal: AgentRemoval;
   readonly conversations: ConversationOperations;
+  readonly channels?: ChannelOperations;
   readonly attachments: AttachmentOperations;
   readonly workspaceImages?: WorkspaceImageContent;
   readonly subagents: SubagentOperations;
@@ -165,6 +168,8 @@ export async function createHttpApplication(
     ajv: strictRequestValidation,
   });
   dependencies.runtimeAdmission?.install(app);
+  const channels = dependencies.channels;
+  if (channels) dependencies.runtimeAdmission?.onDrain(() => channels.drain());
   await app.register(helmet);
   // Before every route, so refused upgrades are cleaned up whichever hook refuses them.
   await registerVoiceWebSocket(app);
@@ -233,6 +238,17 @@ function protectedApi(
     await conversationController(scope, dependencies.conversations, (request) =>
       cookie.requireSignedInUser(request),
     );
+    const channels = dependencies.channels;
+    if (channels)
+      await scope.register(async (browser) => {
+        // Channel history and inference are available only through a signed-in browser.
+        browser.addHook("onRequest", async (request) => {
+          if (request.method === "GET" || request.method === "HEAD")
+            cookie.requireSignedInReader(request);
+          else cookie.requireSignedInUser(request);
+        });
+        await channelController(browser, channels);
+      });
     await attachmentController(scope, dependencies.attachments);
     if (dependencies.workspaceImages)
       await workspaceImageController(scope, dependencies.workspaceImages);

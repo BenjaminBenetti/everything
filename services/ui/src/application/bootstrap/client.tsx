@@ -28,10 +28,12 @@ import "../../workspace/style/application.css";
 import "../../provider/style/provider.css";
 import "../../conversation/style/conversation.css";
 import "../../conversation/style/message-markdown.css";
+import "../../channel/style/channels.css";
 import "../../job/style/jobs.css";
 import "../../update/style/updates.css";
 import "../../backup/style/backup.css";
 import { HttpConversationClient } from "../../conversation/adapter/http-conversation-client.js";
+import { HttpChannelClient } from "../../channel/adapter/http-channel-client.js";
 import { HttpAttachmentClient } from "../../conversation/adapter/http-attachment-client.js";
 import { HttpJobClient } from "../../job/adapter/http-job-client.js";
 import { HttpUpdateClient } from "../../update/adapter/http-update-client.js";
@@ -75,6 +77,7 @@ async function bootstrap(): Promise<void> {
             <Application
               session={session}
               directory={directory}
+              channels={new HttpChannelClient(createAuthenticatedTransport())}
               artifacts={
                 new HttpArtifactLibrary(createAuthenticatedTransport())
               }

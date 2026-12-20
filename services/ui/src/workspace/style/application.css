@@ -27,6 +27,7 @@
   border-right: 1px solid var(--border-default);
   padding: 27px 18px 18px;
   min-height: 0;
+  overflow-y: auto;
 }
 .sidebar .wordmark {
   margin: 0 11px 34px;
@@ -951,6 +952,22 @@
     letter-spacing: -1.8px;
   }
 }
+@media (min-width: 651px) and (max-height: 800px) {
+  .sidebar .wordmark {
+    margin-bottom: 14px;
+  }
+  .sidebar-section {
+    margin-top: 8px;
+  }
+  .nav-item {
+    padding-block: 8px;
+    min-height: 38px;
+    margin-bottom: 2px;
+  }
+  .sidebar-bottom {
+    padding-top: 6px;
+  }
+}
 @media (max-width: 650px) {
   .shell {
     display: flex;
@@ -1073,7 +1090,7 @@
     display: flex;
     flex-shrink: 0;
     min-height: 65px;
-    padding: 6px 12px max(6px, env(safe-area-inset-bottom));
+    padding: 6px 5px max(6px, env(safe-area-inset-bottom));
     border-top: 1px solid var(--border-default);
     background: var(--surface-subtle);
     justify-content: space-around;
@@ -1087,7 +1104,7 @@
     font-size: 9px;
     color: var(--text-secondary);
     min-width: 0;
-    flex: 1;
+    flex: 1 0 auto;
     min-height: 50px;
   }
   .mobile-nav a.active {

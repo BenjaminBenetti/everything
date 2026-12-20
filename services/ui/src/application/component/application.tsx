@@ -29,6 +29,8 @@ import type { ConversationClient } from "../../conversation/interface/conversati
 import type { AttachmentClient } from "../../conversation/interface/attachment-client.js";
 import { ConversationProvider } from "../../conversation/component/conversation-provider.js";
 import { ConversationPage } from "../../conversation/page/conversation-page.js";
+import type { ChannelClient } from "../../channel/interface/channel-client.js";
+import { ChannelsPage } from "../../channel/page/channels-page.js";
 import type { JobClient } from "../../job/interface/job-client.js";
 import { JobClientProvider } from "../../job/component/job-client-provider.js";
 import type { WorkspaceSettings } from "../../settings/interface/workspace-settings.js";
@@ -56,6 +58,7 @@ export function Application({
   artifacts,
   connections,
   conversations,
+  channels,
   attachments,
   jobs,
   updates,
@@ -75,6 +78,7 @@ export function Application({
   artifacts: ArtifactLibrary;
   connections: ProviderConnections;
   conversations: ConversationClient;
+  channels: ChannelClient;
   attachments: AttachmentClient;
   jobs: JobClient;
   updates: UpdateClient;
@@ -113,6 +117,7 @@ export function Application({
                               >
                                 <AuthenticatedRoutes
                                   notifications={notifications}
+                                  channels={channels}
                                 />
                               </VoiceProvider>
                             </TelemetryClientProvider>
@@ -134,8 +139,10 @@ export function Application({
 /** Mount private pages only after session restoration, retaining the current route. */
 function AuthenticatedRoutes({
   notifications,
+  channels,
 }: {
   notifications: DesktopNotifications;
+  channels: ChannelClient;
 }) {
   const { profile, loading } = useSession();
   const { search, hash } = useLocation();
@@ -167,6 +174,10 @@ function AuthenticatedRoutes({
             <Route index element={<HomePage />} />
             <Route path="team" element={<TeamPage />} />
             <Route path="team/:agentId" element={<ConversationPage />} />
+            <Route
+              path="channels/:channelId?"
+              element={<ChannelsPage client={channels} />}
+            />
             <Route path="updates" element={<UpdatesPage />} />
             <Route path="apps" element={<ArtifactsPage />} />
             <Route

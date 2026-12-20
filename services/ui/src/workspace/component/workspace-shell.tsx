@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Folder,
   Grid2X2,
+  Hash,
   House,
   KeyRound,
   LogOut,
@@ -36,6 +37,7 @@ const navigation = [
   { path: "/", label: "Home", icon: House, desktopOnly: false },
   { path: "/updates", label: "Updates", icon: Bell, desktopOnly: false },
   { path: "/team", label: "Your team", icon: Grid2X2, desktopOnly: false },
+  { path: "/channels", label: "Channels", icon: Hash, desktopOnly: false },
   { path: "/apps", label: "Apps", icon: Folder, desktopOnly: false },
   { path: "/workspaces", label: "Workspaces", icon: Boxes, desktopOnly: false },
   { path: "/keys", label: "Keys", icon: KeyRound, desktopOnly: false },
@@ -60,11 +62,12 @@ export function WorkspaceShell() {
   const activeAgent = agents.data?.find(
     (agent) => pathname === `/team/${agent.id}`,
   );
-  const isChat = pathname.startsWith("/team/");
+  const isChannel = /^\/channels\/[^/]+/.test(pathname);
+  const isChat = pathname.startsWith("/team/") || isChannel;
   const viewport = useChatViewport(isChat);
   const label =
     activeAgent?.name ??
-    (isChat ? "Teammate" : undefined) ??
+    (isChannel ? "Channels" : isChat ? "Teammate" : undefined) ??
     navigation.find((item) => item.path === pathname)?.label ??
     "Page not found";
   useEffect(() => {
@@ -118,7 +121,7 @@ export function WorkspaceShell() {
             <NavLink
               key={path}
               to={path}
-              end
+              end={path !== "/channels"}
               className={({ isActive }) =>
                 `nav-item ${isActive ? "active" : ""}`
               }
@@ -163,7 +166,9 @@ export function WorkspaceShell() {
         </div>
       </aside>
       <div className="main">
-        <header className={`topbar ${activeAgent ? "chat-topbar" : ""}`}>
+        <header
+          className={`topbar ${activeAgent || isChannel ? "chat-topbar" : ""}`}
+        >
           {activeAgent ? (
             <Link
               to="/team"
@@ -210,7 +215,7 @@ export function WorkspaceShell() {
               <NavLink
                 key={path}
                 to={path}
-                end
+                end={path !== "/channels"}
                 className={({ isActive }) => (isActive ? "active" : "")}
                 aria-label={unreadLinkLabel(shortLabel, unreadFor(path))}
               >

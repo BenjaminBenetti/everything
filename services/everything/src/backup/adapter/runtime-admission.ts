@@ -19,6 +19,12 @@ export class RuntimeAdmission {
   private parked = false;
   private active = 0;
   private drained: (() => void) | undefined;
+  private readonly afterRequests: (() => Promise<void>)[] = [];
+
+  /** Stop detached work only after its last admitting handler has finished. */
+  onDrain(work: () => Promise<void>) {
+    this.afterRequests.push(work);
+  }
 
   private enter() {
     if (this.parked) return;
@@ -32,11 +38,17 @@ export class RuntimeAdmission {
   }
   async park() {
     this.parked = true;
-    if (!this.active) return;
+    if (!this.active && !this.afterRequests.length) return;
     let timer: NodeJS.Timeout | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
-        this.drained = resolve;
+        this.drained = () => {
+          Promise.all(this.afterRequests.map((work) => work())).then(
+            () => resolve(),
+            reject,
+          );
+        };
+        if (!this.active) this.drained();
         timer = setTimeout(
           () =>
             reject(

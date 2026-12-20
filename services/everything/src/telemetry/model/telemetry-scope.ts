@@ -6,8 +6,8 @@ export interface TelemetryScope {
   readonly ownerId: string;
   readonly agentId?: string;
   readonly sessionId?: string;
-  /** The teammate's main conversation, or one of its private background sessions. */
-  readonly sessionKind?: "main" | "fork";
+  /** The teammate's main conversation, a private fork or its own work in a channel. */
+  readonly sessionKind?: "main" | "fork" | "channel";
   readonly parentSessionId?: string;
   readonly runId?: string;
   readonly provider?: string;
