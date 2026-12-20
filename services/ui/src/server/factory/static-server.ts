@@ -50,6 +50,8 @@ export async function createStaticServer(root: string) {
     "/login",
     "/team",
     "/team/:agentId",
+    "/channels",
+    "/channels/:channelId",
     "/workspaces",
     "/keys",
     "/telemetry",

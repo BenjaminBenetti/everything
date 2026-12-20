@@ -15,6 +15,7 @@
     "test:chat-scroll": "playwright test --config src/application/config/playwright.chat-scroll.config.ts",
     "test:reset-main-thread": "playwright test --config src/application/config/playwright.reset-main-thread.config.ts",
     "test:chat-emoji": "playwright test --config src/application/config/playwright.chat-emoji.config.ts",
+    "test:channels": "playwright test --config src/application/config/playwright.channels.config.ts",
     "test:model-info": "playwright test --config src/application/config/playwright.model-info.config.ts",
     "test:context-cache": "playwright test --config src/application/config/playwright.context-cache.config.ts",
     "test:png-webp": "playwright test --config src/application/config/playwright.png-webp.config.ts",

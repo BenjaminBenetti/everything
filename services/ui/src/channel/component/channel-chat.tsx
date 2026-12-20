@@ -1,0 +1,204 @@
+import { useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
+import { ArrowLeft, Hash, Settings2, Square } from "lucide-react";
+import type { Agent } from "@everything/agent-contracts";
+import type {
+  Channel,
+  ChannelActivity,
+} from "@everything/conversation-contracts/channel";
+import { Button, IconButton } from "@everything/ui/button";
+import { MessageLog } from "../../conversation/component/message-log.js";
+import { HttpRequestError } from "../../http/model/http-request-error.js";
+import { useChannel } from "../hook/use-channels.js";
+import type { ChannelClient } from "../interface/channel-client.js";
+import { ChannelComposer } from "./channel-composer.js";
+import { ChannelMembers, memberNames } from "./channel-members.js";
+import { ChannelPosts } from "./channel-posts.js";
+
+/** Keep a compact activity indicator even when the keyboard covers part of the screen. */
+function statusText({ status }: ChannelActivity): string {
+  switch (status) {
+    case "idle":
+      return "Idle";
+    case "running":
+      return "Working";
+    case "limit":
+      return "Limit reached";
+    case "stopped":
+      return "Replies stopped";
+  }
+}
+
+/** A fresh mount owns the draft, scroll position and mutations for just this channel. */
+export function ChannelChat({
+  client,
+  id,
+  team,
+  onEdit,
+}: {
+  client: ChannelClient;
+  id: string;
+  team: ReadonlyMap<string, Agent>;
+  onEdit: (channel: Channel) => void;
+}) {
+  const { snapshot, history, older, send, stop } = useChannel(client, id);
+  const viewport = useRef<HTMLDivElement>(null);
+  const name = snapshot.data?.channel.name;
+  useEffect(() => {
+    if (name) document.title = `${name} · Channels · Everything`;
+  }, [name]);
+  const missing =
+    snapshot.error instanceof HttpRequestError &&
+    [400, 404].includes(snapshot.error.status);
+  if (snapshot.isPending)
+    return (
+      <p className="status-panel" role="status">
+        Opening channel…
+      </p>
+    );
+  if (!snapshot.data || missing)
+    return (
+      <div className="status-panel" role="alert">
+        <h1>Channel unavailable</h1>
+        <p>
+          {missing
+            ? "This channel may have been deleted."
+            : "We couldn’t load your messages."}
+        </p>
+        {!missing && (
+          <Button variant="light" onClick={() => void snapshot.refetch()}>
+            Try again
+          </Button>
+        )}
+        <Link to="/channels" className="text-link">
+          Back to channels
+        </Link>
+      </div>
+    );
+  const { channel, activity } = snapshot.data;
+  const messages = history?.messages ?? snapshot.data.messages;
+  const running = activity.status === "running";
+  const working = memberNames(activity.workingIds, team);
+  const failed = memberNames(activity.failedIds, team);
+  const empty = !channel.memberIds.length;
+  const error =
+    send.error instanceof HttpRequestError &&
+    send.error.code === "CHANNEL_CHANGED"
+      ? "Channel settings changed. Check the teammates before sending your draft again."
+      : send.isError
+        ? "We couldn’t confirm your message. Check the channel before trying again."
+        : stop.isError && running
+          ? "We couldn’t stop replies. Try again."
+          : snapshot.isError
+            ? "We couldn’t refresh this channel. Reconnecting…"
+            : older.isError
+              ? "We couldn’t load earlier messages. Try again."
+              : "";
+
+  return (
+    <section className="channel-chat" aria-label={`Channel ${channel.name}`}>
+      <header className="channel-head">
+        <Link
+          to="/channels"
+          className="icon-button channel-back"
+          aria-label="Back to channels"
+        >
+          <ArrowLeft aria-hidden="true" />
+        </Link>
+        <div className="channel-identity">
+          <div className="channel-title">
+            <Hash aria-hidden="true" />
+            <h1 title={channel.name}>{channel.name}</h1>
+            <span
+              role="status"
+              className="channel-state"
+              data-status={activity.status}
+            >
+              {statusText(activity)}
+            </span>
+          </div>
+          <ChannelMembers ids={channel.memberIds} team={team} />
+        </div>
+        <IconButton
+          label="Channel settings"
+          aria-haspopup="dialog"
+          onClick={() => onEdit(channel)}
+        >
+          <Settings2 aria-hidden="true" />
+        </IconButton>
+      </header>
+      <MessageLog
+        viewport={viewport}
+        messages={messages}
+        label={`Messages in ${channel.name}`}
+        hasOlder={!!history?.nextCursor}
+        loadingOlder={older.isPending}
+        sentMessageId={send.data?.messageId}
+        onOlder={() => older.mutateAsync(history!.nextCursor!)}
+        posts={<ChannelPosts messages={messages} />}
+      >
+        {!messages.length && (
+          <div className="chat-empty">
+            <h2>Start the conversation</h2>
+            <p>
+              Send a message to everyone in this channel. Teammates can reply to
+              you or each other, or stay silent.
+            </p>
+          </div>
+        )}
+      </MessageLog>
+      <div className="chat-footer">
+        {running && (
+          <div className="channel-running">
+            <div role="status">
+              <strong>
+                {activity.round === 0
+                  ? "Initial turns"
+                  : `Follow-up round ${activity.round} of ${channel.followUpLimit}`}
+              </strong>
+              <span title={working}>{working || "Preparing replies…"}</span>
+            </div>
+            <Button
+              variant="light"
+              disabled={stop.isPending}
+              onClick={() => stop.mutate()}
+            >
+              <Square aria-hidden="true" />
+              {stop.isPending ? "Stopping…" : "Stop replies"}
+            </Button>
+          </div>
+        )}
+        {activity.status === "limit" && (
+          <p role="status" className="channel-notice">
+            Follow-up limit reached. Send a message to start new turns.
+          </p>
+        )}
+        {failed && (
+          <p role="alert" className="channel-notice channel-failure">
+            Couldn’t finish a turn for {failed}. Check their model settings or
+            try again.
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="channel-notice channel-failure">
+            {error}
+          </p>
+        )}
+        {empty && (
+          <p className="channel-notice">
+            Add a teammate in channel settings to send messages.
+          </p>
+        )}
+        <ChannelComposer
+          name={channel.name}
+          disabled={empty}
+          sending={send.isPending}
+          onSend={(text) => {
+            stop.reset();
+            return send.mutateAsync({ channel, text });
+          }}
+        />
+      </div>
+    </section>
+  );
+}

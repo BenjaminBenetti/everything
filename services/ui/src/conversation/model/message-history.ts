@@ -1,13 +1,16 @@
-import type { MessagePage } from "@everything/conversation-contracts";
+/** Only the stable message ID and page boundary are needed to merge either kind of history. */
+export interface HistoryPage<T> {
+  readonly messages: readonly T[];
+  readonly nextCursor: string | null;
+}
 
 /** Merge live messages while retaining loaded history; a disjoint refresh resets pagination to avoid gaps. */
-export function refreshHistory(
-  current: MessagePage | undefined,
-  latest: MessagePage,
-): MessagePage {
-  if (!current?.messages.length) return latest;
+export function refreshHistory<T extends { readonly id: string }>(
+  current: HistoryPage<T> | undefined,
+  latest: HistoryPage<T>,
+): HistoryPage<T> {
   const incoming = new Set(latest.messages.map((message) => message.id));
-  if (!current.messages.some((message) => incoming.has(message.id)))
+  if (!current?.messages.some((message) => incoming.has(message.id)))
     return latest;
   return {
     messages: [
@@ -19,10 +22,10 @@ export function refreshHistory(
 }
 
 /** Prepend a historical page without duplicating messages fetched by a concurrent refresh. */
-export function prependHistory(
-  current: MessagePage,
-  older: MessagePage,
-): MessagePage {
+export function prependHistory<T extends { readonly id: string }>(
+  current: HistoryPage<T>,
+  older: HistoryPage<T>,
+): HistoryPage<T> {
   const existing = new Set(current.messages.map((message) => message.id));
   return {
     messages: [
