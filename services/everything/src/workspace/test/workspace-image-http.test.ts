@@ -304,7 +304,7 @@ test("existing files and content reads do not post; deliberate send_message pers
   const parent: string[] = [];
   await sendMessageTool(async (text) => {
     parent.push(text);
-  }, true).execute(
+  }, "parent").execute(
     "private",
     { text: "![Private](plots/chart.png)" },
     undefined,

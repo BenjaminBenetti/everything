@@ -66,6 +66,7 @@ export class PostgresChannelMessageRepository
 
   /** Tool delivery is bound to the calling member. */
   async deliver(scope: MemberScope, text: string): Promise<PublishedMessage> {
+    if (!scope.agentId) throw new AgentNotFoundError();
     return this.append(scope, channelText(text), scope.agentId);
   }
 

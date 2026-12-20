@@ -29,6 +29,9 @@ import { AgentEditingService } from "../../agent/service/agent-editing-service.j
 import { AgentModelInfoService } from "../../agent/service/agent-model-info-service.js";
 import { PostgresMessageRepository } from "../../conversation/repository/postgres-message-repository.js";
 import { ConversationService } from "../../conversation/service/conversation-service.js";
+import { PostgresChannelRepository } from "../../channel/repository/postgres-channel-repository.js";
+import { PostgresChannelMessageRepository } from "../../channel/repository/postgres-channel-message-repository.js";
+import { ChannelService } from "../../channel/service/channel-service.js";
 import { PiMainThreadReset } from "../../runtime/adapter/pi-main-thread-reset.js";
 import { PostgresAttachmentRepository } from "../../attachment/repository/postgres-attachment-repository.js";
 import { WorkspaceAttachmentFiles } from "../../attachment/adapter/workspace-attachment-files.js";
@@ -298,34 +301,41 @@ async function main(): Promise<void> {
         ...failure,
       }),
   );
+  const sessions = new PiSessionFactory(
+    inference,
+    workspaces,
+    new ArtifactWorkbench(artifactGateway, credentialGrants),
+    new HttpWorkspaceTools(
+      config.workspacePods.namespace,
+      config.sessionEncryptionKey,
+    ),
+    fleet,
+    apiDocumentation,
+    new ConversationSearchService(messages),
+    workspaceActivity,
+    monitors,
+    new FileSystemWorkspaceImages(workspaces),
+    // Main's job tools use the owner job service composed below, bound once it exists.
+    {
+      list: (scope) => jobs.list(scope),
+      create: (scope, input) => jobs.create(scope, input),
+      update: (scope, id, input) => jobs.update(scope, id, input),
+      delete: (scope, id) => jobs.delete(scope, id),
+    },
+  );
+  const channels = new ChannelService(
+    new PostgresChannelRepository(database),
+    new PostgresChannelMessageRepository(database),
+    sessions,
+  );
   const conversations = new ConversationService(
     agents,
     messages,
-    new PiSessionFactory(
-      inference,
-      workspaces,
-      new ArtifactWorkbench(artifactGateway, credentialGrants),
-      new HttpWorkspaceTools(
-        config.workspacePods.namespace,
-        config.sessionEncryptionKey,
-      ),
-      fleet,
-      apiDocumentation,
-      new ConversationSearchService(messages),
-      workspaceActivity,
-      monitors,
-      new FileSystemWorkspaceImages(workspaces),
-      // Main's job tools use the owner job service composed below, bound once it exists.
-      {
-        list: (scope) => jobs.list(scope),
-        create: (scope, input) => jobs.create(scope, input),
-        update: (scope, id, input) => jobs.update(scope, id, input),
-        delete: (scope, id) => jobs.delete(scope, id),
-      },
-    ),
+    sessions,
     workspaces,
     monitors,
     new PiMainThreadReset(workspaces, messages),
+    channels,
   );
   const attachmentRepository = new PostgresAttachmentRepository(database);
   // Uploads land in the same volume folders the teammate pods mount, at the paths they see.
@@ -379,6 +389,7 @@ async function main(): Promise<void> {
     ),
     removal: conversations,
     conversations,
+    channels,
     modelInfo: new AgentModelInfoService(
       agents,
       models,
@@ -462,6 +473,7 @@ async function main(): Promise<void> {
   );
   // Waiting on the speech services would hold shutdown open, so transcriptions and streams stop first.
   app.addHook("preClose", async () => voice.close());
+  app.addHook("preClose", async () => channels.close());
   app.addHook("onClose", async () => {
     await summaries.close();
     await providerChecks.close();

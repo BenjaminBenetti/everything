@@ -1,6 +1,7 @@
 import type { AgentCatalog } from "../../agent/interface/agent-catalog.js";
 import type { EffectiveModel } from "@everything/provider-contracts/inference";
 import type { AgentRemoval } from "../../agent/interface/agent-removal.js";
+import type { ChannelRetirement } from "../../channel/interface/channel-sessions.js";
 import type { AgentDefinition } from "../../agent/model/agent.js";
 import type { AgentSessionFactory } from "../../runtime/interface/agent-session.js";
 import {
@@ -62,6 +63,7 @@ export class ConversationService
       Pick<MonitorOperations, "list"> &
       MonitorActivity,
     private readonly mainThread?: MainThreadReset,
+    private readonly channels?: ChannelRetirement,
   ) {}
 
   // ===========================================
@@ -186,12 +188,15 @@ export class ConversationService
   /** Stop work, remove desired state, then clean up its pod and files; reconciliation retries interrupted cleanup. */
   async delete(ownerId: string, agentId: string): Promise<void> {
     await this.locks.run(agentId, async () => {
-      await this.agents.get(ownerId, agentId);
-      await this.stopWork(agentId, async () => {
-        await this.unloadRuntime(agentId);
-        await this.agents.delete(ownerId, agentId);
-        await this.workspaces.remove(agentId);
-      });
+      const { id } = await this.agents.get(ownerId, agentId);
+      const remove = () =>
+        this.stopWork(id, async () => {
+          await this.unloadRuntime(id);
+          await this.agents.delete(ownerId, id);
+          await this.workspaces.remove(id);
+        });
+      if (this.channels) await this.channels.retire(ownerId, id, remove);
+      else await remove();
     });
   }
 
