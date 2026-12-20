@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUp } from "lucide-react";
 import { Button } from "@everything/ui/button";
 import { InputSurface } from "@everything/ui/input-surface";
@@ -14,21 +14,26 @@ import {
 export function ChannelComposer({
   name,
   disabled,
+  blocked,
   sending,
+  draft,
+  onChange,
   onSend,
 }: {
   name: string;
   disabled: boolean;
+  blocked: boolean;
   sending: boolean;
-  onSend: (text: string) => Promise<unknown>;
+  draft: string;
+  onChange: (text: string) => void;
+  onSend: () => Promise<void>;
 }) {
-  const [draft, setDraft] = useState("");
   const submitting = useRef(false);
   const field = useComposerSize(draft);
   const emoji = useEmojiAutocomplete(field, draft, !disabled, (input) =>
-    setDraft(input.value),
+    onChange(input.value),
   );
-  const ready = !!draft.trim() && !disabled && !sending;
+  const ready = !!draft.trim() && !disabled && !sending && !blocked;
 
   /** Preserve the draft on failure and any edits made while sending. */
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -37,8 +42,7 @@ export function ChannelComposer({
     submitting.current = true;
     emoji.dismiss();
     try {
-      await onSend(draft.trim());
-      setDraft((current) => (current === draft ? "" : current));
+      await onSend();
     } catch {
       // The channel shows the error alongside the editable draft.
     } finally {

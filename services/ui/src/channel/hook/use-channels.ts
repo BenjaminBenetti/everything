@@ -8,6 +8,14 @@ import { HttpRequestError } from "../../http/model/http-request-error.js";
 import { useSession } from "../../session/component/session-provider.js";
 import type { ChannelClient } from "../interface/channel-client.js";
 
+/** An expired or refused browser session must hide previously cached channel content. */
+export function accessDenied(error: Error | null): boolean {
+  return (
+    error instanceof HttpRequestError &&
+    (error.status === 401 || error.status === 403)
+  );
+}
+
 /** Refresh only while a channels page is open, including changes made in another tab. */
 export function useChannels(client: ChannelClient) {
   const { profile } = useSession();
@@ -15,6 +23,7 @@ export function useChannels(client: ChannelClient) {
     queryKey: ["channels", profile?.subject, "directory"],
     queryFn: ({ signal }) => client.list(signal),
     enabled: !!profile,
+    gcTime: 0,
     retry: false,
     refetchInterval: 5000,
     refetchIntervalInBackground: true,

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, Hash, Settings2, Square } from "lucide-react";
 import type { Agent } from "@everything/agent-contracts";
@@ -9,7 +9,7 @@ import type {
 import { Button, IconButton } from "@everything/ui/button";
 import { MessageLog } from "../../conversation/component/message-log.js";
 import { HttpRequestError } from "../../http/model/http-request-error.js";
-import { useChannel } from "../hook/use-channels.js";
+import { accessDenied, useChannel } from "../hook/use-channels.js";
 import type { ChannelClient } from "../interface/channel-client.js";
 import { ChannelComposer } from "./channel-composer.js";
 import { ChannelMembers, memberNames } from "./channel-members.js";
@@ -42,21 +42,26 @@ export function ChannelChat({
   onEdit: (channel: Channel) => void;
 }) {
   const { snapshot, history, older, send, stop } = useChannel(client, id);
+  const [draft, setDraft] = useState({ text: "", recipients: "" });
   const viewport = useRef<HTMLDivElement>(null);
-  const name = snapshot.data?.channel.name;
-  useEffect(() => {
-    if (name) document.title = `${name} · Channels · Everything`;
-  }, [name]);
   const missing =
     snapshot.error instanceof HttpRequestError &&
     [400, 404].includes(snapshot.error.status);
+  const unavailable = missing || accessDenied(snapshot.error);
+  const name = unavailable ? undefined : snapshot.data?.channel.name;
+  useEffect(() => {
+    if (name) document.title = `${name} · Channels · Everything`;
+    return () => {
+      document.title = "Channels · Everything";
+    };
+  }, [name]);
   if (snapshot.isPending)
     return (
       <p className="status-panel" role="status">
         Opening channel…
       </p>
     );
-  if (!snapshot.data || missing)
+  if (!snapshot.data || unavailable)
     return (
       <div className="status-panel" role="alert">
         <h1>Channel unavailable</h1>
@@ -81,9 +86,13 @@ export function ChannelChat({
   const working = memberNames(activity.workingIds, team);
   const failed = memberNames(activity.failedIds, team);
   const empty = !channel.memberIds.length;
+  // A poll can replace the roster before the next submission, even without a server conflict.
+  const recipients = channel.memberIds.join(",");
+  const changed = !!draft.text && !empty && draft.recipients !== recipients;
   const error =
-    send.error instanceof HttpRequestError &&
-    send.error.code === "CHANNEL_CHANGED"
+    changed ||
+    (send.error instanceof HttpRequestError &&
+      send.error.code === "CHANNEL_CHANGED")
       ? "Channel settings changed. Check the teammates before sending your draft again."
       : send.isError
         ? "We couldn’t confirm your message. Check the channel before trying again."
@@ -182,6 +191,21 @@ export function ChannelChat({
         {error && (
           <p role="alert" className="channel-notice channel-failure">
             {error}
+            {changed && (
+              <>
+                {" "}
+                <button
+                  className="text-link"
+                  disabled={send.isPending}
+                  onClick={() => {
+                    send.reset();
+                    setDraft({ ...draft, recipients });
+                  }}
+                >
+                  Use current teammates
+                </button>
+              </>
+            )}
           </p>
         )}
         {empty && (
@@ -192,10 +216,22 @@ export function ChannelChat({
         <ChannelComposer
           name={channel.name}
           disabled={empty}
+          blocked={changed}
           sending={send.isPending}
-          onSend={(text) => {
+          draft={draft.text}
+          onChange={(text) =>
+            setDraft({
+              text,
+              recipients: draft.text ? draft.recipients : recipients,
+            })
+          }
+          onSend={async () => {
             stop.reset();
-            return send.mutateAsync({ channel, text });
+            await send.mutateAsync({ channel, text: draft.text.trim() });
+            // Keep any further edits made while the request was in flight.
+            setDraft((current) =>
+              current === draft ? { text: "", recipients: "" } : current,
+            );
           }}
         />
       </div>

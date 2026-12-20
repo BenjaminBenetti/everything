@@ -5,7 +5,7 @@ import { useAgents } from "../../agent/component/agent-directory-provider.js";
 import { ChannelDirectory } from "../component/channel-directory.js";
 import { ChannelChat } from "../component/channel-chat.js";
 import { ChannelSettingsDialog } from "../component/channel-settings.js";
-import { useChannels } from "../hook/use-channels.js";
+import { accessDenied, useChannels } from "../hook/use-channels.js";
 import type { ChannelClient } from "../interface/channel-client.js";
 
 /** A top-level directory and a deep link per channel. Neither route selects a teammate chat. */
@@ -38,6 +38,15 @@ export function ChannelsPage({ client }: { client: ChannelClient }) {
     void refetch({ cancelRefetch: false });
     setEditing(channel);
   }
+  if (accessDenied(channels.error))
+    return (
+      <div className="status-panel" role="alert">
+        <p>We couldn’t verify access to your channels.</p>
+        <a className="text-link" href="/channels">
+          Reload channels
+        </a>
+      </div>
+    );
   const directory = (
     <ChannelDirectory
       channels={channels.data}

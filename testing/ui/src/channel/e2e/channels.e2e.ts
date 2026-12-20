@@ -284,6 +284,67 @@ test("@desktop a stale roster cannot receive a draft before the sender reviews t
   await expect(page.locator(".channel-members")).toHaveText("Blake");
   await expect(draft).toHaveValue("A draft for Avery");
   expect(item.messages).toEqual([]);
+  await expect(
+    page.getByRole("button", { name: "Send message" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Use current teammates" }).click();
+  await draft.press("Enter");
+  await expect(draft).toHaveValue("");
+  expect(item.messages[0]?.text).toBe("A draft for Avery");
+});
+
+test("@desktop @phone a membership refresh while composing requires a new recipient choice", async ({
+  page,
+  context,
+}) => {
+  const { create, state } = await channelWorkspace(context);
+  const item = create("Plans", ["avery"]);
+  await page.goto("/channels/" + item.channel.id);
+  const draft = page.getByRole("textbox", { name: "Message Plans" });
+  await draft.fill("Before the change");
+  item.channel.memberIds = ["avery", "blake"];
+  item.channel.revision = randomUUID();
+  await expect(page.getByRole("alert")).toContainText("Check the teammates", {
+    timeout: 8000,
+  });
+  await draft.press("Enter");
+  expect(state.sends).toBe(0);
+  await expect(draft).toHaveValue("Before the change");
+  await draft.fill("");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await draft.fill("New draft");
+  await draft.press("Enter");
+  await expect(draft).toHaveValue("");
+  expect(state.sends).toBe(1);
+});
+
+test("@desktop denied reads hide cached messages, directory, settings and page title", async ({
+  page,
+  context,
+}) => {
+  const { create } = await channelWorkspace(context);
+  const item = create("Study group");
+  item.messages.push(message("Reserved for this channel", "Avery"));
+  await page.goto("/channels/" + item.channel.id);
+  await expect(page.getByRole("article")).toBeVisible();
+  await expect(page).toHaveTitle(/Study group/);
+  await page.route("**/v1/channels/*/messages", (route) =>
+    route.fulfill({ status: 403, json: { code: "FORBIDDEN" } }),
+  );
+  await expect(
+    page.getByRole("heading", { name: "Channel unavailable" }),
+  ).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await expect(page).not.toHaveTitle(/Study group/);
+  await page.getByRole("button", { name: "New channel" }).click();
+  await page.route("**/v1/channels", (route) =>
+    route.fulfill({ status: 401, json: { code: "UNAUTHORIZED" } }),
+  );
+  await expect(page.getByRole("link", { name: "Reload channels" })).toBeVisible(
+    { timeout: 8000 },
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("Study group")).toHaveCount(0);
 });
 
 test("@phone narrow layouts keep long names, large rosters, settings and stop controls usable", async ({
