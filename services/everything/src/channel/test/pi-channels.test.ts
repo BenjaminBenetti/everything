@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import {
+  copyFile,
+  link,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -310,7 +317,7 @@ test("native Pi keeps each pair private across reload, compaction, channel chang
   assert.equal(resumed.match(/INTERRUPTED_INPUT/g)?.length, 1);
   assert.match(resumed, /RESUME_AFTER_STOP/);
   assert.doesNotMatch(resumed, /ALPHA_PRIVATE_CHECKPOINT|DM_USER/);
-  assert.deepEqual(script, []);
+  assert.equal(script.length, 0);
   assert.equal(beta.messages.length, 4);
   // A preflight failure left a marker without an input. That marker must never skip posts.
   const pair = { ownerId: a.ownerId, agentId: a.id, channelId: beta.channelId };
@@ -321,6 +328,50 @@ test("native Pi keeps each pair private across reload, compaction, channel chang
     (await openChannelHistory(directory, pair)).after,
     beta.messages.at(-1)!.id,
   );
+
+  // Exercise one factory serving the same teammate in both channels and a direct chat at once.
+  const concurrent = sessions();
+  const family = await concurrent.create(a, async () => {
+    assert.fail("an empty model response must never route a message");
+  });
+  alpha.post("OVERLAP_ALPHA");
+  beta.post("OVERLAP_BETA");
+  const start = calls.length;
+  script.push(response(""), response(""), response(""));
+  try {
+    await Promise.all([
+      concurrent.respond(a, alpha.turn(a), signal),
+      concurrent.respond(a, beta.turn(a), signal),
+      family.prompt("OVERLAP_DIRECT"),
+    ]);
+  } finally {
+    await family.dispose();
+  }
+  const overlap = calls.slice(start).map((call) => JSON.stringify(call.input));
+  assert.equal(
+    overlap.length,
+    3,
+    "empty replies must not trigger another prompt",
+  );
+  for (const [label, privateMarker] of [
+    ["ALPHA", "ALPHA_PRIVATE_CHECKPOINT"],
+    ["BETA", "PRIVATE_BETA_Avery"],
+    ["DIRECT", "DM_FRESH"],
+  ] as const) {
+    const request = overlap.find((body) => body.includes("OVERLAP_" + label));
+    assert.ok(request && request.includes(privateMarker));
+    assert.equal(request.match(/OVERLAP_/g)?.length, 1);
+    // Successive compactions can include the same summary. Every marker must belong here.
+    assert.deepEqual(
+      new Set(
+        request.match(/ALPHA_PRIVATE_CHECKPOINT|PRIVATE_BETA_Avery|DM_FRESH/g),
+      ),
+      new Set([privateMarker]),
+      label,
+    );
+  }
+  assert.equal(alpha.messages.at(-1)?.text, "OVERLAP_ALPHA");
+  assert.equal(beta.messages.at(-1)?.text, "OVERLAP_BETA");
 
   await sessions().forget({
     ownerId: a.ownerId,
@@ -334,4 +385,29 @@ test("native Pi keeps each pair private across reload, compaction, channel chang
     sessions().respond(a, alpha.turn(a), signal),
     /does not match/,
   );
+});
+
+test("a linked private session file cannot be opened as another channel history", async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), "channel-files-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const pair = {
+    ownerId: "owner",
+    agentId: randomUUID(),
+    channelId: randomUUID(),
+  };
+  const cwd = path.join(root, pair.agentId);
+  await openChannelHistory(cwd, pair);
+  const sentinel = path.join(root, "unrelated");
+  await writeFile(sentinel, "synthetic");
+  for (const connect of [symlink, link]) {
+    const channelId = randomUUID();
+    await connect(
+      sentinel,
+      path.join(cwd, ".pi", "channels", channelId + ".jsonl"),
+    );
+    await assert.rejects(
+      openChannelHistory(cwd, { ...pair, channelId }),
+      /Unsafe channel session file/,
+    );
+  }
 });
