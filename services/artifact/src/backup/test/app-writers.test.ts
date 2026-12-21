@@ -116,10 +116,17 @@ test("an active app writer drains, stays fenced after restart, and resumes on it
       }: {
         body: V1StatefulSet;
       }) => {
+        const pod = body.spec!.template.spec!;
+        assert.equal(pod.automountServiceAccountToken, false);
+        assert.equal(pod.securityContext?.runAsNonRoot, true);
         assert.equal(
-          body.spec?.template.spec?.automountServiceAccountToken,
-          false,
+          pod.securityContext?.seccompProfile?.type,
+          "RuntimeDefault",
         );
+        const context = pod.containers[0]!.securityContext;
+        assert.notEqual(context?.privileged, true);
+        assert.equal(context?.allowPrivilegeEscalation, false);
+        assert.deepEqual(context?.capabilities, { drop: ["ALL"] });
         assert.deepEqual(body.spec?.template.spec?.containers[0]?.command, [
           "/usr/local/bin/backup-disk",
         ]);

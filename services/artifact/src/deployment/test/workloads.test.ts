@@ -90,6 +90,27 @@ test("artifact pods run unprivileged, with the service's variables last and a pu
   );
 });
 
+test("apps with and without disks request the controls required by the restricted namespace", () => {
+  for (const manifest of [
+    deploymentManifest(workload(), settings),
+    statefulSetManifest(workload({ diskGi: 1 }), settings),
+  ]) {
+    const pod = manifest.spec!.template.spec!;
+    assert.equal(pod.automountServiceAccountToken, false);
+    assert.equal(pod.securityContext?.runAsNonRoot, true);
+    assert.equal(pod.securityContext?.seccompProfile?.type, "RuntimeDefault");
+    for (const container of [
+      ...(pod.initContainers ?? []),
+      ...pod.containers,
+    ]) {
+      const context = container.securityContext;
+      assert.notEqual(context?.privileged, true);
+      assert.equal(context?.allowPrivilegeEscalation, false);
+      assert.deepEqual(context?.capabilities, { drop: ["ALL"] });
+    }
+  }
+});
+
 test("both workload kinds render exact memory and CPU quantities", () => {
   for (const diskGi of [null, 1]) {
     for (const [cpu, request, limit] of [

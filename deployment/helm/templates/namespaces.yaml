@@ -1,16 +1,19 @@
 {{- /*
-The namespaces the release's services create workloads in. Everything is a single-user application,
-so each admits privileged pods: the Docker-in-Docker devcontainers of Fleet's instances need them.
+Dynamic apps and their disk helpers run under Restricted Pod Security. BuildKit needs a different
+seccomp profile and Fleet can run Docker-in-Docker workers, so they keep separate policies.
 */ -}}
-{{- range $namespace := list .Values.global.artifactNamespace .Values.global.buildNamespace .Values.global.fleetNamespace }}
+{{- range $namespace := list
+  (dict "name" .Values.global.artifactNamespace "policy" "restricted")
+  (dict "name" .Values.global.buildNamespace "policy" "privileged")
+  (dict "name" .Values.global.fleetNamespace "policy" "privileged") }}
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ tpl $namespace $ }}
+  name: {{ tpl $namespace.name $ }}
   labels:
     {{- include "stack.commonLabels" $ | nindent 4 }}
-    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce: {{ $namespace.policy }}
   annotations:
     # They hold the artifacts, builds, and instances the services created; uninstalling the release
     # keeps them, and deleting a namespace discards what it holds.
