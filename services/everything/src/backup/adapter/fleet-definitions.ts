@@ -43,8 +43,8 @@ const unsafeFields = [
   "nodeSelector",
   "serviceImages",
 ];
-/** Project only the release-managed Fleet connection and reusable definitions through the pinned
- * daemon. Local devices, gateway identity, cluster endpoints, credentials and workers stay local. */
+/** Compatibility reader only for legacy definitions.json. New backups never project daemon state.
+ * Preserve the old restrictions when replaying those documents through the pinned daemon. */
 export class FleetDefinitionsService {
   constructor(
     private readonly rpc: Rpc,

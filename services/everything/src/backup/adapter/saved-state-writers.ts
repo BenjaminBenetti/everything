@@ -36,6 +36,7 @@ export async function openSavedStateWriters(
   database: DataSource,
   workloads: WorkspaceClaimWriters,
   journal: string,
+  beforeResume: () => Promise<void> = async () => {},
 ) {
   const gate = new WorkspaceWriterGate(
     workloads,
@@ -45,10 +46,14 @@ export async function openSavedStateWriters(
         await drainOrdinaryConnections(database);
       },
       unpark: () => runtime.start(),
+      beforeResume,
     },
     journal,
   );
   await gate.load();
-  if (!gate.held) runtime.start();
+  if (!gate.held) {
+    await beforeResume();
+    runtime.start();
+  }
   return gate;
 }

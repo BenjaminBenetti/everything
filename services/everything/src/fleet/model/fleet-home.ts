@@ -4,6 +4,8 @@ import { fleetExecutableName } from "./fleet-release-files.js";
 /** Files under Fleet's home directory that Everything writes or fleetd serves. */
 export interface FleetHome {
   readonly directory: string;
+  /** Fleet's own state directory, separate from the account's kubeconfig, Docker and SSH files. */
+  readonly state: string;
   /** fleetd's binary directory: its executable, and the pod builds and tmux bundles it stages into pods. */
   readonly binaries: string;
   readonly executable: string;
@@ -37,6 +39,7 @@ export function fleetHome(directory: string): FleetHome {
   const binaries = path.join(state, "bin");
   return {
     directory,
+    state,
     binaries,
     executable: path.join(binaries, fleetExecutableName),
     socket: path.join(state, "fleet.sock"),

@@ -12,6 +12,7 @@ interface HostSettings {
   publicOrigin: string;
   journal: string;
   controlSocket: string;
+  beforeResume?: () => Promise<void>;
 }
 
 /** Load the durable decision before admitting writers. The operator listener, local control
@@ -29,6 +30,7 @@ export async function openSavedStateHost(
     database,
     workloads,
     settings.journal,
+    settings.beforeResume,
   );
   const endpoint = await writers.serve(settings.controlSocket);
   const app = await savedStateApplication(

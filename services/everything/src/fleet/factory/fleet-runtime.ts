@@ -34,14 +34,13 @@ export interface FleetRuntime {
   readonly workspaces: WorkspaceInstances & WorkspaceStates;
 }
 
-/** Assemble Fleet's runtime for this container from the chart's settings. */
-export function createFleetRuntime(
+/** Build a fresh, single-use supervisor. The enrolled host also uses this after a file transfer. */
+export function createFleetHost(
   settings: FleetSettings,
-  agentsDirectory: string,
   reportFailure: (error: unknown) => void,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
   manageDaemon = true,
-): FleetRuntime {
+) {
   const home = fleetHome(settings.home);
   const environment = fleetEnvironment(home, sourceEnvironment);
   const commands = new FleetCli(home.executable, environment);
@@ -56,6 +55,23 @@ export function createFleetRuntime(
     new FleetConnectionSetup(commands, home, settings),
     new FleetMcpDiscovery(home),
     reportFailure,
+    manageDaemon,
+  );
+  return { host, commands, home };
+}
+
+/** Assemble Fleet's runtime for this container from the chart's settings. */
+export function createFleetRuntime(
+  settings: FleetSettings,
+  agentsDirectory: string,
+  reportFailure: (error: unknown) => void,
+  sourceEnvironment: NodeJS.ProcessEnv = process.env,
+  manageDaemon = true,
+): FleetRuntime {
+  const { host, commands, home } = createFleetHost(
+    settings,
+    reportFailure,
+    sourceEnvironment,
     manageDaemon,
   );
   const kube = new KubeConfig();

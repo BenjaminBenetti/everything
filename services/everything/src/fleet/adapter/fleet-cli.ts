@@ -16,14 +16,22 @@ export class FleetCli implements FleetCommands {
   ) {}
 
   /** Run one command; a failure carries Fleet's own explanation. */
-  async run(args: readonly string[]): Promise<string> {
+  async run(args: readonly string[], signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
     try {
-      const { stdout } = await execFileAsync(this.executable, [...args], {
+      const command = execFileAsync(this.executable, [...args], {
         env: this.environment,
         timeout: commandTimeoutMs,
         maxBuffer: 16 * 1024 * 1024,
       });
-      return stdout;
+      // Wait for the command's actual exit even when interrupting a startup connection check.
+      const stop = () => command.child.kill("SIGKILL");
+      signal?.addEventListener("abort", stop, { once: true });
+      try {
+        return (await command).stdout;
+      } finally {
+        signal?.removeEventListener("abort", stop);
+      }
     } catch (error) {
       const stderr = (error as { stderr?: string }).stderr?.trim();
       throw new Error(

@@ -9,7 +9,8 @@ import type { DataSource } from "typeorm";
 export interface OwnerTransfer {
   /** Report the owner's revision; `id` is the transaction the coordinator holds the installation for. */
   inspect(id?: string): Promise<unknown>;
-  capture(directory: string): Promise<void>;
+  /** Bind the file capture to the same installation hold as the coordinator. */
+  capture(directory: string, id: string): Promise<void>;
   stage(
     directory: string,
     decision: { validate: true } | { id: string },
@@ -114,7 +115,7 @@ export async function serveCatalogOwner(
             )
               throw new Error("Invalid job.");
             const directory = join(jobs, input.job, "projection", owner.store);
-            if (op === "capture") await catalog.capture(directory);
+            if (op === "capture") await catalog.capture(directory, input.id);
             else if (op === "validate")
               await catalog.stage(directory, { validate: true });
             else if (op === "stage")
