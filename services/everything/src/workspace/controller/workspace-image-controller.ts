@@ -4,8 +4,12 @@ import {
   agentParams,
   type AgentParams,
 } from "../../agent/schema/agent-request.js";
+import { errorResponse } from "../../http/schema/http-response.js";
 import type { WorkspaceImageContent } from "../interface/workspace-image-content.js";
-import { WorkspaceImageContentError } from "../error/workspace-image-content-error.js";
+import {
+  WorkspaceImageBusyError,
+  WorkspaceImageContentError,
+} from "../error/workspace-image-content-error.js";
 import {
   workspaceImageQuery,
   workspaceImageResponse,
@@ -24,8 +28,15 @@ export async function workspaceImageController(
         summary: "Display an image from this teammate's workspace",
         params: agentParams,
         querystring: workspaceImageQuery,
-        produces: ["image/png", "image/jpeg", "image/gif", "image/webp"],
-        response: { 200: workspaceImageResponse },
+        response: {
+          200: workspaceImageResponse,
+          404: errorResponse,
+          503: errorResponse,
+        },
+      },
+      async onError(_request, reply, error) {
+        if (error instanceof WorkspaceImageBusyError)
+          reply.header("Retry-After", "1");
       },
       async onSend(_request, reply) {
         reply.header("Cache-Control", "private, no-store");
