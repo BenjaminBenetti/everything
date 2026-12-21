@@ -7,7 +7,6 @@ import {
 } from "../../../../../services/everything/build/backup/adapter/fleet-rpc.js";
 import { fleetProtocol } from "../../../../../services/everything/build/backup/model/fleet-protocol.js";
 import { FleetDefinitionsService } from "../../../../../services/everything/build/backup/adapter/fleet-definitions.js";
-import { serveFleetControl } from "../../../../../services/everything/build/backup/adapter/fleet-control.js";
 const require = createRequire(
   new URL("../../../../../services/everything/package.json", import.meta.url),
 );
@@ -24,8 +23,7 @@ export async function fleetDefinitions(root, site) {
       )
       .replace("repeated Ignored instances", "repeated Worker instances"),
   ).root;
-  const socket = join(root, "fleet.sock"),
-    controlPath = join(root, "fleet-private", "control.sock");
+  const socket = join(root, "fleet.sock");
   let conflict,
     conflicts = 0;
   const kubeconfig = join(root, "fleet-home/.kube/config");
@@ -139,7 +137,6 @@ export async function fleetDefinitions(root, site) {
   );
   const rpc = new FleetDefinitionRpc(socket),
     service = new FleetDefinitionsService(rpc, kubeconfig);
-  const control = await serveFleetControl(controlPath, service);
   const snap = await service.snapshot();
   assert.ok(!JSON.stringify(snap).includes("private-worker-"));
   assert.ok(!JSON.stringify(snap).includes(site + ".invalid"));
@@ -154,14 +151,14 @@ export async function fleetDefinitions(root, site) {
     state,
     config,
     cluster,
-    controlPath,
+    service,
+    snapshot: snap,
     conflictOnce(fn) {
       conflict = fn;
     },
     conflicts: () => conflicts,
     async close() {
       rpc.close();
-      await new Promise((r) => control.close(r));
       server.forceShutdown();
     },
   };

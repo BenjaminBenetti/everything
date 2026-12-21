@@ -170,3 +170,50 @@ test("workspace control drains a writing process, survives restart and rejects u
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("an interrupted drain cannot authorize Fleet transfers and resume checks Fleet before scaling", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hold-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = "7".repeat(32);
+  const scaled: number[] = [];
+  let interrupted = true;
+  let ready = false;
+  const gate = () =>
+    new WorkspaceWriterGate(
+      {
+        inventory: async () => [{ agent: "fixture", uid: "one", replicas: 1 }],
+        async scale(_, count) {
+          scaled.push(count);
+        },
+        async pods() {
+          if (interrupted) throw new Error("Interrupted drain.");
+          return 0;
+        },
+      },
+      {
+        park: async () => {},
+        async beforeResume() {
+          if (!ready) throw new Error("Fleet is held.");
+        },
+        unpark() {},
+      },
+      dir,
+    );
+  const first = gate();
+  await first.load();
+  await assert.rejects(first.change("pause", id, false), /Interrupted drain/);
+  const recovered = gate();
+  await recovered.load();
+  await assert.rejects(
+    recovered.duringHold(id, async () => {}),
+    /writer hold/,
+  );
+  interrupted = false;
+  await recovered.change("pause", id, false);
+  await recovered.duringHold(id, async () => {});
+  await assert.rejects(recovered.change("resume", id, false), /Fleet is held/);
+  assert.deepEqual(scaled, [0, 0]);
+  ready = true;
+  await recovered.change("resume", id, false);
+  assert.deepEqual(scaled, [0, 0, 1]);
+});

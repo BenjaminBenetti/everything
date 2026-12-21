@@ -59,6 +59,34 @@ test("backup operator overlay isolates owner authority, sockets and persistent s
     "fixture-human",
   );
   const helper = owners.find((c) => c.name === "backup-helper");
+  // Only Everything reads the actual home. The catalog has a dedicated, fixed-path socket.
+  const all = [...enabled.containers, ...enabled.initContainers];
+  const mountedBy = (volume) =>
+    all.filter((c) => c.volumeMounts?.some((m) => m.name === volume));
+  assert.deepEqual(
+    mountedBy("fleet").map((c) => c.name),
+    ["api"],
+  );
+  assert.equal(
+    api.volumeMounts.find((m) => m.name === "fleet").mountPath,
+    "/fleet",
+  );
+  assert.equal(api.env.find((e) => e.name === "FLEET_HOME").value, "/fleet");
+  const clients = mountedBy("fleet-definitions-rpc");
+  assert.deepEqual(clients.map((c) => c.name).sort(), [
+    "api",
+    "backup-workspace-catalog",
+  ]);
+  for (const client of clients) {
+    const mount = client.volumeMounts.find(
+      (m) => m.name === "fleet-definitions-rpc",
+    );
+    assert.equal(
+      client.env.find((e) => e.name === "BACKUP_FLEET_CONTROL").value,
+      mount.mountPath + "/private/control.sock",
+    );
+  }
+  assert.ok(!helper.env.some((e) => e.name === "BACKUP_FLEET_CONTROL"));
   assert.equal(
     helper.env.find((e) => e.name === "BACKUP_SOCKET").value,
     api.env.find((e) => e.name === "BACKUP_SOCKET").value,

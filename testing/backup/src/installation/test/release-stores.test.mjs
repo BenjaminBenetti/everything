@@ -22,7 +22,7 @@ import { settingsRequests } from "../fixture/settings-requests.mjs";
 import { nativeRegistry } from "../fixture/native-registry.mjs";
 import { nativeObserve } from "../fixture/native-observe.mjs";
 import { nativeRealm } from "../fixture/native-realm.mjs";
-import { fleetDefinitions } from "../fixture/fleet-definitions.mjs";
+import { fleetFolder } from "../fixture/fleet-files.mjs";
 import { stockNetwork } from "../fixture/stock-network.mjs";
 import { createInterface } from "node:readline";
 import { runtimeFixture } from "../fixture/runtime-fence.mjs";
@@ -511,7 +511,7 @@ test(
             join(root, "driver"),
           );
           if (original) sourcePassword = realm.password;
-          fleet = await fleetDefinitions(dir, site);
+          fleet = await fleetFolder(dir, site);
           await mkdir(jobs, { mode: 0o700, recursive: true });
           runtime = await runtimeFixture(
             dir,
@@ -671,8 +671,7 @@ test(
             appSql(
               "SELECT setval('" + seq + "',1200,true); DELETE FROM " + notes,
             );
-            fleet.config.theme.name = "After export";
-            fleet.state.fleets.team.settings.triggers[0].prompt = "changed";
+            await fleet.edit();
             assert.ok(!file.includes(webhook) && !file.includes(payload));
             await writeFile(join(volumes.active(), "user.txt"), "after export");
             await writeFile(
@@ -694,11 +693,10 @@ test(
           assert.equal(digest(file), archiveHash);
           const approval = await settings.preview(file, key);
           const staleWriter = await runtime.active();
-          fleet.conflictOnce(() => runtime.restartHeld());
+          fleet.atCommit(() => runtime.restartHeld());
           await settings.replace(approval);
           await settings.wait("restored");
           assert.equal(await runtime.exitSignal(staleWriter), "SIGKILL");
-          assert.equal(fleet.conflicts(), 1);
           assert.deepEqual(
             await everything.query("SELECT owner_id FROM browser_sessions"),
             [{ owner_id: realm.extra }],
@@ -788,22 +786,7 @@ test(
           assert.equal(claims.everything_app_owner, person);
           assert.equal(claims.everything_app_id, app);
           assert.ok([claims.aud].flat().includes("everything-api"));
-          assert.equal(fleet.config.theme.name, "Gruvbox Dark");
-          assert.equal(
-            fleet.config.remoteMcp.gatewayUrl,
-            "http://" + site + ".invalid",
-          );
-          assert.deepEqual(fleet.state.fleets.team.instances, [
-            { name: "private-worker-" + site },
-          ]);
-          assert.equal(
-            fleet.state.fleets.team.settings.agents[0].kubeCluster,
-            fleet.cluster.id,
-          );
-          assert.equal(
-            fleet.state.fleets.team.settings.triggers[0].prompt,
-            "source",
-          );
+          await fleet.verify();
           const restored = await sec.native.read(hook);
           assert.equal(restored.value, webhook);
           assert.equal(matchesAppApiKey(restored.value, record.key_hash), true);
