@@ -1,11 +1,12 @@
 import { parkWorkspaceWrites } from "../adapter/workspace-retirement.js";
 import { sshAgentHostSocket } from "@everything/workspace-contracts/mount";
 import { loadApplicationConfig } from "../../application/config/application-config.js";
-import { createFleetRuntime } from "../../fleet/factory/fleet-runtime.js";
+import { createFleetHost } from "../../fleet/factory/fleet-runtime.js";
 import { fleetHome } from "../../fleet/model/fleet-home.js";
 import { createApplicationDatabase } from "../../persistence/factory/application-database.js";
 import { createWorkspacePodClients } from "../../workspace/adapter/kubernetes-workspace-pods.js";
 import { serveFleetControl } from "../adapter/fleet-control.js";
+import { FleetMaintenance } from "../adapter/fleet-maintenance.js";
 import { FleetDefinitionsService } from "../adapter/fleet-definitions.js";
 import { FleetDefinitionRpc } from "../adapter/fleet-rpc.js";
 import {
@@ -39,24 +40,24 @@ async function main() {
     config.workspacePods.namespace,
     config.workspacePods.claimName,
   );
-  const { host: fleet } = createFleetRuntime(
-    config.fleet,
-    config.agentsDirectory,
-    () => console.warn("Fleet startup will retry."),
-    { ...process.env, SSH_AUTH_SOCK: sshAgentHostSocket },
+  const home = fleetHome(config.fleet.home);
+  const fleet = new FleetMaintenance(
+    home,
+    () =>
+      createFleetHost(
+        config.fleet,
+        () => console.warn("Fleet startup will retry."),
+        { ...process.env, SSH_AUTH_SOCK: sshAgentHostSocket },
+      ).host,
   );
-  fleet.start();
-  const rpc = new FleetDefinitionRpc(fleetHome(config.fleet.home).socket);
-  const definitions = await serveFleetControl(
-    fleetSocket,
-    new FleetDefinitionsService(rpc, fleetHome(config.fleet.home).kubeconfig),
-  );
-  const { app } = await openSavedStateHost(
+  await fleet.open();
+  const { app, writers } = await openSavedStateHost(
     {
       backup: { ...config.backup, authentication },
       publicOrigin: config.publicOrigin,
       journal: "/workspace-maintenance/private",
       controlSocket: workspaceSocket,
+      beforeResume: async () => fleet.probe(),
     },
     database,
     sessions,
@@ -71,13 +72,23 @@ async function main() {
       if (!response.ok) throw new Error("Everything is starting.");
     },
   );
+  // Only the old definitions.json reader needs a live pinned protocol connection.
+  let rpc: FleetDefinitionRpc | undefined;
+  const control = await serveFleetControl(fleetSocket, fleet, writers, () => {
+    rpc ??= new FleetDefinitionRpc(home.socket);
+    return new FleetDefinitionsService(rpc, home.kubeconfig);
+  });
+  let stopping = false;
   async function stop() {
+    if (stopping) return;
+    stopping = true;
+    const closed = new Promise<void>((resolve) =>
+      control.close(() => resolve()),
+    );
     try {
-      await app.close();
+      await fleet.close(Promise.all([app.close(), closed]));
     } finally {
-      definitions.close();
-      rpc.close();
-      await fleet.close();
+      rpc?.close();
       await database.destroy();
     }
   }

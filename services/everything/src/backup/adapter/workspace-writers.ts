@@ -23,6 +23,8 @@ interface Target {
 interface Plan {
   id: string;
   targets?: Target[];
+  /** The rollback inventory is durable before the last writer has actually left. */
+  draining?: true;
 }
 interface Reconciliation {
   park(): Promise<void>;
@@ -159,12 +161,29 @@ export class WorkspaceWriterGate {
   private readonly lock = new AsyncLock();
   private plan: Plan | undefined;
   constructor(
-    private readonly writers: WorkspaceClaimWriters,
+    private readonly writers: Pick<
+      WorkspaceClaimWriters,
+      "inventory" | "scale" | "pods"
+    >,
     private readonly reconcile: Reconciliation,
     private readonly dir: string,
   ) {}
   get held() {
     return this.plan !== undefined;
+  }
+
+  /** Keep resume behind an admitted Fleet transfer even if the caller loses its socket. */
+  duringHold<T>(id: string, work: () => Promise<T>): Promise<T> {
+    return this.lock.acquire("control", async () => {
+      if (
+        !tx.test(id) ||
+        this.plan?.id !== id ||
+        !this.plan.targets ||
+        this.plan.draining
+      )
+        throw new Error("Fleet transfer requires the current writer hold.");
+      return work();
+    });
   }
   async load() {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
@@ -204,9 +223,8 @@ export class WorkspaceWriterGate {
       if (verb === "pause") {
         if (!this.plan) await this.save({ id });
         await this.reconcile.park();
-        if (!this.plan?.targets)
-          await this.save({ id, targets: await this.writers.inventory() });
-        const targets = this.plan!.targets!;
+        const targets = this.plan?.targets ?? (await this.writers.inventory());
+        await this.save({ id, targets, draining: true });
         for (const t of targets) await this.writers.scale(t, 0);
         const deadline = Date.now() + 60000;
         while (await this.writers.pods(targets)) {
@@ -214,12 +232,14 @@ export class WorkspaceWriterGate {
             throw new Error("Teammate pods are still writing.");
           await delay(150);
         }
+        // The completed form also admits recovery of decisions from previous releases.
+        await this.save({ id, targets });
       } else if (verb === "resume") {
         if (!this.plan) return;
+        await this.reconcile.beforeResume?.();
         if (!commit)
           for (const t of this.plan.targets ?? [])
             await this.writers.scale(t, t.replicas);
-        await this.reconcile.beforeResume?.();
         await unlink(join(this.dir, "hold"));
         await sync(this.dir);
         this.plan = undefined;

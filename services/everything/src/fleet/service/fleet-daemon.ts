@@ -13,8 +13,8 @@ const startTimeoutMs = 60_000;
 
 /**
  * Keep `fleet server` running as a child of Everything, restarting it with backoff when it exits on
- * its own and stopping it with Everything. Fleet's clients dial its socket; one that finds no daemon
- * starts one itself, which this supervisor then waits behind until it exits.
+ * its own and stopping it with Everything. The enrolled saved-state host also holds Fleet's client
+ * spawn lock so a command cannot start an unmanaged daemon while this supervisor is offline.
  */
 export class FleetDaemon {
   // ===========================================
@@ -39,13 +39,14 @@ export class FleetDaemon {
 
   /** Start supervising fleetd, resolving once a daemon accepts connections on the socket. */
   async start(): Promise<void> {
+    this.stopping.signal.throwIfAborted();
     this.supervising ??= this.supervise();
     const deadline = Date.now() + startTimeoutMs;
-    while (!(await accepts(this.socket))) {
+    while (!(await accepts(this.socket, this.stopping.signal))) {
       this.stopping.signal.throwIfAborted();
       if (Date.now() > deadline)
         throw new Error("fleetd did not start listening on its socket.");
-      await sleep(250);
+      await sleep(250, undefined, { signal: this.stopping.signal });
     }
   }
 

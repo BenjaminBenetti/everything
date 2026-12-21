@@ -101,7 +101,7 @@ async function main() {
           store: "fleet-definitions",
           db,
           probe: async () => {
-            await control.snapshot();
+            await control.probe();
           },
           catalog: () => owner,
         },

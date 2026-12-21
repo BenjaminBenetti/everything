@@ -28,11 +28,11 @@ export class FleetHost implements FleetMcpServer, FleetAvailability {
 
   /** Receive the parts of Fleet's runtime. */
   constructor(
-    private readonly installer: FleetInstaller,
-    private readonly remote: FleetRemoteSetup,
-    private readonly daemon: FleetDaemon,
-    private readonly connection: FleetConnectionSetup,
-    private readonly mcp: FleetMcpDiscovery,
+    private readonly installer: Pick<FleetInstaller, "install">,
+    private readonly remote: Pick<FleetRemoteSetup, "apply">,
+    private readonly daemon: Pick<FleetDaemon, "start" | "close">,
+    private readonly connection: Pick<FleetConnectionSetup, "apply">,
+    private readonly mcp: Pick<FleetMcpDiscovery, "find">,
     private readonly reportFailure: (error: unknown) => void,
     private readonly manageDaemon = true,
   ) {}
@@ -62,6 +62,7 @@ export class FleetHost implements FleetMcpServer, FleetAvailability {
 
   /** Bring Fleet up in the background, retrying with backoff after each failure. */
   start(): void {
+    if (this.stopping.signal.aborted) return;
     this.starting ??= pRetry(() => this.bringUp(), {
       retries: Infinity,
       minTimeout: 5_000,
@@ -77,19 +78,26 @@ export class FleetHost implements FleetMcpServer, FleetAvailability {
   /** Stop retrying and stop fleetd, which ends a startup waiting on it. */
   async close(): Promise<void> {
     this.stopping.abort();
+    this.mcpEndpoint = undefined;
     if (this.manageDaemon) await this.daemon.close();
     await this.starting;
   }
 
   /** Each step is idempotent, so a retry repeats only what has not succeeded. */
   private async bringUp(): Promise<void> {
+    const { signal } = this.stopping;
     if (this.manageDaemon) {
-      await this.installer.install();
+      await this.installer.install(signal);
+      signal.throwIfAborted();
       await this.remote.apply();
+      signal.throwIfAborted();
       await this.daemon.start();
-      await this.connection.apply();
+      signal.throwIfAborted();
+      await this.connection.apply(signal);
     }
-    this.mcpEndpoint = await this.mcp.find(this.stopping.signal);
+    const endpoint = await this.mcp.find(signal);
+    signal.throwIfAborted();
+    this.mcpEndpoint = endpoint;
     this.announceRunning(this.mcpEndpoint);
   }
 }

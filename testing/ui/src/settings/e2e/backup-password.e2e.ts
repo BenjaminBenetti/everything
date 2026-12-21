@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   expect,
@@ -10,12 +11,14 @@ import {
 import { openWorkspaceAction } from "../../workspace/fixture/workspace-menu.js";
 
 /** Screenshots kept as evidence, outside Playwright's cleared output folder. */
-const evidence = fileURLToPath(
-  new URL(
-    "../../../../../.local/ui-test-results/backup-password-evidence/",
-    import.meta.url,
-  ),
-);
+const evidence =
+  process.env.BACKUP_UI_EVIDENCE ??
+  fileURLToPath(
+    new URL(
+      "../../../../../.local/ui-test-results/backup-password-evidence/",
+      import.meta.url,
+    ),
+  );
 const fixtures = fileURLToPath(
   new URL(
     "../../../../../services/backup/src/archive/test/testdata/",
@@ -62,6 +65,20 @@ async function backupWorkspace(context: BrowserContext) {
   await context.route("**/v1/settings/general", (route) =>
     route.fulfill({ json: { summarizeUpdates: false } }),
   );
+  await context.route("**/v1/settings/workers", (route) =>
+    route.fulfill({ json: { privileged: false } }),
+  );
+  await context.route("**/v1/upgrade", (route) =>
+    route.fulfill({
+      json: {
+        availability: "ready",
+        currentVersion: "0.26.0",
+        latestVersion: null,
+        versionsChecked: true,
+        lastUpgrade: null,
+      },
+    }),
+  );
   await context.route("**/v1/updates/count", (route) =>
     route.fulfill({ json: { unread: 0, byAgent: {} } }),
   );
@@ -70,6 +87,14 @@ async function backupWorkspace(context: BrowserContext) {
   );
   await context.route("**/v1/settings/backup/*", async (route) => {
     const command = new URL(route.request().url()).pathname.split("/").pop()!;
+    if (command === "status" && gateway.reject.status === 403)
+      return route.fulfill({ status: 403, json: {} });
+    if (command === "status" && gateway.reject.status === 503)
+      return route.fulfill({
+        status: 503,
+        headers: { "X-Backup-Store": "fleet-definitions" },
+        json: {},
+      });
     if (command === "status") return route.fulfill({ json: gateway.status });
     const json =
       route.request().headers()["content-type"] === "application/json";
@@ -108,7 +133,7 @@ async function signIn(section: Locator, password = operator.password) {
 async function capture(page: Page, name: string) {
   await mkdir(evidence, { recursive: true });
   await page.screenshot({
-    path: evidence + test.info().project.name + "-" + name + ".png",
+    path: join(evidence, test.info().project.name + "-" + name + ".png"),
     fullPage: true,
   });
 }
@@ -120,6 +145,24 @@ test("export defaults to a chosen, confirmed password sent apart from the sign-i
   const gateway = await backupWorkspace(context);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const section = await openBackup(page);
+  await expect(section).toContainText(
+    "Fleet stops while its .fleet folder is copied, then restarts.",
+  );
+  await expect(section).toContainText("Backups don’t include workers.");
+  await expect(section).not.toContainText(
+    /1 MiB|256 definitions|Fleet definitions and settings/,
+  );
+  const help = section.locator("details");
+  await expect(help.locator("dl")).toBeHidden();
+  await section.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await capture(page, "backup");
+  await help.locator("summary").press("Enter");
+  await expect(help.locator("dl")).toBeVisible();
+  await expect(help).toContainText("64 GiB");
+  await section.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await capture(page, "help");
+  await help.locator("summary").press("Enter");
+  expect(gateway.requests).toEqual([]);
   await section.getByRole("button", { name: "Export" }).click();
 
   await expect(
@@ -207,7 +250,19 @@ test("advanced recovery key export still sends only a recovery key", async ({
   context,
 }) => {
   const gateway = await backupWorkspace(context);
+  gateway.reject.status = 403;
+  const restricted = await openBackup(page);
+  await expect(restricted).toContainText(
+    "Sign in as the installation’s backup operator",
+  );
+  await expect(restricted.getByRole("button")).toHaveCount(0);
+  gateway.reject.status = 503;
   const section = await openBackup(page);
+  await expect(section).toContainText("Check access to the Fleet folder.");
+  await expect(section.getByRole("button", { name: "Export" })).toHaveCount(0);
+  delete gateway.reject.status;
+  await section.getByRole("button", { name: "Check again" }).click();
+  expect(gateway.requests).toEqual([]);
   await section.getByRole("button", { name: "Export" }).click();
   await section.getByRole("radio", { name: /generated recovery key/ }).check();
   await expect(
@@ -312,16 +367,26 @@ test("restoring still needs REPLACE and a fresh operator sign-in", async ({
     phase: "review",
     protection: "password",
     confirmation: "c".repeat(48),
-    inventory: { version: 1, stores: { everything: counts }, sha256: "0" },
+    inventory: {
+      version: 1,
+      stores: { everything: counts, "fleet-definitions": counts },
+      sha256: "0",
+    },
     review: {
-      existing: { everything: counts },
-      requiredBytes: 10,
+      existing: { everything: counts, "fleet-definitions": counts },
+      requiredBytes: 20,
       availableBytes: 1000,
       reconnect: [],
     },
   };
   const section = await openBackup(page);
   await expect(section).toContainText("unlocked with its backup password");
+  await expect(section).toContainText(
+    "Fleet stops while its .fleet folder is copied",
+  );
+  await expect(
+    section.getByRole("rowheader", { name: "Fleet folder" }),
+  ).toBeVisible();
   const replace = section.getByRole("button", {
     name: "Replace installation data",
   });

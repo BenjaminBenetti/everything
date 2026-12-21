@@ -11,7 +11,10 @@ import {
 import type { FleetRelease } from "../model/fleet-settings.js";
 
 /** Fetch one release file; the global fetch, which follows GitHub's redirects to its file storage. */
-export type ReleaseDownload = (url: string) => Promise<Response>;
+export type ReleaseDownload = (
+  url: string,
+  options: RequestInit,
+) => Promise<Response>;
 
 /**
  * Install the pinned Fleet release into fleetd's binary directory. A file is downloaded only when the
@@ -27,16 +30,18 @@ export class FleetInstaller {
   ) {}
 
   /** Bring every release file up to date with its pinned checksum. */
-  async install(): Promise<void> {
+  async install(signal?: AbortSignal): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     for (const file of fleetReleaseFiles(this.architecture)) {
+      signal?.throwIfAborted();
       const checksum = this.release.checksums[file.asset];
       if (!checksum)
         throw new Error(`The chart pins no checksum for ${file.asset}.`);
       const target = path.join(this.directory, file.installName);
       if ((await fileChecksum(target)) === checksum) continue;
-      await pRetry(() => this.replace(file, checksum, target), {
+      await pRetry(() => this.replace(file, checksum, target, signal), {
         retries: 3,
+        ...(signal && { signal }),
       });
     }
   }
@@ -46,9 +51,10 @@ export class FleetInstaller {
     file: FleetReleaseFile,
     checksum: string,
     target: string,
+    signal?: AbortSignal,
   ): Promise<void> {
     const url = `${this.release.url}/${encodeURIComponent(this.release.version)}/${file.asset}`;
-    const response = await this.download(url);
+    const response = await this.download(url, signal ? { signal } : {});
     if (!response.ok)
       throw new Error(
         `Downloading ${file.asset} of Fleet ${this.release.version} failed with HTTP ${response.status}.`,

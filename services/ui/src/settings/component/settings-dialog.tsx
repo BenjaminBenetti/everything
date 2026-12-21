@@ -74,7 +74,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </span>
           <div>
             <h3 id="backup-settings-heading">Backup and restore</h3>
-            <p>Save your installation to a file or restore a saved snapshot.</p>
+            <p>Export an encrypted file or review a backup before restoring.</p>
           </div>
         </div>
         <BackupSettings />

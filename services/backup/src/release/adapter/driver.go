@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -38,6 +39,27 @@ var credentialsFirst = [...]string{"everything", "app-databases", "credentials",
 var stageOwners = [...]string{"everything", "app-databases", "credentials", "app-disks", "artifacts", "workspaces", "content", "images", "realm", "fleet-definitions", "telemetry"}
 var transactionID = regexp.MustCompile("^[a-f0-9]{32}$")
 var jobName = regexp.MustCompile("^job-[0-9]+$")
+
+// Stage Fleet last. Its daemon stays off from copying the candidate through the storage
+// decision, so an unrelated telemetry transfer shouldn't extend that interruption.
+func fleetLast(order []string) []string {
+	result := slices.Clone(order)
+	i := slices.Index(result, "fleet-definitions")
+	return append(slices.Delete(result, i, i+1), "fleet-definitions")
+}
+
+// Accept exactly a prefix of a released vote order, including decisions from earlier hosts.
+func validParticipants(names []string) bool {
+	if len(names) > len(owners) {
+		return false
+	}
+	for _, order := range [][]string{owners[:], credentialsFirst[:], stageOwners[:], fleetLast(owners[:]), fleetLast(stageOwners[:])} {
+		if slices.Equal(names, order[:len(names)]) {
+			return true
+		}
+	}
+	return false
+}
 
 // Driver keeps recovery decisions outside the disposable upload directories.
 type Driver struct {
@@ -211,17 +233,8 @@ func (d Driver) Recover(ctx context.Context) error {
 		return err
 	}
 	var j decision
-	if json.Unmarshal(raw, &j) != nil || !transactionID.MatchString(j.ID) || len(j.Participants) > len(owners) {
+	if json.Unmarshal(raw, &j) != nil || !transactionID.MatchString(j.ID) || !validParticipants(j.Participants) {
 		return errors.New("invalid activation journal")
-	}
-	legacy, middle, current := true, true, true
-	for i, name := range j.Participants {
-		legacy = legacy && owners[i] == name
-		middle = middle && credentialsFirst[i] == name
-		current = current && stageOwners[i] == name
-	}
-	if !legacy && !current && !middle {
-		return errors.New("unknown activation participant")
 	}
 	if j.Commit && len(j.Participants) != len(owners) {
 		return errors.New("incomplete commit decision")
@@ -396,8 +409,8 @@ func (d Driver) Replace(ctx context.Context, p, revision, key string) error {
 	order := stageOwners[:]
 	if d.Disks == nil && len(d.Hosted) == 0 {
 		order = owners[:]
-	} // Existing all-socket deployments keep their original durable vote order.
-	for _, name := range order {
+	}
+	for _, name := range fleetLast(order) {
 		j.Participants = append(j.Participants, name)
 		// The owner may prepare successfully even if its response is lost.
 		if err = d.record(j); err != nil {

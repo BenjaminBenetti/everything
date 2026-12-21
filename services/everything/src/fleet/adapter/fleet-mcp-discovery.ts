@@ -27,7 +27,7 @@ export class FleetMcpDiscovery {
     const deadline = Date.now() + this.timeoutMs;
     for (;;) {
       const published = await this.published();
-      if (published && (await accepts(published.port)))
+      if (published && (await accepts(published.port, signal)))
         return {
           url: `http://127.0.0.1:${published.port}/`,
           token: published.token,

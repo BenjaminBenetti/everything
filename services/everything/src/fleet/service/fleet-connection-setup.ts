@@ -25,7 +25,7 @@ export class FleetConnectionSetup {
   ) {}
 
   /** Write Fleet's configuration files and make the connection match the chart's settings. */
-  async apply(): Promise<void> {
+  async apply(signal?: AbortSignal): Promise<void> {
     await writePrivateJson(
       this.home.kubeconfig,
       inClusterKubeconfig(this.settings.namespace),
@@ -38,7 +38,7 @@ export class FleetConnectionSetup {
       ),
     );
     const connection = findConnection(
-      await this.commands.run(["cluster", "ls", "--json"]),
+      await this.commands.run(["cluster", "ls", "--json"], signal),
     );
     // Workers run unprivileged until the user allows it in Everything's settings, on every kind of
     // cluster: left unset, Fleet would allow privileged pods on local clusters only.
@@ -49,17 +49,23 @@ export class FleetConnectionSetup {
         : []),
     ];
     if (connection) {
-      await this.commands.run(["cluster", "set", connectionName, ...fields]);
+      await this.commands.run(
+        ["cluster", "set", connectionName, ...fields],
+        signal,
+      );
       return;
     }
-    await this.commands.run([
-      "cluster",
-      "add",
-      connectionName,
-      `--name=${connectionName}`,
-      `--namespace=${this.settings.namespace}`,
-      `--kubeconfig=${this.home.kubeconfig}`,
-      ...fields,
-    ]);
+    await this.commands.run(
+      [
+        "cluster",
+        "add",
+        connectionName,
+        `--name=${connectionName}`,
+        `--namespace=${this.settings.namespace}`,
+        `--kubeconfig=${this.home.kubeconfig}`,
+        ...fields,
+      ],
+      signal,
+    );
   }
 }
