@@ -27,6 +27,8 @@ import {
 import { png } from "../../attachment/test/attachment-fixtures.js";
 import { maxImageBytes } from "../adapter/file-system-workspace-images.js";
 import { FileSystemWorkspaceImageContent } from "../adapter/file-system-workspace-image-content.js";
+import { WorkspaceImageContentError } from "../error/workspace-image-content-error.js";
+import type { WorkspaceImage } from "../interface/workspace-images.js";
 
 /** Real TCP, authenticated production route and actual temporary file descriptors; no HTTP/file mocks. */
 async function fixture(t: TestContext) {
@@ -54,6 +56,120 @@ async function fixture(t: TestContext) {
     );
   return { ...gateway, origin, root, home, get };
 }
+
+/** Both admission failures must use the same safe, private API response. */
+async function assertBusy(response: Response) {
+  assert.equal(response.status, 503);
+  assert.match(response.headers.get("content-type")!, /^application\/json/);
+  assert.equal(response.headers.get("retry-after"), "1");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await response.json(), {
+    code: "WORKSPACE_IMAGE_BUSY",
+    message: "The image service is busy. Try again in a moment.",
+  });
+}
+
+test("eight concurrent HTTP image requests return each file's original bytes", async (t) => {
+  const f = await fixture(t);
+  const images = Array.from({ length: 8 }, (_, i) => ({
+    file: `plots/burst-${i}.png`,
+    bytes: png(i + 1, 2),
+  }));
+  for (const { file, bytes } of images)
+    await writeFile(path.join(f.home, file), bytes);
+
+  // Start all reads in one turn, even if TCP delivers the requests in different turns.
+  const read = f.imageFiles.read.bind(f.imageFiles);
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => (release = resolve));
+  let arrived = 0;
+  t.mock.method(f.imageFiles, "read", async (id: string, file: string) => {
+    if (++arrived === images.length) release();
+    await ready;
+    return read(id, file);
+  });
+  const headers = {
+    cookie: "everything-session=workspace-image-session",
+    "sec-fetch-site": "same-origin",
+  };
+  const responses = await Promise.all(
+    images.map(({ file }) => f.get(file, agentId, headers).finally(release)),
+  );
+  for (const [index, response] of responses.entries()) {
+    const { file, bytes } = images[index]!;
+    assert.equal(response.status, 200, file);
+    assert.equal(response.headers.get("retry-after"), null);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  }
+});
+
+test("one active read across teammates allows 256 waiters and returns 503 for the next request", async (t) => {
+  const f = await fixture(t);
+  const bytes = png(1, 1);
+  await writeFile(path.join(f.home, "tiny.png"), bytes);
+  const directory = t.mock.method(f.workspaces, "directory");
+  const read = f.imageFiles.read.bind(f.imageFiles);
+  let activeReads = 0;
+  let batch!: Promise<PromiseSettledResult<WorkspaceImage>[]>;
+  t.mock.method(
+    f.imageFiles,
+    "read",
+    (id: string, file: string) => {
+      // Fill the real queue synchronously before the first directory open can finish.
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const active = read(otherAgentId, "plots/chart.png");
+      // Missing files exercise admission and lookup without 256 raster decodes.
+      const waiting = Array.from({ length: 256 }, () =>
+        read(id, "missing.png"),
+      );
+      batch = Promise.allSettled([active, ...waiting]);
+      activeReads = directory.mock.callCount();
+      return read(id, file);
+    },
+    { times: 1 },
+  );
+  await assertBusy(await f.get("tiny.png"));
+  assert.equal(activeReads, 1);
+  const [active, ...waiting] = await batch;
+  t.mock.timers.reset();
+  assert.equal(active?.status, "fulfilled");
+  for (const result of waiting) {
+    assert.equal(result.status, "rejected");
+    assert.ok(result.reason instanceof WorkspaceImageContentError);
+  }
+  assert.equal(directory.mock.callCount(), 257);
+  const retry = await f.get("tiny.png");
+  assert.equal(retry.status, 200);
+  assert.equal(retry.headers.get("retry-after"), null);
+  assert.deepEqual(Buffer.from(await retry.arrayBuffer()), bytes);
+});
+
+test("a five-second wait returns 503 without late work and a shorter wait still succeeds", async (t) => {
+  const f = await fixture(t);
+  const directory = t.mock.method(f.workspaces, "directory");
+  const read = f.imageFiles.read.bind(f.imageFiles);
+  let batch!: Promise<PromiseSettledResult<WorkspaceImage>[]>;
+  t.mock.method(
+    f.imageFiles,
+    "read",
+    (id: string, file: string) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const active = read(otherAgentId, file);
+      const expiring = read(id, file);
+      t.mock.timers.tick(1);
+      const next = read(id, file);
+      batch = Promise.allSettled([active, next]);
+      t.mock.timers.tick(4_999);
+      return expiring;
+    },
+    { times: 1 },
+  );
+  await assertBusy(await f.get("plots/chart.png"));
+  for (const result of await batch) assert.equal(result.status, "fulfilled");
+  t.mock.timers.reset();
+  assert.equal(directory.mock.callCount(), 2, "the expired read never started");
+  assert.equal((await f.get("plots/chart.png")).status, 200);
+});
 
 test("real HTTP serves unchanged PNG/JPEG/GIF/WebP by signature, relative/absolute paths, Unicode and private headers", async (t) => {
   const f = await fixture(t);
@@ -107,7 +223,12 @@ test("real HTTP serves unchanged PNG/JPEG/GIF/WebP by signature, relative/absolu
     before,
     "No upload registry or copied directories",
   );
-  assert.equal((await f.get("plots/chart.png", agentId, {})).status, 401);
+  const anonymous = await f.get("plots/chart.png", agentId, {});
+  assert.equal(anonymous.status, 401);
+  assert.equal(anonymous.headers.get("retry-after"), null);
+  const invalid = await f.get("");
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.headers.get("retry-after"), null);
   assert.equal(
     (
       await f.get("plots/chart.png", agentId, {
@@ -154,6 +275,8 @@ test("ownership, root/teammate mismatch, traversal, encoding, hidden state and r
   for (const file of denied) {
     const response = await f.get(file);
     assert.equal(response.status, 404, file);
+    assert.equal(response.headers.get("retry-after"), null);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(await response.json(), {
       code: "WORKSPACE_IMAGE_UNAVAILABLE",
       message: "This image is unavailable.",

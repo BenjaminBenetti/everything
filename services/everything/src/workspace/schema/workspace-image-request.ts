@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { imageMediaTypes } from "../model/image-format.js";
 import { workspaceImagePathMaxLength } from "../model/workspace-image-content.js";
 
 /** Query strings are decoded once by Fastify; the file reader never decodes them again. */
@@ -10,5 +11,12 @@ export const workspaceImageQuery = Type.Object(
 );
 export type WorkspaceImageQuery = Static<typeof workspaceImageQuery>;
 
-/** Only validated PNG, JPEG, GIF and WebP bytes are returned. */
-export const workspaceImageResponse = Type.String({ format: "binary" });
+/** Only successful responses carry raster bytes. Errors use the API's JSON envelope. */
+export const workspaceImageResponse = {
+  content: Object.fromEntries(
+    imageMediaTypes.map((type) => [
+      type,
+      { schema: Type.String({ format: "binary" }) },
+    ]),
+  ),
+};

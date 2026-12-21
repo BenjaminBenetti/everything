@@ -4,7 +4,10 @@ import type {
   WorkspaceImageFiles,
 } from "../interface/workspace-image-content.js";
 import type { WorkspaceImage } from "../interface/workspace-images.js";
-import { WorkspaceImageContentError } from "../error/workspace-image-content-error.js";
+import {
+  WorkspaceImageBusyError,
+  WorkspaceImageContentError,
+} from "../error/workspace-image-content-error.js";
 
 /** Authorize the conversation's root teammate independently of the Markdown renderer. */
 export class WorkspaceImageContentService implements WorkspaceImageContent {
@@ -31,7 +34,8 @@ export class WorkspaceImageContentService implements WorkspaceImageContent {
     try {
       await this.agents.get(ownerId, agentId);
       return await this.files.read(agentId, requested);
-    } catch {
+    } catch (error) {
+      if (error instanceof WorkspaceImageBusyError) throw error;
       throw new WorkspaceImageContentError();
     }
   }
