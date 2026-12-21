@@ -70,6 +70,7 @@ interface Manifest {
   readonly metadata: {
     readonly name: string;
     readonly namespace?: string;
+    readonly labels?: Record<string, string>;
     readonly annotations?: Record<string, string>;
   };
   readonly rules?: Rule[];
@@ -205,6 +206,27 @@ for (const values of [
 
     assert.deepEqual(missing, []);
   });
+
+test("the chart enforces Restricted Pod Security for dynamic apps and keeps builds and Fleet separate", async () => {
+  for (const values of [
+    ["values.dev.yaml"],
+    ["values.dev.yaml", "values.prod.yaml", "ci/remote-cluster-settings.yaml"],
+    ["values.dev.yaml", "ci/backup-values.yaml"],
+  ]) {
+    const manifests = await render(...values);
+    const policies = new Map(
+      manifests
+        .filter((manifest) => manifest.kind === "Namespace")
+        .map(({ metadata }) => [
+          metadata.name,
+          metadata.labels?.["pod-security.kubernetes.io/enforce"],
+        ]),
+    );
+    assert.equal(policies.get(`${namespace}-artifacts`), "restricted");
+    assert.equal(policies.get(`${namespace}-builds`), "privileged");
+    assert.equal(policies.get(`${namespace}-fleet`), "privileged");
+  }
+});
 
 test("the upgrader holds no access beyond the namespaces and kinds the chart uses", async () => {
   const manifests = await render(
