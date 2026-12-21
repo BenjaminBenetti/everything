@@ -5,6 +5,14 @@ import type { AppClientIdentity } from "@everything/artifact-contracts/everythin
 import type { ArtifactLifecycleService } from "../../artifact/service/artifact-lifecycle-service.js";
 import type { ArtifactService } from "../../artifact/service/artifact-service.js";
 import type { ArtifactVisibilityService } from "../../artifact/service/artifact-visibility-service.js";
+import { ArtifactLock } from "../../artifact/service/artifact-lock.js";
+import { ThreadResetPermission } from "../../artifact/service/thread-reset-permission.js";
+import {
+  ada,
+  MemoryArtifacts,
+  MemoryDeployments,
+} from "../../artifact/test/artifact-fixture.js";
+import { defaultDeploymentSettings } from "@everything/artifact-contracts";
 import { createInternalApplication } from "../../application/factory/internal-application.js";
 import { PeerReleaseCommitment } from "../../backup/adapter/peer-release-commitment.js";
 import type { ContentStore } from "../../content/interface/content-store.js";
@@ -35,6 +43,25 @@ async function application(
   options: { backupToken?: string; committed?: boolean } = {},
 ) {
   const asked: AppClientIdentity[] = [];
+  const artifacts = new MemoryArtifacts();
+  const deployments = new MemoryDeployments();
+  artifacts.add("dynamic", "planner", {
+    id: appId,
+    release: 2,
+    liveDeployment: 2,
+    running: true,
+  });
+  await deployments.create(
+    { ownerId: "owner", artifactId: appId },
+    {
+      ...defaultDeploymentSettings,
+      release: 2,
+      build: 1,
+      author: ada,
+      imageDigest: "digest",
+      capabilities: ["everything-api", "teammate-thread-reset"],
+    },
+  );
   const app: FastifyInstance = await createInternalApplication({
     verifier: {
       verify: async (token) => {
@@ -69,6 +96,16 @@ async function application(
     artifacts: {} as ArtifactService,
     lifecycle: {} as ArtifactLifecycleService,
     visibility: {} as ArtifactVisibilityService,
+    threadReset: new ThreadResetPermission(
+      artifacts,
+      deployments,
+      {
+        currentClient: async (_app, client) =>
+          client.subject === identity.subject,
+      },
+      { isReleaseRunning: async () => true },
+      new ArtifactLock(),
+    ),
     revisions: {} as RevisionService,
     builds: {} as BuildService,
     deployments: {} as DeploymentService,
@@ -83,6 +120,97 @@ async function application(
   context.after(() => app.close());
   return { app, asked };
 }
+
+test("the reset decision and check are restricted to Everything's service and strict owner/app inputs", async (context) => {
+  const { app } = await application(context);
+  const path = `/internal/v1/owners/owner/artifacts/${appId}/thread-reset`;
+  const headers = {
+    authorization: "Bearer everything",
+    "x-everything-actor-id": "owner",
+    "x-everything-actor-name": "You",
+  };
+  const change = {
+    method: "PUT" as const,
+    url: path,
+    headers,
+    payload: { release: 2, allowed: true },
+  };
+  const check = {
+    method: "POST" as const,
+    url: path + "/check",
+    headers,
+    payload: {
+      kind: "scoped",
+      subject: identity.subject,
+      issuedAt: Math.floor(Date.now() / 1000),
+    },
+  };
+  for (const request of [change, check]) {
+    for (const authorization of ["Bearer service", "Bearer forged", ""])
+      assert.equal(
+        (
+          await app.inject({
+            ...request,
+            headers: { ...headers, authorization },
+          })
+        ).statusCode,
+        401,
+      );
+    assert.equal(
+      (
+        await app.inject({
+          ...request,
+          url: request.url.replace(appId, "planner"),
+        })
+      ).statusCode,
+      400,
+    );
+    assert.equal(
+      (
+        await app.inject({
+          ...request,
+          payload: { ...request.payload, ownerId: "owner" },
+        })
+      ).statusCode,
+      400,
+    );
+  }
+  assert.equal(
+    (
+      await app.inject({
+        ...change,
+        headers: { ...headers, "x-everything-actor-id": "teammate" },
+      })
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await app.inject({
+        ...change,
+        url: path.replace("/owner/", "/other/"),
+        headers: { ...headers, "x-everything-actor-id": "other" },
+      })
+    ).statusCode,
+    404,
+  );
+  assert.equal(
+    (await app.inject({ ...change, payload: { release: 1, allowed: true } }))
+      .statusCode,
+    409,
+  );
+  assert.deepEqual((await app.inject(check)).json(), { allowed: false });
+  assert.equal((await app.inject(change)).statusCode, 204);
+  const accepted = await app.inject(check);
+  assert.equal(accepted.headers["cache-control"], "no-store");
+  assert.deepEqual(accepted.json(), { allowed: true });
+  assert.equal(
+    (await app.inject({ ...change, payload: { release: 2, allowed: false } }))
+      .statusCode,
+    204,
+  );
+  assert.deepEqual((await app.inject(check)).json(), { allowed: false });
+});
 
 test("only Everything's own service client resolves app clients, and unknown clients all look alike", async (context) => {
   const { app, asked } = await application(context);

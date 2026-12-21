@@ -1,4 +1,5 @@
 import type { AppCredentialView } from "../../credential/service/app-credentials.js";
+import { requestsThreadReset } from "@everything/artifact-contracts";
 import type {
   ArtifactBuild,
   ArtifactDeployment,
@@ -55,7 +56,12 @@ export function representSummary(
   artifact: Artifact,
   observed: ArtifactRuntime | undefined,
   origins: HostOrigins,
-  deployment: Pick<ArtifactDeployment, "database" | "capabilities"> | undefined,
+  deployment:
+    | Pick<
+        Deployment,
+        "release" | "database" | "capabilities" | "threadResetAllowed"
+      >
+    | undefined,
   credentials: AppCredentialView | undefined,
 ): ArtifactSummary {
   return {
@@ -66,6 +72,16 @@ export function representSummary(
     description: artifact.description,
     database: deployment?.database ?? false,
     capabilities: deployment?.capabilities ?? [],
+    ...(artifact.kind === "dynamic" &&
+    deployment &&
+    deployment.release === artifact.liveDeployment &&
+    deployment.release === artifact.release &&
+    requestsThreadReset(deployment.capabilities)
+      ? {
+          threadResetPermission:
+            deployment.threadResetAllowed === true ? "allowed" : "pending",
+        }
+      : {}),
     credentials:
       artifact.kind === "dynamic" ? (credentials?.credentials ?? []) : [],
     credentialGeneration: credentials?.generation ?? 0,

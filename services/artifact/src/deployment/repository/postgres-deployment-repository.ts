@@ -53,12 +53,26 @@ export class PostgresDeploymentRepository
         ...deployment,
         env: { ...env },
         capabilities: [...capabilities],
+        threadResetAllowed: false,
         id: randomUUID(),
         authorId: author.id,
         authorName: author.name,
       }),
     );
     return this.toEntity(record);
+  }
+
+  /** A separate, scoped update keeps stale metadata and deployment settings out of the decision. */
+  async setThreadResetAllowed(
+    scope: WithinArtifactScope,
+    release: number,
+    allowed: boolean,
+  ): Promise<boolean> {
+    const result = await this.orm.update(
+      { ...this.scopeWhere(scope), release },
+      { threadResetAllowed: allowed },
+    );
+    return result.affected === 1;
   }
 
   /** Keep the newest deployments and the protected release, deleting the rest. */

@@ -11,6 +11,8 @@ import {
   owner,
 } from "../../artifact/test/artifact-fixture.js";
 import type { DatabaseConnection } from "../../database/interface/artifact-databases.js";
+import { KubernetesWorkloads } from "../adapter/kubernetes-workloads.js";
+import type { KubernetesClients } from "../../cluster/factory/kubernetes-client.js";
 import {
   databaseSecretManifest,
   deploymentManifest,
@@ -88,6 +90,51 @@ test("artifact pods run unprivileged, with the service's variables last and a pu
     manifest.spec!.template.metadata!.annotations!["everything.dev/release"],
     "4",
   );
+});
+
+test("reset authority waits for the requesting release alone to be ready", async () => {
+  const pod = (release: number, ready: boolean, terminating = false) => ({
+    metadata: {
+      annotations: { "everything.dev/release": String(release) },
+      deletionTimestamp: terminating ? new Date() : undefined,
+    },
+    status: { phase: "Running", containerStatuses: [{ name: "app", ready }] },
+  });
+  let items: ReturnType<typeof pod>[] = [];
+  const runtime = new KubernetesWorkloads(
+    {
+      core: {
+        async listNamespacedPod({
+          namespace,
+          labelSelector,
+        }: {
+          namespace: string;
+          labelSelector: string;
+        }) {
+          assert.equal(namespace, settings.namespace);
+          assert.ok(
+            labelSelector.includes(`everything.dev/artifact-id=${artifactId}`),
+          );
+          return { items };
+        },
+      },
+    } as unknown as KubernetesClients,
+    settings,
+  );
+  const check = () => runtime.isReleaseRunning(artifactId, 4);
+  for (const pods of [
+    [],
+    [pod(3, true)],
+    [pod(4, false)],
+    [pod(4, true, true)],
+    [pod(4, true), pod(3, true, true)],
+    [pod(3, true), pod(4, false)],
+  ]) {
+    items = pods;
+    assert.equal(await check(), false);
+  }
+  items = [pod(4, true)];
+  assert.equal(await check(), true);
 });
 
 test("both workload kinds render exact memory and CPU quantities", () => {

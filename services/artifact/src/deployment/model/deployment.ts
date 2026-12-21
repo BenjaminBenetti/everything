@@ -14,6 +14,8 @@ export interface Deployment extends OwnedEntity, ArtifactDeploymentSettings {
   readonly author: ArtifactAuthor;
   readonly build: number;
   readonly imageDigest: string;
+  /** Changed only by the signed-in owner. Never copied as a deployment setting. */
+  readonly threadResetAllowed: boolean;
 }
 
 /** Stored columns of a deployment, with its author flattened. */
@@ -25,5 +27,5 @@ export interface DeploymentRecord extends Omit<Deployment, "author"> {
 /** A new deployment's release, build, and settings. */
 export type NewDeployment = Omit<
   Deployment,
-  "id" | "ownerId" | "artifactId" | "createdAt"
+  "id" | "ownerId" | "artifactId" | "createdAt" | "threadResetAllowed"
 >;

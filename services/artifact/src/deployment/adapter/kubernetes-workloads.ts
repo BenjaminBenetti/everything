@@ -33,6 +33,7 @@ import type { DatabaseConnection } from "../../database/interface/artifact-datab
 import type {
   ArtifactWorkload,
   LogOptions,
+  RunningRelease,
   WorkloadOrchestrator,
 } from "../interface/workload-orchestrator.js";
 import {
@@ -44,6 +45,7 @@ import {
   databaseSecretManifest,
   deploymentManifest,
   diskClaimManifest,
+  releaseAnnotation,
   serviceManifest,
   statefulSetManifest,
   type WorkloadSettings,
@@ -63,7 +65,9 @@ function observe(pod: V1Pod): PodObservation {
 }
 
 /** Runs artifacts as Deployments or StatefulSets in the artifact namespace, applied server-side. */
-export class KubernetesWorkloads implements WorkloadOrchestrator {
+export class KubernetesWorkloads
+  implements WorkloadOrchestrator, RunningRelease
+{
   // ===========================================
   // Construction
   // ===========================================
@@ -151,6 +155,27 @@ export class KubernetesWorkloads implements WorkloadOrchestrator {
         namespace,
       }),
     );
+  }
+
+  /** Don't authorize an old pod while the new release starts or a previous one terminates. */
+  async isReleaseRunning(
+    artifactId: string,
+    release: number,
+  ): Promise<boolean> {
+    const pods = await this.clients.core.listNamespacedPod({
+      namespace: this.settings.namespace,
+      labelSelector: `${artifactLabels.managedBy}=${managerName},${artifactLabels.artifactId}=${artifactId}`,
+    });
+    let ready = false;
+    for (const pod of pods.items) {
+      const { phase, ready: serving } = observe(pod);
+      if (phase === "Succeeded" || phase === "Failed") continue;
+      if (pod.metadata?.annotations?.[releaseAnnotation] !== String(release))
+        return false;
+      if (phase === "Running" && serving && !pod.metadata.deletionTimestamp)
+        ready = true;
+    }
+    return ready;
   }
 
   /** List every artifact pod once and summarize them per artifact. */

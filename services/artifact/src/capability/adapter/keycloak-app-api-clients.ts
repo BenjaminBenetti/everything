@@ -39,6 +39,8 @@ export interface AppClientSettings {
 interface StoredClient {
   readonly id: string;
   readonly clientId: string;
+  readonly enabled?: boolean;
+  readonly serviceAccountsEnabled?: boolean;
   readonly attributes?: Readonly<Record<string, string>>;
 }
 
@@ -79,6 +81,25 @@ export class KeycloakAppApiClients implements AppApiClients {
   // ===========================================
   // Mapped clients
   // ===========================================
+
+  /** A signed mapped token may outlive its client. Match the current client and account read-only. */
+  async matchesMapped(
+    appId: string,
+    ownerId: string,
+    subject: string,
+  ): Promise<boolean> {
+    const clientId = everythingAppClientId(appId);
+    const client = await this.find(clientId);
+    if (client?.enabled !== true || client.serviceAccountsEnabled !== true)
+      return false;
+    this.requireOwned(client, appId, ownerId);
+    await this.requireMappers(client.id, this.mappers(appId, ownerId));
+    const account = await this.serviceAccount(client.id);
+    return (
+      account?.id === subject &&
+      account.username === `service-account-${clientId}`
+    );
+  }
 
   /** Repair only our own client, retaining its secret across deployments and service restarts. */
   async repairMapped(
@@ -177,9 +198,7 @@ export class KeycloakAppApiClients implements AppApiClients {
     this.requireScopedIdentity(stored, keycloakId, appId, ownerId);
     this.requireScopedSettings(stored);
     await this.requireScopedScopes(keycloakId, scope);
-    const account = (await (
-      await this.request(`${path}/service-account-user`)
-    ).json()) as { id?: unknown; username?: unknown } | null;
+    const account = await this.serviceAccount(keycloakId);
     if (
       typeof account?.id !== "string" ||
       !account.id ||
@@ -247,6 +266,13 @@ export class KeycloakAppApiClients implements AppApiClients {
   // ===========================================
   // Keycloak boundary
   // ===========================================
+
+  /** Look up the account that owns a client's backend credentials, never its secret. */
+  private async serviceAccount(id: string) {
+    return (await (
+      await this.request(`/${encodeURIComponent(id)}/service-account-user`)
+    ).json()) as { id?: unknown; username?: unknown } | null;
+  }
 
   /** Find an exact client ID; never adopt a partial match returned by the admin search endpoint. */
   private async find(clientId: string): Promise<StoredClient | undefined> {

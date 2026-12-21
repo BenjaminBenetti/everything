@@ -65,3 +65,12 @@ export interface AppClientResolution {
   readonly ownerId: string;
   readonly appId: string;
 }
+
+/** Verified client facts retained alongside the resolved app and owner for a thread reset check. */
+export interface AppBackendClient {
+  readonly kind: "mapped" | "scoped";
+  /** The service account, before resolving its owner's subject. */
+  readonly subject: string;
+  /** Signed issue time in whole seconds. An older deployment's token must be refreshed. */
+  readonly issuedAt: number;
+}

@@ -11,6 +11,7 @@ test("capabilities inject exactly the requested app credentials, detect changes,
     assert.fail("an app with a mapped client never uses scoped clients");
   const capability = new EverythingApiCapability(
     {
+      matchesMapped: unused,
       /** Bind the provisioned client to the app's immutable ID and owner. */
       repairMapped: async (app, owner) => {
         assert.deepEqual([app, owner], ["app", "owner"]);

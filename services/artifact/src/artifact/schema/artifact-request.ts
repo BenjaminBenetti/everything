@@ -84,6 +84,33 @@ export const visibilityBody = Type.Object(
 /** Validated choice of who can open an app. */
 export type VisibilityBody = Static<typeof visibilityBody>;
 
+/** Permission checks and decisions address the exact app, never a slug. */
+export const permissionParams = Type.Object(
+  { ownerId, artifactId: Type.String({ format: "uuid" }) },
+  { additionalProperties: false },
+);
+export type PermissionParams = Static<typeof permissionParams>;
+
+/** The owner can decide only for the release shown in Apps. */
+export const threadResetPermissionBody = Type.Object(
+  { release: Type.Integer({ minimum: 1 }), allowed: Type.Boolean() },
+  { additionalProperties: false },
+);
+export type ThreadResetPermissionBody = Static<
+  typeof threadResetPermissionBody
+>;
+
+/** Client facts supplied only by Everything after token verification. */
+export const threadResetClientBody = Type.Object(
+  {
+    kind: Type.Union([Type.Literal("mapped"), Type.Literal("scoped")]),
+    subject: Type.String({ minLength: 1, maxLength: 255 }),
+    issuedAt: Type.Integer({ minimum: 1 }),
+  },
+  { additionalProperties: false },
+);
+export type ThreadResetClientBody = Static<typeof threadResetClientBody>;
+
 /** Query choosing which source to check out. */
 export const sourceQuery = Type.Object(
   { revision: Type.Optional(queryNumber), build: Type.Optional(queryNumber) },

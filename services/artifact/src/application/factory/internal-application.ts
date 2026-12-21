@@ -47,6 +47,8 @@ import type { CredentialDistribution } from "../../credential/service/credential
 import type { ArtifactLifecycleService } from "../../artifact/service/artifact-lifecycle-service.js";
 import { artifactVisibilityController } from "../../artifact/controller/artifact-visibility-controller.js";
 import type { ArtifactVisibilityService } from "../../artifact/service/artifact-visibility-service.js";
+import { threadResetPermissionController } from "../../artifact/controller/thread-reset-permission-controller.js";
+import type { ThreadResetPermission } from "../../artifact/service/thread-reset-permission.js";
 
 /** Use cases served by the internal API. */
 export interface InternalDependencies {
@@ -66,6 +68,7 @@ export interface InternalDependencies {
   readonly artifacts: ArtifactService;
   readonly lifecycle: ArtifactLifecycleService;
   readonly visibility: ArtifactVisibilityService;
+  readonly threadReset: Pick<ThreadResetPermission, "change" | "allowed">;
   readonly revisions: RevisionService;
   readonly builds: BuildService;
   readonly deployments: DeploymentService;
@@ -143,6 +146,7 @@ export async function createInternalApplication(
         scope,
         dependencies.appClients.resolutions,
       );
+      await threadResetPermissionController(scope, dependencies.threadReset);
     },
     { prefix: "/internal/v1" },
   );

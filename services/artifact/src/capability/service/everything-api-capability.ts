@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import {
+  everythingAppClientId,
+  type AppBackendClient,
+} from "@everything/artifact-contracts/everything-api";
 import type { WithinArtifactScope } from "../../artifact/interface/artifact-repository.js";
 import { AppApiClientDeletingError } from "../error/app-api-client-errors.js";
 import type { AppApiClientBindingRepository } from "../interface/app-api-client-binding-repository.js";
@@ -61,6 +65,30 @@ export class EverythingApiCapability implements CapabilityProvider {
   // ===========================================
   // Operations
   // ===========================================
+
+  /**
+   * Recheck the verified service account under the app lock. A mapped token cannot follow the app
+   * to a scoped binding, even one that is pending, revoked or being deleted. A scoped token never
+   * falls back to a mapped client.
+   */
+  async currentClient(
+    owner: CapabilityOwner,
+    client: AppBackendClient,
+  ): Promise<boolean> {
+    if (!client.subject.trim()) return false;
+    const binding = await this.binding(owner);
+    if (client.kind === "scoped")
+      return (
+        binding?.state === "active" &&
+        binding.clientId === everythingAppClientId(owner.id) &&
+        binding.subject === client.subject
+      );
+    return (
+      client.kind === "mapped" &&
+      !binding &&
+      this.clients.matchesMapped(owner.id, owner.ownerId, client.subject)
+    );
+  }
 
   /**
    * Return the four reserved environment variables for this app's backend. A scoped client's subject

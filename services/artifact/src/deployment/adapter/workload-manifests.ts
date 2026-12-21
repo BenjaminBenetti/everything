@@ -43,6 +43,9 @@ export const servicePort = 80;
 /** Container name of every artifact pod. */
 export const containerName = "app";
 
+/** Identify the deployment running in each pod, including during a rolling update. */
+export const releaseAnnotation = "everything.dev/release";
+
 /** Also exclude reserved names from deployments saved before a capability introduced them. */
 const reserved = new Set<string>(reservedEnvironmentNames);
 
@@ -141,7 +144,7 @@ function podTemplate(
     metadata: {
       labels: artifactObjectLabels(workload.artifactId, workload.slug),
       annotations: {
-        "everything.dev/release": String(workload.release),
+        [releaseAnnotation]: String(workload.release),
         ...(workload.capabilities.fingerprint
           ? { "everything.dev/capabilities": workload.capabilities.fingerprint }
           : {}),

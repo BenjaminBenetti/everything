@@ -121,6 +121,10 @@ async function application(
       reconcile: async () => {},
     }),
     visibility: new ArtifactVisibilityService(artifacts, lookup, lock),
+    threadReset: {
+      change: async () => assert.fail("unverified service client"),
+      allowed: async () => assert.fail("unverified service client"),
+    },
     revisions: new RevisionService(artifacts, revisions, content, lookup, lock),
     builds,
     deployments: {} as DeploymentService,

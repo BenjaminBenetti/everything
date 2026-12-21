@@ -1,4 +1,5 @@
 import { ArtifactLifecycleService } from "../../artifact/service/artifact-lifecycle-service.js";
+import { ThreadResetPermission } from "../../artifact/service/thread-reset-permission.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { artifactLimits } from "@everything/artifact-contracts";
@@ -34,6 +35,7 @@ async function fixture() {
   const reconciled: Artifact[] = [];
   const grants = new MemoryCredentialGrants();
   const releases = new MemoryReleaseStore(artifacts, deployments, grants);
+  const lock = new ArtifactLock();
   const app = artifacts.add("dynamic", "app");
   const scope = { ownerId: owner, artifactId: app.id };
   const build = await builds.create(scope, {
@@ -55,7 +57,7 @@ async function fixture() {
     { reconcile: async (artifact: Artifact) => void reconciled.push(artifact) },
     { logs: async () => "output" },
     new ArtifactLookup(artifacts),
-    new ArtifactLock(),
+    lock,
     releases,
     {
       current: async () => [],
@@ -67,7 +69,7 @@ async function fixture() {
   const lifecycle = new ArtifactLifecycleService(
     artifacts,
     new ArtifactLookup(artifacts),
-    new ArtifactLock(),
+    lock,
     { reconcile: async (app) => void reconciled.push(app) },
   );
   return {
@@ -80,6 +82,7 @@ async function fixture() {
     scope,
     service,
     lifecycle,
+    lock,
   };
 }
 
@@ -371,6 +374,134 @@ test("a thread reset request needs API access and follows whole-list replacement
     deployments.records.map((d) => d.capabilities),
     [both, both, requested, requested, both],
   );
+});
+
+test("only the current requesting release can reset, and a stopped app can still lose approval", async () => {
+  const { artifacts, deployments, lifecycle, lock, scope, service } =
+    await fixture();
+  const actor = { id: owner, name: "You" };
+  const capabilities = [
+    "everything-api",
+    "teammate-thread-reset",
+    "api-key",
+  ] as const;
+  const client = {
+    kind: "scoped",
+    subject: "account",
+    issuedAt: Math.floor(Date.now() / 1000) + 1,
+  } as const;
+  let ready = true;
+  let active = true;
+  const permission = new ThreadResetPermission(
+    artifacts,
+    deployments,
+    { currentClient: async () => active },
+    { isReleaseRunning: async () => ready },
+    lock,
+  );
+  const decide = (release: number, allowed = true) =>
+    permission.change(scope, actor, { release, allowed });
+  const check = () => permission.allowed(scope, client);
+  const summary = async () => {
+    const app = (await artifacts.getById(
+      { ownerId: owner },
+      scope.artifactId,
+    ))!;
+    const deployment = await deployments.findByRelease(scope, app.release);
+    return representDetails(
+      app,
+      { deployment, revisions: [], builds: [] },
+      undefined,
+      { artifact: "http://apps.test", publicApps: "http://public.test" },
+      undefined,
+    );
+  };
+  const changed = { code: "THREAD_RESET_REQUEST_CHANGED" };
+  await assert.rejects(decide(1), changed);
+  await service.deploy(owner, ada, "app", { capabilities: ["everything-api"] });
+  await assert.rejects(decide(1), changed);
+  assert.equal((await summary()).threadResetPermission, undefined);
+  await service.deploy(owner, ada, "app", { capabilities });
+  assert.equal((await summary()).threadResetPermission, "pending");
+  assert.equal(await check(), false);
+  await assert.rejects(
+    permission.change(scope, ada, { release: 2, allowed: true }),
+    { code: "OWNER_ACTION_REQUIRED" },
+  );
+  await assert.rejects(decide(1), changed);
+  assert.equal(await check(), false);
+  await decide(2);
+  assert.equal(await check(), true);
+  assert.equal((await summary()).threadResetPermission, "allowed");
+  assert.equal("threadResetAllowed" in (await summary()).deployment!, false);
+  assert.equal(
+    await permission.allowed(scope, { ...client, issuedAt: 1 }),
+    false,
+  );
+  assert.equal(
+    await permission.allowed({ ...scope, ownerId: "another" }, client),
+    false,
+  );
+  const other = artifacts.add("dynamic", "other", {
+    release: 2,
+    liveDeployment: 2,
+    running: true,
+  });
+  const site = artifacts.add("static", "site", { release: 2, liveRevision: 2 });
+  for (const artifactId of [site.id, other.id]) {
+    assert.equal(
+      await permission.allowed({ ...scope, artifactId }, client),
+      false,
+    );
+    await assert.rejects(
+      permission.change({ ...scope, artifactId }, actor, {
+        release: 2,
+        allowed: true,
+      }),
+      changed,
+    );
+  }
+  active = false;
+  assert.equal(await check(), false);
+  active = true;
+  ready = false;
+  assert.equal(await check(), false);
+  ready = true;
+  await lifecycle.stop(owner, ada, "app");
+  assert.equal(await check(), false);
+  assert.equal((await summary()).threadResetPermission, "allowed");
+  await decide(2, false);
+  await lifecycle.start(owner, ada, "app");
+  assert.equal(await check(), false);
+  await decide(2);
+  assert.equal(await check(), true);
+  // Even the same image with all settings omitted is a new deployment.
+  await service.deploy(owner, ada, "app", {});
+  assert.equal((await summary()).threadResetPermission, "pending");
+  assert.equal(await check(), false);
+  await assert.rejects(decide(2), changed);
+  await decide(3);
+  await service.deploy(owner, ada, "app", { capabilities: ["api-key"] });
+  assert.equal((await summary()).threadResetPermission, undefined);
+  assert.equal(await check(), false);
+  await assert.rejects(decide(4), changed);
+  await service.deploy(owner, ada, "app", { capabilities });
+  assert.equal(await check(), false);
+  await decide(5);
+  await decide(5, false);
+  await artifacts.update({ ownerId: owner }, scope.artifactId, {
+    title: "Updated",
+    updatedBy: ada,
+  });
+  await artifacts.setVisibility(
+    { ownerId: owner },
+    scope.artifactId,
+    "public",
+    actor,
+  );
+  assert.equal(await check(), false);
+  assert.equal((await summary()).visibility, "public");
+  assert.deepEqual((await summary()).capabilities, capabilities);
 });
 
 test("after a deletion unpublished an app, a deploy that omits capabilities doesn't give its Everything API access back", async () => {

@@ -106,14 +106,26 @@ export class AppDeletionIncompleteError extends ApplicationError {
   }
 }
 
-/** Only the app's owner chooses who can open it; teammates and other callers are refused. */
+/** The release changed or has no request for this permission. */
+export class ThreadResetRequestChangedError extends ApplicationError {
+  /** Ask the owner to review the current deployment. */
+  constructor() {
+    super(
+      409,
+      "THREAD_RESET_REQUEST_CHANGED",
+      "This app’s request changed. Review the current release in Apps.",
+    );
+  }
+}
+
+/** Only the app's owner can change its visibility or grant thread resets. */
 export class OwnerActionRequiredError extends ApplicationError {
   /** Explain that the owner makes this change from Apps. */
   constructor() {
     super(
       403,
       "OWNER_ACTION_REQUIRED",
-      "Only the app's owner can change who can open it, from Apps in Everything.",
+      "Only the app’s owner can change this setting in Apps.",
     );
   }
 }
