@@ -42,6 +42,8 @@ export const deployBody = Type.Object(
         {
           uniqueItems: true,
           maxItems: artifactCapabilities.length,
+          if: { contains: Type.Literal("teammate-thread-reset") },
+          then: { contains: Type.Literal("everything-api") },
         },
       ),
     ),

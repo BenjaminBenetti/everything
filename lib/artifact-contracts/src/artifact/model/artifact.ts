@@ -81,11 +81,47 @@ export const reservedEnvironmentNames = [
   "APP_API_KEY",
 ] as const;
 
-/** Services a dynamic app can request for its backend. */
-export const artifactCapabilities = ["everything-api", "api-key"] as const;
+/** Only these services provision credentials for an app's backend. */
+const provisionedCapabilities = ["everything-api", "api-key"] as const;
+export type ProvisionedCapability = (typeof provisionedCapabilities)[number];
 
-/** A provisioned service capability available to a dynamic app. */
+/** A deployment can request permission to reset threads. Only the owner can approve it. */
+export const artifactCapabilities = [
+  ...provisionedCapabilities,
+  "teammate-thread-reset",
+] as const;
+
+/** A service or permission requested by a dynamic app. */
 export type ArtifactCapability = (typeof artifactCapabilities)[number];
+
+/** Check the entire replacement list before provisioning or inheriting a deployment's settings. */
+export function deploymentCapabilitiesProblem(
+  value: unknown,
+): string | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.some((name) => !artifactCapabilities.includes(name))
+  )
+    return "Choose supported app capabilities.";
+  if (new Set(value).size !== value.length)
+    return "List each app capability only once.";
+  if (
+    value.includes("teammate-thread-reset") &&
+    !value.includes("everything-api")
+  )
+    return "Include everything-api when requesting teammate-thread-reset.";
+  return undefined;
+}
+
+/** A request is meaningful only on a valid deployment with Everything API access. */
+export function requestsThreadReset(
+  capabilities: readonly ArtifactCapability[],
+): boolean {
+  return (
+    !deploymentCapabilitiesProblem(capabilities) &&
+    capabilities.includes("teammate-thread-reset")
+  );
+}
 
 /**
  * Who can open an app: privately, only its owner and their teammates; publicly, anyone with its
@@ -269,8 +305,10 @@ export interface ArtifactSummary {
   readonly description: string;
   /** Whether the current deployment is configured with a database, including while stopped. */
   readonly database: boolean;
-  /** Capabilities enabled for the current deployment; empty before deployment and for static apps. */
+  /** Capabilities requested by the current deployment, empty before deployment and for static apps. */
   readonly capabilities: readonly ArtifactCapability[];
+  /** Owner approval for this release only. Absent unless the app requested thread resets. */
+  readonly threadResetPermission?: "pending" | "allowed";
   /**
    * Credentials the app's backend receives, and withdrawn ones a process still holds, by ID and
    * environment variable; values are never included. Always empty for static apps.
@@ -357,6 +395,12 @@ export interface UpdateArtifactInput {
  */
 export interface ArtifactVisibilityInput {
   readonly visibility: ArtifactVisibility;
+}
+
+/** The owner's decision for the specific deployment shown in Apps. */
+export interface ThreadResetPermissionInput {
+  readonly release: number;
+  readonly allowed: boolean;
 }
 
 /** Publish uploaded files as a new revision of a static artifact. */

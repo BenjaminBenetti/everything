@@ -1,4 +1,7 @@
-import type { ArtifactCapability } from "@everything/artifact-contracts";
+import type {
+  ArtifactCapability,
+  ProvisionedCapability,
+} from "@everything/artifact-contracts";
 
 /** Stable identity needed by capability providers, independent of artifact persistence. */
 export interface CapabilityOwner {
@@ -8,7 +11,7 @@ export interface CapabilityOwner {
 
 /** One backend capability with its own provisioning and cleanup policy. */
 export interface CapabilityProvider {
-  readonly name: ArtifactCapability;
+  readonly name: ProvisionedCapability;
   /** Provision the capability and return the variables kept in its Kubernetes Secret. */
   ensure(owner: CapabilityOwner): Promise<Readonly<Record<string, string>>>;
   /** Remove the capability's external resources. */
@@ -32,11 +35,11 @@ export interface CapabilitySecrets {
   /** Write a capability's environment and return its Secret name. */
   write(
     appId: string,
-    capability: ArtifactCapability,
+    capability: ProvisionedCapability,
     values: Readonly<Record<string, string>>,
   ): Promise<string>;
   /** Delete a capability's Secret if it exists. */
-  remove(appId: string, capability: ArtifactCapability): Promise<void>;
+  remove(appId: string, capability: ProvisionedCapability): Promise<void>;
 }
 
 /** References and change detection, without credential values, passed to workload generation. */

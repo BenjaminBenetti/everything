@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import type { ArtifactCapability } from "@everything/artifact-contracts";
+import {
+  deploymentCapabilitiesProblem,
+  type ArtifactCapability,
+} from "@everything/artifact-contracts";
 import type {
   ArtifactCapabilities,
   CapabilityEnvironment,
@@ -34,8 +37,14 @@ export class ProvisionedArtifactCapabilities implements ArtifactCapabilities {
   ): Promise<CapabilityEnvironment> {
     const secretNames: string[] = [];
     const fingerprint = createHash("sha256");
+    // A reset request has no environment or Secret. Every service still needs a provider.
+    const problem = deploymentCapabilitiesProblem(enabled);
+    if (problem) throw new Error(problem);
     for (const name of enabled)
-      if (!this.providers.some((provider) => provider.name === name))
+      if (
+        name !== "teammate-thread-reset" &&
+        !this.providers.some((provider) => provider.name === name)
+      )
         throw new Error("Unsupported app capability");
     for (const provider of this.providers) {
       if (!enabled.includes(provider.name)) {

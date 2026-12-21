@@ -120,7 +120,8 @@ test("deploy_app forwards explicit capability grants and removals, and explains 
   const tool = appTools(workbench, context).find(
     (tool) => tool.name === appToolNames.deploy,
   )!;
-  for (const capabilities of [["everything-api"], ["api-key"], []])
+  const requests = ["api-key", "teammate-thread-reset", "everything-api"];
+  for (const capabilities of [["everything-api"], ["api-key"], requests, []])
     await tool.execute(
       "call",
       { app: "app", capabilities } as never,
@@ -131,6 +132,7 @@ test("deploy_app forwards explicit capability grants and removals, and explains 
   assert.deepEqual(calls, [
     ["owner", "app", { capabilities: ["everything-api"] }],
     ["owner", "app", { capabilities: ["api-key"] }],
+    ["owner", "app", { capabilities: requests }],
     ["owner", "app", { capabilities: [] }],
   ]);
   for (const name of [
@@ -145,6 +147,23 @@ test("deploy_app forwards explicit capability grants and removals, and explains 
   assert.match(tool.description, /X-Api-Key/);
   assert.match(tool.description, /APP_API_KEY/);
   assert.match(tool.description, /revokes/);
+  assert.match(tool.description, /teammate-thread-reset/);
+  assert.match(tool.description, /owner must allow Reset teammate threads/);
+  assert.match(tool.description, /Never retry a 409 automatically/);
+  assert.match(JSON.stringify(tool.parameters), /teammate-thread-reset/);
+  assert.doesNotMatch(
+    JSON.stringify(tool.parameters),
+    /threadResetPermission|threadResetAllowed/,
+  );
+  for (const capabilities of [
+    null,
+    "everything-api",
+    ["teammate-thread-reset"],
+    ["api-key", "api-key"],
+  ])
+    assert.throws(() => tool.prepareArguments!({ app: "app", capabilities }), {
+      code: "INVALID_APP_CAPABILITIES",
+    });
 });
 
 test("deploy_app forwards named credentials, and list_credentials reports metadata only", async () => {

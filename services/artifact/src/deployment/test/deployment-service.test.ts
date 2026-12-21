@@ -349,6 +349,30 @@ test("later deployments keep omitted settings and replace given ones", async () 
   );
 });
 
+test("a thread reset request needs API access and follows whole-list replacement", async () => {
+  const { deployments, reconciled, service } = await fixture();
+  const both = ["api-key", "everything-api"] as const;
+  const requested = [...both, "teammate-thread-reset"] as const;
+  await service.deploy(owner, ada, "app", { capabilities: both });
+  await service.deploy(owner, ada, "app", {});
+  await service.deploy(owner, ada, "app", { capabilities: requested });
+  await service.deploy(owner, ada, "app", {});
+  for (const capabilities of [
+    ["teammate-thread-reset"],
+    ["api-key", "teammate-thread-reset"],
+    ["everything-api", "teammate-thread-reset", "teammate-thread-reset"],
+  ] as const)
+    await assert.rejects(service.deploy(owner, ada, "app", { capabilities }), {
+      code: "INVALID_DEPLOYMENT_CAPABILITIES",
+    });
+  await service.deploy(owner, ada, "app", { capabilities: both });
+  assert.equal(reconciled.length, 5);
+  assert.deepEqual(
+    deployments.records.map((d) => d.capabilities),
+    [both, both, requested, requested, both],
+  );
+});
+
 test("after a deletion unpublished an app, a deploy that omits capabilities doesn't give its Everything API access back", async () => {
   const { artifacts, app, deployments, scope, service } = await fixture();
   await service.deploy(owner, ada, "app", {

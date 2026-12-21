@@ -185,6 +185,9 @@ test("deployment requests reject unknown, duplicate, and malformed capabilities 
   for (const capabilities of [
     ["unknown"],
     ["everything-api", "everything-api"],
+    ["teammate-thread-reset"],
+    ["api-key", "teammate-thread-reset"],
+    ["everything-api", "teammate-thread-reset", "teammate-thread-reset"],
     "everything-api",
     [1],
   ]) {

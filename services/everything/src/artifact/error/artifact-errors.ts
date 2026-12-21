@@ -1,5 +1,13 @@
 import { ApplicationError } from "@everything/errors";
 
+/** The teammate needs to correct the app's requested capabilities. */
+export class InvalidAppCapabilitiesError extends ApplicationError {
+  /** Explain which part of the list to change. */
+  constructor(problem: string) {
+    super(400, "INVALID_APP_CAPABILITIES", problem);
+  }
+}
+
 /** A teammate supplied invalid memory settings before the app was deployed. */
 export class InvalidAppMemoryError extends ApplicationError {
   /** Tell the teammate which setting to change. */
