@@ -25,3 +25,41 @@
 .backup-choice .field {
   margin-bottom: 0;
 }
+
+/* ===========================================
+   Backup actions and optional guidance
+   =========================================== */
+.backup-actions {
+  display: flex;
+  gap: 8px;
+}
+.backup-help {
+  align-self: stretch;
+}
+.backup-help summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-accent);
+  font-weight: 550;
+}
+.backup-help summary:focus-visible {
+  outline: 2px solid var(--text-accent);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.backup-help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 14px;
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+.backup-help dt {
+  color: var(--text-primary);
+  font-weight: 550;
+}
+.backup-help dd {
+  margin: 0;
+}

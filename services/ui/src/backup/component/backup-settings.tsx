@@ -3,6 +3,7 @@ import { Button } from "@everything/ui/button";
 import {
   backupLimits,
   type BackupStatus,
+  type BackupStore,
 } from "@everything/settings-contracts/backup";
 import {
   backupRequest,
@@ -35,9 +36,16 @@ const groups: Record<string, string> = {
   "app-databases": "App databases",
   credentials: "Saved keys and app credentials",
   realm: "Accounts and app identities",
-  "fleet-definitions": "Fleet definitions and settings",
+  "fleet-definitions": "Fleet folder",
   telemetry: "Retained telemetry",
 };
+
+/** A storage category in a sentence, preserving Fleet's name. */
+function areaName(store: BackupStore) {
+  return store === "fleet-definitions"
+    ? "the Fleet folder"
+    : groups[store]?.toLowerCase();
+}
 const steps: Partial<Record<BackupStatus["phase"], string>> = {
   exporting: "Saving and compressing a local snapshot…",
   checking: "Checking integrity, compatibility and free space…",
@@ -65,8 +73,7 @@ const failures: Record<NonNullable<BackupStatus["reason"]>, string> = {
   space: "There is too little free space in the private staging area.",
   timeout: "The backup operation exceeded the installation’s time limit.",
   activation: "Restore failed. The installation completed its recovery check.",
-  storage:
-    "The operator needs to review the storage inventory and destination bindings.",
+  storage: "Everything couldn’t read or save part of this backup.",
 };
 function bytes(n: number) {
   if (n < 1024) return n + " B";
@@ -75,47 +82,48 @@ function bytes(n: number) {
   return (n / 1024 ** 3).toFixed(1) + " GiB";
 }
 
-function BackupLimits() {
+// ===========================================
+// Backup overview
+// ===========================================
+
+/** Keep the interruption visible before export and before confirming a replacement. */
+function FleetNotice() {
   return (
-    <details>
-      <summary>Backup limits and compatibility</summary>
-      <p>
-        A backup is one encrypted file of up to 64 GiB, with up to 128 GiB of
-        file data and 500,000 entries. The installation needs room for staging
-        and a previous copy. Each protected storage phase has a 10-minute
-        deadline.
-      </p>
-      <p>
-        A backup password protects the file with format 2, which this and later
-        versions of Everything can open. A recovery key uses format 1, which
-        earlier versions can also open. Opening the file is only the first
-        check: an installation still restores only snapshots its own database
-        and storage versions accept, so a snapshot from a newer release isn’t
-        promised to restore into an older one.
-      </p>
-      <p>
-        Hosted app storage supports up to 100,000 content or image references
-        and 256 app disks of up to 50 GiB each. App databases support ordinary
-        tables, primary keys, B-tree indexes, typed defaults and owned
-        sequences. Custom database objects require review.
-      </p>
-      <p>
-        App keys and grants support up to 4,096 saved values, 256 KiB per value
-        and 64 MiB of sealed credential data.
-      </p>
-      <p>
-        Account backup supports up to 512 local people and 1,024 managed app
-        clients within 4 MiB. Federated logins and custom realm permissions
-        require review. Reconnect ChatGPT on the destination.
-      </p>
-      <p>
-        Reusable Fleet settings support up to 256 definitions within 1 MiB.
-        Hosted telemetry supports up to 20,000 retained log, trace and index
-        files within 64 GiB.
-      </p>
+    <p>
+      Fleet stops while its <code>.fleet</code> folder is copied, then restarts.
+      Backups don’t include workers.
+    </p>
+  );
+}
+
+/** Put the file and restore guidance next to the actions that use it. */
+function BackupHelp() {
+  return (
+    <details className="backup-help">
+      <summary>What’s included and how to restore</summary>
+      <dl>
+        <dt>Saved data</dt>
+        <dd>
+          Teammate chats and files, apps, accounts, saved keys and settings.
+        </dd>
+        <dt>Backup file</dt>
+        <dd>
+          Keep the file (up to 64 GiB) and its password or recovery key safe.
+          You’ll need both.
+        </dd>
+        <dt>Restore</dt>
+        <dd>
+          Import a trusted file to check compatibility and space. Review what
+          will change before replacing data.
+        </dd>
+      </dl>
     </details>
   );
 }
+
+// ===========================================
+// Session-bound transfer
+// ===========================================
 
 /** Settings owns no backup data. The session-bound helper retains the job if the dialog closes. */
 export function BackupSettings() {
@@ -200,14 +208,14 @@ export function BackupSettings() {
     };
   }, [phase]);
 
-  async function run(work: (signal: AbortSignal) => Promise<void>) {
+  async function run(work?: (signal: AbortSignal) => Promise<void>) {
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
     setError("");
     setPending(true);
     try {
-      await work(controller.signal);
+      await work?.(controller.signal);
       const status = await readBackupStatus(controller.signal);
       if (!controller.signal.aborted) setState(status);
     } catch (reason) {
@@ -336,26 +344,32 @@ export function BackupSettings() {
     ...(user ? [] : ["your operator username"]),
     ...(password ? [] : ["your operator password"]),
   ];
-  if (state === "unavailable")
+  if (
+    state === "unavailable" ||
+    (typeof state === "object" && state.phase === "unavailable")
+  ) {
+    const area =
+      typeof state === "object" && state.store && areaName(state.store);
     return (
-      <div className="settings-status">
-        <p>
-          Backup is unavailable. The installation must be able to pause local
-          writers and restore every required store.
+      <div className="settings-status backup-settings">
+        <p role="status">
+          Backup is unavailable.{" "}
+          {area
+            ? `Check access to ${area}.`
+            : "Check that backups are enabled and the backup service is running."}
         </p>
-        <BackupLimits />
+        {error && (
+          <p role="alert" className="form-error">
+            {error}
+          </p>
+        )}
+        <Button variant="light" disabled={pending} onClick={() => void run()}>
+          {pending ? "Checking…" : "Check again"}
+        </Button>
+        <BackupHelp />
       </div>
     );
-  if (typeof state === "object" && state.phase === "unavailable" && state.store)
-    return (
-      <div className="settings-status">
-        <p>
-          Backup is unavailable. {groups[state.store]} needs operator attention
-          before the installation can save or restore a file.
-        </p>
-        <BackupLimits />
-      </div>
-    );
+  }
   if (state === "restricted")
     return (
       <p className="settings-status">
@@ -370,21 +384,24 @@ export function BackupSettings() {
           {error}
         </p>
       )}
-      {phase === "idle" && <BackupLimits />}
       {!state && <p role="status">Checking backup availability…</p>}
       {phase === "idle" && !action && (
-        <div>
-          <Button disabled={pending} onClick={() => setAction("export")}>
-            Export
-          </Button>{" "}
-          <Button
-            variant="light"
-            disabled={pending}
-            onClick={() => setAction("import")}
-          >
-            Import
-          </Button>
-        </div>
+        <>
+          <div className="backup-actions">
+            <Button disabled={pending} onClick={() => setAction("export")}>
+              Export
+            </Button>
+            <Button
+              variant="light"
+              disabled={pending}
+              onClick={() => setAction("import")}
+            >
+              Import
+            </Button>
+          </div>
+          <FleetNotice />
+          <BackupHelp />
+        </>
       )}
       {phase === "idle" && action && (
         <>
@@ -397,6 +414,7 @@ export function BackupSettings() {
               ? "Save one encrypted file. You’ll need its backup password or recovery key to restore it."
               : "Choose a backup from this or another installation. You’ll review the replacement before restoring it."}
           </p>
+          {action === "export" && <FleetNotice />}
           {action === "export" ? (
             <ExportProtection
               draft={draft}
@@ -458,8 +476,9 @@ export function BackupSettings() {
       )}
       {phase === "failed" && state?.store && (
         <p>
-          Check {(groups[state.store] ?? "the affected storage").toLowerCase()}{" "}
-          and the backup limits for this installation.
+          Check access and free space for{" "}
+          {areaName(state.store) ?? "the affected storage"}, then discard this
+          attempt and try again.
         </p>
       )}
       {state && phase === "download" && (
@@ -476,10 +495,11 @@ export function BackupSettings() {
       {state?.review && state.inventory && phase === "review" && (
         <>
           <p>
-            Restoring replaces the platform data on this installation with the
-            saved snapshot. Running work on this installation may stop. Review
-            the files and space below. Fleet workers stay on this installation.
+            Restoring replaces this installation’s data and can interrupt
+            running work. Only restore a backup you trust. Review the files and
+            space below.
           </p>
+          <FleetNotice />
           <table>
             <caption>
               Replacement inventory ·{" "}
