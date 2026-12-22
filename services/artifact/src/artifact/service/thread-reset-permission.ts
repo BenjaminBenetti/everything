@@ -63,28 +63,43 @@ export class ThreadResetPermission {
   }
 
   /** Decide each reset afresh, using only the app and account verified by Everything. */
-  allowed(
-    { ownerId, artifactId }: WithinArtifactScope,
+  async allowed(
+    scope: WithinArtifactScope,
     client: AppBackendClient,
   ): Promise<boolean> {
-    return this.lock.run(artifactId, async () => {
-      const app = await this.artifacts.getById({ ownerId }, artifactId);
-      if (!app?.running) return false;
-      const deployment = await this.request(app);
-      if (deployment?.threadResetAllowed !== true) return false;
-      // Access tokens have second precision. Discard tokens issued before this deployment.
-      const deployed = Math.floor(Date.parse(deployment.createdAt) / 1000);
-      return (
-        client.issuedAt >= deployed &&
-        (await this.clients.currentClient(app, client)) &&
-        (await this.runtime.isReleaseRunning(artifactId, deployment.release))
-      );
-    });
+    const approved = await this.approved(scope);
+    if (!approved) return false;
+    const { app, deployment } = approved;
+    // Access tokens have second precision. Discard tokens issued before this deployment.
+    const deployed = Math.floor(Date.parse(deployment.createdAt) / 1000);
+    if (!(client.issuedAt >= deployed)) return false;
+
+    // A slow pod or identity provider lookup must never hold up a revocation. Check the
+    // exact deployment again under the writer lock in case the decision changed meanwhile.
+    if (
+      !(await this.runtime.isReleaseRunning(app.id, deployment.release)) ||
+      !(await this.clients.currentClient(app, client))
+    )
+      return false;
+    return this.lock.run(
+      app.id,
+      async () => (await this.approved(scope))?.deployment.id === deployment.id,
+    );
   }
 
   // ===========================================
   // Release policy
   // ===========================================
+
+  /** Only a running app's current deployment can exercise its approval. */
+  private async approved({ ownerId, artifactId }: WithinArtifactScope) {
+    const app = await this.artifacts.getById({ ownerId }, artifactId);
+    if (!app?.running) return undefined;
+    const deployment = await this.request(app);
+    return deployment?.threadResetAllowed === true
+      ? { app, deployment }
+      : undefined;
+  }
 
   /** Resolve by immutable ID and current release only, including when stopped. */
   private async request(app: Artifact): Promise<Deployment | undefined> {

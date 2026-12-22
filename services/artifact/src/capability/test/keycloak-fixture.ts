@@ -24,6 +24,8 @@ export interface Client {
   defaults: Set<string>;
   optional: Set<string>;
   account: string;
+  /** Whether the service account can still use the client. */
+  accountEnabled?: boolean;
   /** The service account's username; Keycloak derives it from the client ID. */
   accountName?: string;
   secret: string;
@@ -265,6 +267,7 @@ export class FakeKeycloak {
     if (resource === "service-account-user")
       return Response.json({
         id: client.account,
+        enabled: client.accountEnabled ?? true,
         username:
           client.accountName ??
           `service-account-${String(client.representation.clientId)}`,

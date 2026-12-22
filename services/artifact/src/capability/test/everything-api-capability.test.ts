@@ -139,6 +139,26 @@ test("a reset checks the current mapped service account read-only and never foll
   mapped.representation.enabled = false;
   assert.equal(await check(), false);
   mapped.representation.enabled = true;
+  mapped.representation.publicClient = true;
+  assert.equal(await check(), false);
+  mapped.representation.publicClient = false;
+  mapped.accountEnabled = false;
+  assert.equal(await check(), false);
+  mapped.accountEnabled = true;
+  mapped.accountName = "replaced";
+  assert.equal(await check(), false);
+  delete mapped.accountName;
+  const { attributes, protocolMappers } = mapped.representation;
+  mapped.representation.attributes = {
+    [everythingAppClaims.app]: owner.id,
+    [everythingAppClaims.owner]: "another-owner",
+  };
+  assert.equal(await check(), false);
+  mapped.representation.attributes = attributes;
+  mapped.representation.protocolMappers = [];
+  assert.equal(await check(), false);
+  mapped.representation.protocolMappers = protocolMappers;
+  assert.equal(await check(), true);
   mapped.account = randomUUID();
   assert.equal(await check(), false);
   assert.deepEqual(s.keycloak.writes(), []);

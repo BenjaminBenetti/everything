@@ -40,6 +40,9 @@ interface StoredClient {
   readonly id: string;
   readonly clientId: string;
   readonly enabled?: boolean;
+  readonly protocol?: string;
+  readonly publicClient?: boolean;
+  readonly clientAuthenticatorType?: string;
   readonly serviceAccountsEnabled?: boolean;
   readonly attributes?: Readonly<Record<string, string>>;
 }
@@ -90,15 +93,34 @@ export class KeycloakAppApiClients implements AppApiClients {
   ): Promise<boolean> {
     const clientId = everythingAppClientId(appId);
     const client = await this.find(clientId);
-    if (client?.enabled !== true || client.serviceAccountsEnabled !== true)
+    if (
+      client?.enabled !== true ||
+      client.protocol !== "openid-connect" ||
+      client.publicClient !== false ||
+      client.clientAuthenticatorType !== "client-secret" ||
+      client.serviceAccountsEnabled !== true
+    )
       return false;
-    this.requireOwned(client, appId, ownerId);
-    await this.requireMappers(client.id, this.mappers(appId, ownerId));
-    const account = await this.serviceAccount(client.id);
-    return (
-      account?.id === subject &&
-      account.username === `service-account-${clientId}`
-    );
+    try {
+      this.requireOwned(client, appId, ownerId);
+      await this.requireMappers(client.id, this.mappers(appId, ownerId));
+      const account = await this.serviceAccount(client.id);
+      return (
+        account?.enabled === true &&
+        account.id === subject &&
+        account.username === `service-account-${clientId}`
+      );
+    } catch (error) {
+      // A replaced or removed client is no longer authorized. Provider outages still propagate.
+      if (
+        error instanceof AppApiClientChangedError ||
+        error instanceof AppApiClientConflictError ||
+        (error instanceof AppApiProviderRefusedError &&
+          error.providerStatus === 404)
+      )
+        return false;
+      throw error;
+    }
   }
 
   /** Repair only our own client, retaining its secret across deployments and service restarts. */
@@ -271,7 +293,7 @@ export class KeycloakAppApiClients implements AppApiClients {
   private async serviceAccount(id: string) {
     return (await (
       await this.request(`/${encodeURIComponent(id)}/service-account-user`)
-    ).json()) as { id?: unknown; username?: unknown } | null;
+    ).json()) as { id?: unknown; username?: unknown; enabled?: unknown } | null;
   }
 
   /** Find an exact client ID; never adopt a partial match returned by the admin search endpoint. */

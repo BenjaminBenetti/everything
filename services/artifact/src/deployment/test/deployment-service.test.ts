@@ -504,6 +504,57 @@ test("only the current requesting release can reset, and a stopped app can still
   assert.deepEqual((await summary()).capabilities, capabilities);
 });
 
+test(
+  "a reset rechecks approval after a concurrent revocation, stop or newly approved deployment",
+  { timeout: 5000 },
+  async () => {
+    for (const change of ["revoke", "stop", "deploy"]) {
+      const { artifacts, deployments, lifecycle, lock, scope, service } =
+        await fixture();
+      const actor = { id: owner, name: "You" };
+      await service.deploy(owner, ada, "app", {
+        capabilities: ["everything-api", "teammate-thread-reset"],
+      });
+      const permission = new ThreadResetPermission(
+        artifacts,
+        deployments,
+        { currentClient: async () => true },
+        {
+          /** The owner can still change the app while the runtime is answering the first check. */
+          async isReleaseRunning(_id, release) {
+            assert.equal(release, 1);
+            if (change === "revoke")
+              await permission.change(scope, actor, {
+                release,
+                allowed: false,
+              });
+            else if (change === "stop") await lifecycle.stop(owner, ada, "app");
+            else {
+              await service.deploy(owner, ada, "app", {});
+              await permission.change(scope, actor, {
+                release: 2,
+                allowed: true,
+              });
+            }
+            return true;
+          },
+        },
+        lock,
+      );
+      await permission.change(scope, actor, { release: 1, allowed: true });
+      assert.equal(
+        await permission.allowed(scope, {
+          kind: "scoped",
+          subject: "account",
+          issuedAt: Math.floor(Date.now() / 1000),
+        }),
+        false,
+        change,
+      );
+    }
+  },
+);
+
 test("after a deletion unpublished an app, a deploy that omits capabilities doesn't give its Everything API access back", async () => {
   const { artifacts, app, deployments, scope, service } = await fixture();
   await service.deploy(owner, ada, "app", {

@@ -165,6 +165,7 @@ export class KubernetesWorkloads
     const pods = await this.clients.core.listNamespacedPod({
       namespace: this.settings.namespace,
       labelSelector: `${artifactLabels.managedBy}=${managerName},${artifactLabels.artifactId}=${artifactId}`,
+      timeoutSeconds: 4,
     });
     let ready = false;
     for (const pod of pods.items) {

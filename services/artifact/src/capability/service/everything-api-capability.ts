@@ -67,7 +67,7 @@ export class EverythingApiCapability implements CapabilityProvider {
   // ===========================================
 
   /**
-   * Recheck the verified service account under the app lock. A mapped token cannot follow the app
+   * Recheck the verified service account on every reset. A mapped token cannot follow the app
    * to a scoped binding, even one that is pending, revoked or being deleted. A scoped token never
    * falls back to a mapped client.
    */
