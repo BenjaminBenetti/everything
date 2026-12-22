@@ -2,15 +2,26 @@ import { PostgresCatalog } from "@everything/persistence/backup";
 import type { DataSource } from "typeorm";
 import type { ReleaseCommitment } from "../../capability/interface/app-api-readiness.js";
 import { appApiClientLayout } from "../../capability/schema/app-api-client-layout.js";
+import {
+  effectiveDeploymentCapabilities,
+  type Deployment,
+} from "../../deployment/model/deployment.js";
 import { DeploymentMemory1797206400000 } from "../../persistence/migration/1797206400000-deployment-memory.js";
 import { DeploymentCpu1797292800000 } from "../../persistence/migration/1797292800000-deployment-cpu.js";
 import { ThreadResetPermission1797379200000 } from "../../persistence/migration/1797379200000-thread-reset-permission.js";
 
-/** Both capture and import keep the request but clear approval. Leave older row shapes intact. */
-async function withoutThreadResetApproval(document: string): Promise<string> {
-  const row = JSON.parse(document) as Record<string, unknown>;
-  if (!Object.hasOwn(row, "thread_reset_allowed")) return document;
-  return JSON.stringify({ ...row, thread_reset_allowed: false });
+/** Preserve enabled capabilities on capture and import without adding columns to older layouts. */
+async function portableDeployment(document: string): Promise<string> {
+  const row = JSON.parse(document) as {
+    capabilities: Deployment["capabilities"];
+    thread_reset_allowed?: boolean;
+  };
+  const capabilities = effectiveDeploymentCapabilities(
+    row.capabilities,
+    row.thread_reset_allowed,
+  );
+  if (capabilities.length === row.capabilities.length) return document;
+  return JSON.stringify({ ...row, capabilities });
 }
 
 /**
@@ -32,7 +43,7 @@ export function releaseCatalog(
         { name: "artifacts" },
         { name: "artifact_revisions" },
         { name: "artifact_builds", regenerateHash: "source_token_hash" },
-        { name: "artifact_deployments", transform: withoutThreadResetApproval },
+        { name: "artifact_deployments", transform: portableDeployment },
         { name: "app_api_keys" },
         { name: "credential_records" },
         { name: "app_credential_generations" },

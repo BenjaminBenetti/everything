@@ -3,12 +3,13 @@ import {
   Database,
   FileCode2,
   LockKeyhole,
+  MessageSquareX,
   Server,
   UserRound,
 } from "lucide-react";
 import type { ArtifactSummary } from "@everything/artifact-contracts";
 import { TeammateAvatar } from "../../agent/component/teammate-avatar.js";
-import type { AppCreator } from "../model/artifact-filters.js";
+import { hasThreadReset, type AppCreator } from "../model/artifact-filters.js";
 import { credentialStatusLabels } from "../model/credential-presentation.js";
 import { ArtifactApiKey } from "./artifact-api-key.js";
 import { ArtifactIndicator } from "./artifact-indicator.js";
@@ -72,6 +73,14 @@ export function ArtifactMetadata({
             description="API: acts as you through the Everything API. It can ask your teammates to do things, including changing apps and their credentials."
           >
             <Cable aria-hidden="true" />
+          </ArtifactIndicator>
+        )}
+        {hasThreadReset(artifact) && (
+          <ArtifactIndicator
+            label="Reset teammate threads"
+            description="While running, this app can repeatedly clear the main chat history and model context of any of your teammates. The app decides whether to ask for confirmation each time."
+          >
+            <MessageSquareX aria-hidden="true" />
           </ArtifactIndicator>
         )}
         {artifact.capabilities.includes("api-key") && (

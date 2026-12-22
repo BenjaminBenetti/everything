@@ -77,7 +77,7 @@ test("capabilities inject exactly the requested app credentials, detect changes,
     ]),
     enabled,
   );
-  // A permission request neither gets a Secret nor excuses any missing provider.
+  // Thread resets add no Secret. Other capabilities still require their own providers.
   const before = calls.length;
   await assert.rejects(
     capabilities.reconcile(owner, ["teammate-thread-reset"]),

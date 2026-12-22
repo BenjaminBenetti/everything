@@ -146,8 +146,6 @@ test("browser endpoints list artifacts and open them, hiding artifact service de
       delete: async () => {},
       apiKey: async () => assert.fail("no key requested"),
       setVisibility: async () => assert.fail("no visibility change requested"),
-      setThreadResetPermission: async () =>
-        assert.fail("no permission change requested"),
       threadResetAllowed: async () => assert.fail("no reset requested"),
       list: async (ownerId) => {
         if (failures.length) throw failures.shift();

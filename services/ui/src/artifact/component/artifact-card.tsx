@@ -13,7 +13,6 @@ import type { AppCreator } from "../model/artifact-filters.js";
 import { ArtifactMetadata } from "./artifact-metadata.js";
 import { AppCredentialsDialog } from "./app-credentials-dialog.js";
 import { ArtifactSharing } from "./artifact-sharing.js";
-import { ArtifactThreadReset } from "./artifact-thread-reset.js";
 
 const pendingLabels: Record<AppAction, string> = {
   start: "Starting…",
@@ -75,7 +74,6 @@ export function ArtifactCard({
       <p className="artifact-byline">
         Updated by {artifact.updatedBy.name} {relativeTime(artifact.updatedAt)}
       </p>
-      <ArtifactThreadReset artifact={artifact} unavailable={!canControl} />
       <div className="artifact-card-footer">
         <span className="artifact-state">
           <span

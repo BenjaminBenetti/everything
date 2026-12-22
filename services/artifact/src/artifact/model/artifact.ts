@@ -55,3 +55,12 @@ export type ArtifactChanges = Partial<
     | "diskGi"
   >
 > & { readonly updatedBy: ArtifactAuthor };
+
+/** Only the current dynamic release can supply deployment settings, even while stopped. */
+export function currentDeploymentRelease(artifact: Artifact): number | null {
+  return artifact.kind === "dynamic" &&
+    artifact.release > 0 &&
+    artifact.release === artifact.liveDeployment
+    ? artifact.release
+    : null;
+}

@@ -21,7 +21,6 @@ import type {
   MissingContent,
   PublishRevisionInput,
   StartBuildInput,
-  ThreadResetPermissionInput,
   UpdateArtifactInput,
 } from "@everything/artifact-contracts";
 import type {
@@ -417,24 +416,6 @@ export class HttpArtifactGateway
   // ===========================================
   // Thread reset permission
   // ===========================================
-
-  /** Pass only the authenticated owner's decision for the reviewed release. */
-  async setThreadResetPermission(
-    actor: ArtifactActor,
-    id: string,
-    input: ThreadResetPermissionInput,
-  ): Promise<void> {
-    const response = await this.send(
-      `${this.artifact(actor.ownerId, id)}/thread-reset`,
-      {
-        method: "PUT",
-        actor,
-        json: { release: input.release, allowed: input.allowed },
-      },
-    );
-    if (response.status !== 204)
-      throw new Error("Unexpected permission response");
-  }
 
   /** Ask with verified client facts and our own service credential. Never send the app token or target. */
   async threadResetAllowed(

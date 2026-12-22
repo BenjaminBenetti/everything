@@ -3,7 +3,6 @@ import { test } from "node:test";
 import type { ArtifactSummary } from "@everything/artifact-contracts";
 import {
   publicConsequences,
-  threadResetPermission,
   visibilityLabels,
   visibleApps,
 } from "../model/artifact-presentation.js";
@@ -174,40 +173,45 @@ test("making an app public explains link access, acting as the owner, and what c
   );
 });
 
-test("only requesting dynamic releases show reset decisions and only approvals add a sharing warning", () => {
-  const requested: ArtifactSummary = {
+test("the reset filter and public sharing warning require a current dynamic deployment with both capabilities", () => {
+  const planner: ArtifactSummary = {
     ...app("planner", "running", 1),
     capabilities: ["everything-api", "teammate-thread-reset"],
   };
-  assert.equal(threadResetPermission(requested), undefined);
-  for (const permission of ["pending", "allowed"] as const) {
-    const item = { ...requested, threadResetPermission: permission };
-    assert.equal(threadResetPermission(item), permission);
-    assert.equal(
-      threadResetPermission({ ...item, status: "stopped" }),
-      permission,
+  const stopped: ArtifactSummary = {
+    ...planner,
+    id: "stopped",
+    status: "stopped",
+    database: true,
+  };
+  const others: ArtifactSummary[] = [
+    { ...planner, kind: "static" },
+    { ...planner, status: "unpublished" },
+    ...[0, -1, 1.5, Number.NaN].map((release) => ({ ...planner, release })),
+    { ...planner, visibility: "public", capabilities: ["everything-api"] },
+    { ...planner, capabilities: ["teammate-thread-reset"] },
+    {
+      ...planner,
+      capabilities: [
+        "everything-api",
+        "teammate-thread-reset",
+        "teammate-thread-reset",
+      ],
+    },
+  ];
+  const apps = [planner, stopped, ...others];
+  const resets = { ...allApps, threadReset: true };
+  assert.deepEqual(visibleApps(apps, "", resets), [planner, stopped]);
+  assert.deepEqual(
+    visibleApps(apps, "", { ...resets, database: true, api: true }),
+    [stopped],
+  );
+  assert.deepEqual(visibleApps(apps, "", { ...resets, apiKey: true }), []);
+  for (const item of [planner, stopped])
+    assert.match(
+      publicConsequences(item).join(" "),
+      /thread resets.*main chats and model context/,
     );
-    assert.equal(
-      publicConsequences(item).join(" ").includes("thread resets"),
-      permission === "allowed",
-    );
-    assert.equal(threadResetPermission({ ...item, kind: "static" }), undefined);
-    for (const release of [0, -1, 1.5, Number.NaN])
-      assert.equal(threadResetPermission({ ...item, release }), undefined);
-    assert.equal(
-      threadResetPermission({ ...item, status: "unpublished" }),
-      undefined,
-    );
-    assert.equal(
-      threadResetPermission({ ...item, capabilities: ["everything-api"] }),
-      undefined,
-    );
-    assert.equal(
-      threadResetPermission({
-        ...item,
-        capabilities: ["teammate-thread-reset"],
-      }),
-      undefined,
-    );
-  }
+  for (const other of others)
+    assert.doesNotMatch(publicConsequences(other).join(" "), /thread resets/);
 });

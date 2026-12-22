@@ -76,7 +76,7 @@ export async function conversationController(
       schema: {
         summary: "Reset a teammate's main thread",
         description:
-          "Clears the teammate’s main chat and model context. Settings, files, jobs, channels and private sessions stay in place. Accepts the signed-in owner from Everything’s own origin or a running app backend with everything-api, teammate-thread-reset and explicit owner approval for this release in Apps. Existing apps must request it too. Approval permits repeated calls until revoked or redeployed. GET the latest messages, ask for explicit confirmation, then pass the last visible message ID as lastMessageId, or null for an empty chat. A denied app gets 403 APP_THREAD_RESET_FORBIDDEN. A busy teammate or changed history returns 409. Review the chat and confirm again instead of retrying automatically.",
+          "Clears the teammate’s main chat and model context. Settings, files, jobs, channels and private sessions stay in place. Accepts the signed-in owner from Everything’s own origin or the verified backend of that owner’s running app deployed with both everything-api and teammate-thread-reset. The backend can repeatedly clear the main thread of any of the owner’s teammates. The app controls confirmation. GET the latest messages, ask the user to confirm, then pass the reviewed last message ID as lastMessageId, or null for an empty chat. A denied app gets 403 APP_THREAD_RESET_FORBIDDEN. A busy teammate or changed history returns 409. Review the chat and confirm again instead of retrying automatically.",
         security: [{ browserSession: [] }, { bearerAuth: [] }],
         params: agentParams,
         body: resetMainThreadBody,

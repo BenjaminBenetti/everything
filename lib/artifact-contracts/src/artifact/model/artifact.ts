@@ -87,13 +87,13 @@ const provisionedCapabilities = ["everything-api", "api-key"] as const;
 /** A capability backed by a service provider and an app-owned Secret. */
 export type ProvisionedCapability = (typeof provisionedCapabilities)[number];
 
-/** A deployment can request permission to reset threads. Only the owner can approve it. */
+/** Thread resets use the app's existing Everything API client. */
 export const artifactCapabilities = [
   ...provisionedCapabilities,
   "teammate-thread-reset",
 ] as const;
 
-/** A service or permission requested by a dynamic app. */
+/** A capability of a dynamic app's deployment. */
 export type ArtifactCapability = (typeof artifactCapabilities)[number];
 
 /** Check the entire replacement list before provisioning or inheriting a deployment's settings. */
@@ -115,8 +115,8 @@ export function deploymentCapabilitiesProblem(
   return undefined;
 }
 
-/** A request is meaningful only on a valid deployment with Everything API access. */
-export function requestsThreadReset(
+/** Only a valid capability list with Everything API access can enable thread resets. */
+export function hasThreadResetCapability(
   capabilities: readonly ArtifactCapability[],
 ): boolean {
   return (
@@ -263,7 +263,7 @@ export interface ArtifactDeploymentSettings extends DeploymentResources {
   readonly env: Readonly<Record<string, string>>;
   /** Whether the artifact gets its own PostgreSQL role and schema. */
   readonly database: boolean;
-  /** Requested backend capabilities; credentials are never part of deployment history. */
+  /** Effective backend capabilities. Credentials are never part of deployment history. */
   readonly capabilities: readonly ArtifactCapability[];
   /** Size of the disk mounted at `/data`, in GiB, or null for none. */
   readonly diskGi: number | null;
@@ -307,10 +307,8 @@ export interface ArtifactSummary {
   readonly description: string;
   /** Whether the current deployment is configured with a database, including while stopped. */
   readonly database: boolean;
-  /** Capabilities requested by the current deployment, empty before deployment and for static apps. */
+  /** Current deployment capabilities, empty before deployment and for static apps. */
   readonly capabilities: readonly ArtifactCapability[];
-  /** Owner approval for this release only. Absent unless the app requested thread resets. */
-  readonly threadResetPermission?: "pending" | "allowed";
   /**
    * Credentials the app's backend receives, and withdrawn ones a process still holds, by ID and
    * environment variable; values are never included. Always empty for static apps.
@@ -397,12 +395,6 @@ export interface UpdateArtifactInput {
  */
 export interface ArtifactVisibilityInput {
   readonly visibility: ArtifactVisibility;
-}
-
-/** The owner's decision for the specific deployment shown in Apps. */
-export interface ThreadResetPermissionInput {
-  readonly release: number;
-  readonly allowed: boolean;
 }
 
 /** Publish uploaded files as a new revision of a static artifact. */

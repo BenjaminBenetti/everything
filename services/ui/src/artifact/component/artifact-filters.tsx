@@ -1,4 +1,10 @@
-import { Database, Cable, KeyRound, UserRound } from "lucide-react";
+import {
+  Database,
+  Cable,
+  KeyRound,
+  MessageSquareX,
+  UserRound,
+} from "lucide-react";
 import { Select, MultiSelect } from "@everything/ui/select";
 import { TeammateAvatar } from "../../agent/component/teammate-avatar.js";
 import type { AppCreator, AppFilters } from "../model/artifact-filters.js";
@@ -59,11 +65,17 @@ export function ArtifactFilters({
             ...(value.database ? ["database"] : []),
             ...(value.api ? ["everything-api"] : []),
             ...(value.apiKey ? ["api-key"] : []),
+            ...(value.threadReset ? ["teammate-thread-reset"] : []),
           ]}
           options={[
             { value: "database", label: "DB", icon: <Database /> },
             { value: "everything-api", label: "API", icon: <Cable /> },
             { value: "api-key", label: "API Key", icon: <KeyRound /> },
+            {
+              value: "teammate-thread-reset",
+              label: "Thread resets",
+              icon: <MessageSquareX />,
+            },
           ]}
           onValueChange={(capabilities) =>
             onChange({
@@ -71,6 +83,7 @@ export function ArtifactFilters({
               database: capabilities.includes("database"),
               api: capabilities.includes("everything-api"),
               apiKey: capabilities.includes("api-key"),
+              threadReset: capabilities.includes("teammate-thread-reset"),
             })
           }
         />

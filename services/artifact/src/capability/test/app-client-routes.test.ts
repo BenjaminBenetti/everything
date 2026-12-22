@@ -121,20 +121,10 @@ async function application(
   return { app, asked };
 }
 
-test("the reset decision and check are restricted to Everything's service and strict owner/app inputs", async (context) => {
+test("only Everything can check reset access and there is no grant endpoint", async (context) => {
   const { app } = await application(context);
   const path = `/internal/v1/owners/owner/artifacts/${appId}/thread-reset`;
-  const headers = {
-    authorization: "Bearer everything",
-    "x-everything-actor-id": "owner",
-    "x-everything-actor-name": "You",
-  };
-  const change = {
-    method: "PUT" as const,
-    url: path,
-    headers,
-    payload: { release: 2, allowed: true },
-  };
+  const headers = { authorization: "Bearer everything" };
   const check = {
     method: "POST" as const,
     url: path + "/check",
@@ -145,71 +135,54 @@ test("the reset decision and check are restricted to Everything's service and st
       issuedAt: Math.floor(Date.now() / 1000),
     },
   };
-  for (const request of [change, check]) {
-    for (const authorization of ["Bearer service", "Bearer forged", ""])
-      assert.equal(
-        (
-          await app.inject({
-            ...request,
-            headers: { ...headers, authorization },
-          })
-        ).statusCode,
-        401,
-      );
+  for (const authorization of ["Bearer service", "Bearer forged", ""])
     assert.equal(
-      (
-        await app.inject({
-          ...request,
-          url: request.url.replace(appId, "planner"),
-        })
-      ).statusCode,
+      (await app.inject({ ...check, headers: { authorization } })).statusCode,
+      401,
+    );
+  assert.equal(
+    (await app.inject({ ...check, url: check.url.replace(appId, "planner") }))
+      .statusCode,
+    400,
+  );
+  for (const extra of [
+    { ownerId: "owner" },
+    { allowed: true },
+    { capabilities: ["everything-api", "teammate-thread-reset"] },
+  ])
+    assert.equal(
+      (await app.inject({ ...check, payload: { ...check.payload, ...extra } }))
+        .statusCode,
       400,
     );
-    assert.equal(
-      (
-        await app.inject({
-          ...request,
-          payload: { ...request.payload, ownerId: "owner" },
-        })
-      ).statusCode,
-      400,
-    );
+  const accepted = await app.inject(check);
+  assert.equal(accepted.headers["cache-control"], "no-store");
+  assert.deepEqual(accepted.json(), { allowed: true });
+  for (const request of [
+    { ...check, url: check.url.replace("/owner/", "/another/") },
+    { ...check, payload: { ...check.payload, subject: "other" } },
+    { ...check, payload: { ...check.payload, issuedAt: 1 } },
+  ]) {
+    const denied = await app.inject(request);
+    assert.equal(denied.headers["cache-control"], "no-store");
+    assert.deepEqual(denied.json(), { allowed: false });
   }
   assert.equal(
     (
       await app.inject({
-        ...change,
-        headers: { ...headers, "x-everything-actor-id": "teammate" },
-      })
-    ).statusCode,
-    403,
-  );
-  assert.equal(
-    (
-      await app.inject({
-        ...change,
-        url: path.replace("/owner/", "/other/"),
-        headers: { ...headers, "x-everything-actor-id": "other" },
+        method: "PUT",
+        url: path,
+        headers: {
+          ...headers,
+          "x-everything-actor-id": "owner",
+          "x-everything-actor-name": "You",
+        },
+        payload: { release: 2, allowed: false },
       })
     ).statusCode,
     404,
   );
-  assert.equal(
-    (await app.inject({ ...change, payload: { release: 1, allowed: true } }))
-      .statusCode,
-    409,
-  );
-  assert.deepEqual((await app.inject(check)).json(), { allowed: false });
-  assert.equal((await app.inject(change)).statusCode, 204);
-  const accepted = await app.inject(check);
-  assert.equal(accepted.headers["cache-control"], "no-store");
-  assert.deepEqual(accepted.json(), { allowed: true });
-  assert.equal(
-    (await app.inject({ ...change, payload: { release: 2, allowed: false } }))
-      .statusCode,
-    204,
-  );
-  assert.deepEqual((await app.inject(check)).json(), { allowed: false });
+  assert.deepEqual((await app.inject(check)).json(), { allowed: true });
 });
 
 test("only Everything's own service client resolves app clients, and unknown clients all look alike", async (context) => {

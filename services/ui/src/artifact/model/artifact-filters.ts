@@ -1,7 +1,8 @@
 import type { Agent } from "@everything/agent-contracts";
-import type {
-  ArtifactKind,
-  ArtifactSummary,
+import {
+  hasThreadResetCapability,
+  type ArtifactKind,
+  type ArtifactSummary,
 } from "@everything/artifact-contracts";
 
 /** Independent app filters; selected capabilities must all be present. */
@@ -11,6 +12,7 @@ export interface AppFilters {
   readonly database: boolean;
   readonly api: boolean;
   readonly apiKey: boolean;
+  readonly threadReset: boolean;
 }
 
 /** Show every app until a filter is selected. */
@@ -20,6 +22,7 @@ export const allApps: AppFilters = {
   database: false,
   api: false,
   apiKey: false,
+  threadReset: false,
 };
 
 /** Creator identity uses the current profile where available, or the saved author after deletion. */
@@ -42,6 +45,17 @@ export function appCreators(
   );
 }
 
+/** Stopped apps retain their deployment settings, but can only reset while running. */
+export function hasThreadReset(app: ArtifactSummary): boolean {
+  return (
+    app.kind === "dynamic" &&
+    Number.isSafeInteger(app.release) &&
+    app.release > 0 &&
+    app.status !== "unpublished" &&
+    hasThreadResetCapability(app.capabilities)
+  );
+}
+
 /** Match the original creator and all requested deployment features. */
 export function matchesAppFilters(
   app: ArtifactSummary,
@@ -52,6 +66,7 @@ export function matchesAppFilters(
     (!filters.kind || app.kind === filters.kind) &&
     (!filters.database || app.database) &&
     (!filters.api || app.capabilities.includes("everything-api")) &&
-    (!filters.apiKey || app.capabilities.includes("api-key"))
+    (!filters.apiKey || app.capabilities.includes("api-key")) &&
+    (!filters.threadReset || hasThreadReset(app))
   );
 }

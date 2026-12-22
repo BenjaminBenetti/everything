@@ -122,7 +122,6 @@ async function application(
     }),
     visibility: new ArtifactVisibilityService(artifacts, lookup, lock),
     threadReset: {
-      change: async () => assert.fail("unverified service client"),
       allowed: async () => assert.fail("unverified service client"),
     },
     revisions: new RevisionService(artifacts, revisions, content, lookup, lock),
@@ -203,6 +202,54 @@ test("deployment requests reject unknown, duplicate, and malformed capabilities 
     });
     assert.equal(response.statusCode, 400);
   }
+});
+
+test("app metadata cannot enable deployment capabilities", async (context) => {
+  const app = await application(context);
+  const url = "/internal/v1/owners/owner/artifacts";
+  const headers = { ...bearer, ...actor };
+  const payload = {
+    slug: "planner",
+    kind: "dynamic",
+    title: "Planner",
+    description: "",
+  };
+  const capabilities = ["everything-api", "teammate-thread-reset"];
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { ...payload, capabilities },
+      })
+    ).statusCode,
+    400,
+  );
+  assert.equal(
+    (await app.inject({ method: "POST", url, headers, payload })).statusCode,
+    201,
+  );
+  for (const injected of [
+    { capabilities },
+    { threadResetAllowed: true },
+    { threadResetPermission: "allowed" },
+  ])
+    assert.equal(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: url + "/planner",
+          headers,
+          payload: { title: "Updated", ...injected },
+        })
+      ).statusCode,
+      400,
+    );
+  assert.deepEqual(
+    (await app.inject({ url: url + "/planner", headers })).json().capabilities,
+    [],
+  );
 });
 
 test("uploading, publishing, checking out, and opening a static artifact", async (context) => {

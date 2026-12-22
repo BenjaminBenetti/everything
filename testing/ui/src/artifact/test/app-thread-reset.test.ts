@@ -15,9 +15,8 @@ async function prepare(context: BrowserContext) {
     description: "Review today’s tasks and start a new plan with a teammate.",
     kind: "dynamic",
     status: "running",
-    database: false,
+    database: true,
     capabilities: ["everything-api", "teammate-thread-reset"],
-    threadResetPermission: "pending" as string | undefined,
     credentials: [],
     credentialGeneration: 0,
     url: "https://apps.test/daily-plan/",
@@ -31,7 +30,7 @@ async function prepare(context: BrowserContext) {
   };
   const other = {
     ...planner,
-    threadResetPermission: undefined,
+    database: false,
     updatedAt: planner.createdAt,
   };
   const apps = [
@@ -41,6 +40,7 @@ async function prepare(context: BrowserContext) {
       id: "00000000-0000-4000-8000-000000000002",
       title: "Project Notes",
       slug: "project-notes",
+      visibility: "public",
       description: "Collect and search notes from your projects.",
       capabilities: ["everything-api"],
     },
@@ -57,12 +57,13 @@ async function prepare(context: BrowserContext) {
   ];
   const state = {
     planner,
-    requests: [] as { path: string; body: unknown; origin: string }[],
-    reads: 0,
+    requests: [] as string[],
     failList: false,
-    changeFailure: undefined as 200 | 503 | undefined,
-    hold: undefined as Promise<void> | undefined,
   };
+  // Keep all API traffic inside this synthetic fixture, including background requests.
+  await context.route("**/v1/**", (route) =>
+    route.fulfill({ status: 404, json: {} }),
+  );
   await context.route("**/v1/session", (route) =>
     route.fulfill({
       json: { profile: { subject: "app-fixture", displayName: "You" } },
@@ -84,40 +85,23 @@ async function prepare(context: BrowserContext) {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === "GET" && path === "/v1/artifacts") {
-      state.reads++;
       return route.fulfill(
         state.failList
           ? { status: 503, json: {} }
           : { json: { artifacts: apps } },
       );
     }
-    if (
-      request.method() === "POST" &&
-      path === `/v1/artifacts/${planner.id}/stop`
-    ) {
-      planner.status = "stopped";
-      return route.fulfill({ status: 204 });
+    state.requests.push(`${request.method()} ${path}`);
+    for (const action of ["start", "stop"]) {
+      if (
+        request.method() === "POST" &&
+        path === `/v1/artifacts/${planner.id}/${action}`
+      ) {
+        planner.status = action === "start" ? "running" : "stopped";
+        return route.fulfill({ status: 204 });
+      }
     }
-    expect(request.method()).toBe("PUT");
-    const body = request.postDataJSON();
-    state.requests.push({
-      path,
-      body,
-      origin: (await request.headerValue("origin")) ?? "",
-    });
-    await state.hold;
-    if (planner.release !== body.release)
-      return route.fulfill({
-        status: 409,
-        json: { code: "THREAD_RESET_REQUEST_CHANGED" },
-      });
-    if (state.changeFailure)
-      return route.fulfill({
-        status: state.changeFailure,
-        json: { message: "Internal fixture detail" },
-      });
-    planner.threadResetPermission = body.allowed ? "allowed" : "pending";
-    return route.fulfill({ status: 204 });
+    return route.fulfill({ status: 404, json: {} });
   });
   return state;
 }
@@ -136,177 +120,172 @@ async function capture(page: Page, info: TestInfo, name: string) {
   ).toBe(true);
 }
 
-test("a requested reset needs confirmation, can be revoked while stopped, and never opens the app", async ({
+test("the capability explains repeated resets without a grant action or opening the app", async ({
   page,
   context,
 }, info) => {
-  const state = await prepare(context);
-  const { planner } = state;
+  const { planner, requests } = await prepare(context);
   let opened = 0;
   page.on("popup", () => opened++);
   await page.goto("/apps");
   const card = page.getByRole("article", { name: planner.title });
-  const allow = card.getByRole("button", {
-    name: "Allow Daily Planner to reset teammate threads",
-  });
-  const revoke = card.getByRole("button", {
-    name: "Revoke permission for Daily Planner to reset teammate threads",
-  });
-  const dialog = page.getByRole("alertdialog");
-  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const group = card.getByRole("group", { name: "App capabilities" });
+  const icon = group.getByRole("img", { name: "Reset teammate threads" });
+  await expect(icon).toBeVisible();
   await expect(
-    page.getByText("Reset teammate threads", { exact: true }),
+    group.getByRole("img", { name: "Everything API" }),
+  ).toBeVisible();
+  await expect(group.getByRole("img", { name: "Database" })).toBeVisible();
+  // Neither a public API-only app nor a static site has reset access.
+  await expect(
+    page.getByRole("img", { name: "Reset teammate threads" }),
   ).toHaveCount(1);
-  await expect(card.getByRole("status")).toHaveText("Pending");
-  // The phone viewport includes a fixed header and bottom navigation.
-  await card.scrollIntoViewIfNeeded();
-  await expect(allow).toBeInViewport({ ratio: 1 });
-  const layout = await card.boundingBox();
-  await capture(page, info, "pending");
-  await allow.focus();
-  await page.keyboard.press("Enter");
-  await expect(dialog).toHaveAccessibleName("Allow thread resets?");
-  await expect(dialog).toContainText(
-    "“Daily Planner” (/daily-plan, release 3)",
-  );
-  await expect(dialog).toContainText(
-    "main chat history and model context of any of your teammates",
-  );
-  await expect(dialog).toContainText("repeatedly");
-  await expect(dialog).toContainText("interface or API");
-  await expect(cancel).toBeFocused();
-  await capture(page, info, "allow");
-  await page.keyboard.press("Escape");
-  await expect(allow).toBeFocused();
-  expect(state.requests).toEqual([]);
-  await allow.click();
-  let finish!: () => void;
-  state.hold = new Promise((resolve) => {
-    finish = resolve;
-  });
-  const reads = state.reads;
-  await dialog.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(
-    dialog.getByRole("button", { name: "Allowing…" }),
-  ).toBeDisabled();
-  await expect(cancel).toBeDisabled();
+    card.getByRole("button", { name: /allow|approve|revoke|reset/i }),
+  ).toHaveCount(0);
+  await expect(card).not.toContainText(/pending|allowed|approval/i);
+  await card.scrollIntoViewIfNeeded();
+  await capture(page, info, "capabilities");
+  if (info.project.name === "phone") await icon.tap();
+  else await icon.hover();
+  const tooltip = card.getByRole("tooltip");
+  await expect(tooltip).toContainText(
+    "repeatedly clear the main chat history and model context of any of your teammates",
+  );
+  await expect(tooltip).toContainText(
+    "The app decides whether to ask for confirmation each time.",
+  );
+  await expect(tooltip).toBeInViewport({ ratio: 1 });
+  await capture(page, info, "tooltip");
+  await page.mouse.move(0, 0);
+  await icon.focus();
+  await expect(icon).toHaveAccessibleDescription(
+    /repeatedly clear.*confirmation/,
+  );
   await page.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
-  expect(planner.threadResetPermission).toBe("pending");
-  finish();
-  await expect(revoke).toBeFocused();
-  await expect(card.getByRole("status")).toHaveText("Allowed");
-  expect(state.reads).toBeGreaterThan(reads);
-  expect((await card.boundingBox())!.height).toBe(layout!.height);
-  await capture(page, info, "allowed");
+  await expect(tooltip).toHaveCount(0);
+  await expect(icon).toBeFocused();
 
-  // An existing public-link action warns about the added consequence without changing access.
   await card
     .getByRole("button", { name: "Private: change who can open Daily Planner" })
     .click();
   await expect(page.getByRole("dialog")).toContainText("visitors could clear");
   await page.getByRole("button", { name: "Cancel" }).click();
+  expect(requests).toEqual([]);
   await card.getByRole("button", { name: "Stop Daily Planner" }).click();
   await expect(card.getByText("Stopped", { exact: true })).toBeVisible();
-  await expect(revoke).toBeEnabled();
-  await revoke.click();
-  await expect(dialog).toHaveAccessibleName("Revoke thread resets?");
-  await expect(dialog).toContainText(
-    "“Daily Planner” (/daily-plan, release 3)",
-  );
-  await expect(dialog).toContainText("won’t restore earlier chats");
-  await expect(cancel).toBeFocused();
-  await capture(page, info, "revoke");
-  await dialog.getByRole("button", { name: "Revoke", exact: true }).click();
-  await expect(allow).toBeFocused();
-  await expect(card.getByRole("status")).toHaveText("Pending");
-  await card.scrollIntoViewIfNeeded();
-  await capture(page, info, "revoked");
+  await expect(icon).toBeVisible();
+  await card.getByRole("button", { name: "Start Daily Planner" }).click();
+  await expect(card.getByText("Running", { exact: true })).toBeVisible();
+  await expect(icon).toBeVisible();
   expect(opened).toBe(0);
-  expect(state.requests).toEqual(
-    [true, false].map((allowed) => ({
-      path: `/v1/artifacts/${planner.id}/thread-reset`,
-      body: { release: 3, allowed },
-      origin: new URL(page.url()).origin,
-    })),
+  expect(requests).toEqual(
+    ["stop", "start"].map(
+      (action) => `POST /v1/artifacts/${planner.id}/${action}`,
+    ),
   );
 });
 
-test("a stale decision cannot approve a new release, even if Apps refreshes the open dialog", async ({
+test("the reset filter works alone and with other filters as releases change", async ({
   page,
   context,
 }, info) => {
-  const state = await prepare(context);
-  state.planner.visibility = "public";
+  const { planner, requests } = await prepare(context);
   await page.goto("/apps");
-  const trigger = page.getByRole("button", {
-    name: "Allow Daily Planner to reset teammate threads",
-  });
-  const dialog = page.getByRole("alertdialog");
-  const submit = dialog.getByRole("button", { name: "Allow", exact: true });
-  await trigger.click();
-  await expect(dialog).toContainText("public link");
-  state.planner.release = 4;
-  await submit.click();
-  await expect(dialog.getByRole("alert")).toContainText("request changed");
-  await expect(submit).toBeDisabled();
-  await expect(dialog).toContainText("release 3");
-  await capture(page, info, "conflict");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await trigger.click();
-  await expect(dialog).toContainText("release 4");
-  state.planner.release = 5;
-  state.planner.capabilities = ["everything-api"];
-  state.planner.threadResetPermission = undefined;
-  await expect(submit).toBeDisabled({ timeout: 12_000 });
-  await expect(dialog.getByRole("alert")).toContainText("request changed");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(trigger).toHaveCount(0);
+  const cards = page.getByRole("article");
+  const filter = page.getByRole("button", { name: "Filter by capabilities" });
+  const option = page.getByRole("menuitemcheckbox", { name: "Thread resets" });
+  await expect(cards).toHaveCount(3);
+  await filter.click();
+  await option.click();
+  await expect(option).toBeChecked();
+  // Chromium rounds a fully visible item to 0.99999934 at phone scale. Check
+  // all four edges as well, so a clipped option still fails the test.
+  await expect(option).toBeInViewport({ ratio: 0.99999 });
+  expect(
+    await option.evaluate((item) => {
+      const { top, left, bottom, right } = item.getBoundingClientRect();
+      return (
+        top >= 0 && left >= 0 && bottom <= innerHeight && right <= innerWidth
+      );
+    }),
+  ).toBe(true);
+  await capture(page, info, "filter");
+  await page.keyboard.press("Escape");
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveText("Thread resets");
+  await expect(cards.getByRole("heading")).toHaveText([planner.title]);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(cards).toHaveCount(3);
+  await expect(filter).toHaveText("All capabilities");
+
+  await filter.click();
+  for (const name of ["DB", "API", "Thread resets"])
+    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(cards.getByRole("heading")).toHaveText([planner.title]);
+  planner.release++;
+  planner.capabilities = ["everything-api"];
   await expect(
-    page.getByText("Reset teammate threads", { exact: true }),
+    page.getByRole("heading", { name: "No matching apps" }),
+  ).toBeVisible({ timeout: 12_000 });
+  await page.getByRole("button", { name: "Reset search and filters" }).click();
+  await expect(cards).toHaveCount(3);
+  await expect(
+    page.getByRole("img", { name: "Reset teammate threads" }),
   ).toHaveCount(0);
-  expect(state.requests.map(({ body }) => body)).toEqual([
-    { release: 3, allowed: true },
-  ]);
+  await page
+    .getByRole("button", { name: "Private: change who can open Daily Planner" })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog")).not.toContainText("thread resets");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  planner.release++;
+  planner.capabilities = ["everything-api", "teammate-thread-reset"];
+  await expect(
+    page.getByRole("img", { name: "Reset teammate threads" }),
+  ).toBeVisible({ timeout: 12_000 });
+  expect(requests).toEqual([]);
 });
 
-test("a failed permission request keeps the server decision and controls wait for a fresh list", async ({
+test("a failed refresh leaves the last known capabilities until a new list arrives", async ({
   page,
   context,
 }) => {
   const state = await prepare(context);
   await page.goto("/apps");
-  const card = page.getByRole("article", { name: "Daily Planner" });
-  const trigger = card.getByRole("button", { name: /^Allow / });
-  const dialog = page.getByRole("alertdialog");
-  // Neither an unavailable server nor an unexpected JSON response acknowledges a change.
-  for (const status of [503, 200] as const) {
-    state.changeFailure = status;
-    await trigger.click();
-    await dialog.getByRole("button", { name: "Allow", exact: true }).click();
-    await expect(dialog.getByRole("alert")).toContainText("couldn’t confirm");
-    await expect(dialog).not.toContainText("Internal fixture detail");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(card.getByRole("status")).toHaveText("Pending");
-  }
+  const card = page.getByRole("article", { name: state.planner.title });
+  const icon = card.getByRole("img", { name: "Reset teammate threads" });
+  await expect(icon).toBeVisible();
   state.failList = true;
-  await expect(trigger).toBeDisabled({ timeout: 12_000 });
-  state.planner.threadResetPermission = "allowed";
+  await expect(
+    card.getByRole("button", { name: "Stop Daily Planner" }),
+  ).toBeDisabled({ timeout: 12_000 });
+  await expect(icon).toBeVisible();
+  state.planner.release++;
+  state.planner.capabilities = [];
   state.failList = false;
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(card.getByRole("status")).toHaveText("Allowed");
-  await expect(card.getByRole("button", { name: /^Revoke / })).toBeEnabled();
-  expect(state.requests).toHaveLength(2);
+  await expect(icon).toHaveCount(0);
+  await expect(card.getByRole("img", { name: "Everything API" })).toHaveCount(
+    0,
+  );
+  await expect(
+    card.getByRole("button", { name: "Stop Daily Planner" }),
+  ).toBeEnabled();
+  expect(state.requests).toEqual([]);
 });
 
-test("long names and slugs stay readable and the confirmation remains reachable on small screens", async ({
+test("long names and capability icons fit on narrow screens", async ({
   page,
   context,
-}) => {
+}, info) => {
   const { planner, requests } = await prepare(context);
   planner.title = "Plan".repeat(30);
   planner.slug = "p".repeat(63);
-  planner.status = "stopped";
+  planner.createdBy.name = "Teammate".repeat(12);
+  planner.capabilities.push("api-key");
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/apps");
   const card = page.getByRole("article", { name: planner.title });
@@ -316,24 +295,9 @@ test("long names and slugs stay readable and the confirmation remains reachable 
       (element) => element.scrollWidth <= element.clientWidth,
     ),
   ).toBe(true);
-  await card.getByRole("button", { name: /^Allow / }).click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText(planner.title);
-  await expect(dialog).toContainText("/" + planner.slug);
-  for (const size of [
-    { width: 320, height: 640 },
-    { width: 640, height: 320 },
-  ]) {
-    await page.setViewportSize(size);
-    expect(
-      await dialog.evaluate(
-        (element) => element.scrollWidth <= element.clientWidth,
-      ),
-    ).toBe(true);
-    const button = dialog.getByRole("button", { name: "Allow", exact: true });
-    await button.scrollIntoViewIfNeeded();
-    await expect(button).toBeInViewport({ ratio: 1 });
-  }
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const icon = card.getByRole("img", { name: "Reset teammate threads" });
+  await icon.focus();
+  await expect(card.getByRole("tooltip")).toBeInViewport({ ratio: 1 });
+  await capture(page, info, "narrow");
   expect(requests).toEqual([]);
 });

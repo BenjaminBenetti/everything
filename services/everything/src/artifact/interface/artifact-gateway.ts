@@ -17,7 +17,6 @@ import type {
   DeployInput,
   PublishRevisionInput,
   StartBuildInput,
-  ThreadResetPermissionInput,
   UpdateArtifactInput,
 } from "@everything/artifact-contracts";
 import type { AppBackendClient } from "@everything/artifact-contracts/everything-api";
@@ -169,14 +168,8 @@ export interface ArtifactVisibilityGateway {
   ): Promise<ArtifactDetails>;
 }
 
-/** Only the owner's browser decision and the reset guard use these operations, never teammate tools. */
+/** Only the guard for the main thread reset endpoint needs this check. */
 export interface ThreadResetGateway {
-  /** Change the permission for the deployment the owner reviewed. */
-  setThreadResetPermission(
-    actor: ArtifactActor,
-    id: string,
-    input: ThreadResetPermissionInput,
-  ): Promise<void>;
   /** Check a verified app backend at the time of a reset. */
   threadResetAllowed(
     ownerId: string,

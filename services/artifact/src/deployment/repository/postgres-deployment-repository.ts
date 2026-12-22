@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { In, type DataSource } from "typeorm";
+import { hasThreadResetCapability } from "@everything/artifact-contracts";
 import { BaseRepository } from "@everything/persistence/repository";
 import type { WithinArtifactScope } from "../../artifact/interface/artifact-repository.js";
 import type { DeploymentRepository } from "../interface/deployment-repository.js";
-import type {
-  Deployment,
-  DeploymentRecord,
-  NewDeployment,
+import {
+  effectiveDeploymentCapabilities,
+  type Deployment,
+  type DeploymentRecord,
+  type NewDeployment,
 } from "../model/deployment.js";
 import { DeploymentEntity } from "../schema/deployment-entity.js";
 
@@ -53,26 +55,13 @@ export class PostgresDeploymentRepository
         ...deployment,
         env: { ...env },
         capabilities: [...capabilities],
-        threadResetAllowed: false,
+        threadResetAllowed: hasThreadResetCapability(capabilities),
         id: randomUUID(),
         authorId: author.id,
         authorName: author.name,
       }),
     );
     return this.toEntity(record);
-  }
-
-  /** A separate, scoped update keeps stale metadata and deployment settings out of the decision. */
-  async setThreadResetAllowed(
-    scope: WithinArtifactScope,
-    release: number,
-    allowed: boolean,
-  ): Promise<boolean> {
-    const result = await this.orm.update(
-      { ...this.scopeWhere(scope), release },
-      { threadResetAllowed: allowed },
-    );
-    return result.affected === 1;
   }
 
   /** Keep the newest deployments and the protected release, deleting the rest. */
@@ -110,12 +99,21 @@ export class PostgresDeploymentRepository
     return { ownerId, artifactId };
   }
 
-  /** Rebuild the author from its flattened columns. */
+  /** Expose only effective capabilities to readers, including the next deployment. */
   protected toEntity({
     authorId,
     authorName,
+    capabilities,
+    threadResetAllowed,
     ...record
   }: DeploymentRecord): Deployment {
-    return { ...record, author: { id: authorId, name: authorName } };
+    return {
+      ...record,
+      author: { id: authorId, name: authorName },
+      capabilities: effectiveDeploymentCapabilities(
+        capabilities,
+        threadResetAllowed,
+      ),
+    };
   }
 }

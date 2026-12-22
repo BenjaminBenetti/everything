@@ -80,15 +80,3 @@ export class AppActionConflictError extends ApplicationError {
     );
   }
 }
-
-/** The app no longer has the permission request the owner saw. */
-export class ThreadResetRequestChangedError extends ApplicationError {
-  /** A newer deployment always needs its own decision. */
-  constructor() {
-    super(
-      409,
-      "THREAD_RESET_REQUEST_CHANGED",
-      "This app’s request changed. Review the current release in Apps.",
-    );
-  }
-}

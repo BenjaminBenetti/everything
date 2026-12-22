@@ -146,18 +146,29 @@ test("the production API reflects valid complete schemas, protects the document,
   ).content!["application/json"]!.schema as OpenAPIV3.SchemaObject;
   assert.match(JSON.stringify(listed), /"api-key"/);
   assert.match(JSON.stringify(listed), /"teammate-thread-reset"/);
-  assert.match(JSON.stringify(listed), /threadResetPermission/);
-  const decision = full.paths["/v1/artifacts/{appId}/thread-reset"]!.put!;
-  assert.deepEqual(decision.security, [{ browserSession: [] }]);
-  assert.match(decision.description!, /Bearer tokens cannot/);
-  assert.match(decision.description!, /revoke/i);
-  assert.deepEqual(Object.keys(decision.responses).sort(), ["204", "default"]);
+  assert.doesNotMatch(
+    JSON.stringify(listed),
+    /threadResetPermission|threadResetAllowed/,
+  );
+  assert.equal(full.paths["/v1/artifacts/{appId}/thread-reset"], undefined);
+  assert.match(
+    full.info.description!,
+    /teammate-thread-reset alongside everything-api/,
+  );
+  assert.doesNotMatch(full.info.description!, /approv/i);
   const reset = full.paths["/v1/agents/{agentId}/messages/reset"]!.post!;
   assert.deepEqual(reset.security, [
     { browserSession: [] },
     { bearerAuth: [] },
   ]);
-  assert.match(reset.description!, /teammate-thread-reset.*owner approval/);
+  assert.match(reset.description!, /everything-api and teammate-thread-reset/);
+  assert.match(reset.description!, /repeatedly.*app controls confirmation/);
+  assert.doesNotMatch(reset.description!, /approv/i);
+  const resetBody = (reset.requestBody as OpenAPIV3.RequestBodyObject).content[
+    "application/json"
+  ]!.schema as OpenAPIV3.SchemaObject;
+  assert.deepEqual(resetBody.required, ["lastMessageId"]);
+  assert.equal(resetBody.additionalProperties, false);
   assert.match(reset.description!, /lastMessageId.*409/);
   assert.match(reset.description!, /APP_THREAD_RESET_FORBIDDEN/);
   assert.doesNotMatch(JSON.stringify(listed), /apiKey/);

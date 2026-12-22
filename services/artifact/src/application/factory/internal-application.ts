@@ -68,7 +68,7 @@ export interface InternalDependencies {
   readonly artifacts: ArtifactService;
   readonly lifecycle: ArtifactLifecycleService;
   readonly visibility: ArtifactVisibilityService;
-  readonly threadReset: Pick<ThreadResetPermission, "change" | "allowed">;
+  readonly threadReset: Pick<ThreadResetPermission, "allowed">;
   readonly revisions: RevisionService;
   readonly builds: BuildService;
   readonly deployments: DeploymentService;
