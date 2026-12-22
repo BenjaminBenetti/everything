@@ -83,6 +83,8 @@ export const reservedEnvironmentNames = [
 
 /** Only these services provision credentials for an app's backend. */
 const provisionedCapabilities = ["everything-api", "api-key"] as const;
+
+/** A capability backed by a service provider and an app-owned Secret. */
 export type ProvisionedCapability = (typeof provisionedCapabilities)[number];
 
 /** A deployment can request permission to reset threads. Only the owner can approve it. */

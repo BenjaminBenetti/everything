@@ -1,13 +1,13 @@
 import type { AppCredentialView } from "../../credential/service/app-credentials.js";
-import { requestsThreadReset } from "@everything/artifact-contracts";
-import type {
-  ArtifactBuild,
-  ArtifactDeployment,
-  ArtifactDetails,
-  ArtifactRevision,
-  ArtifactRuntime,
-  ArtifactStatus,
-  ArtifactSummary,
+import {
+  requestsThreadReset,
+  type ArtifactBuild,
+  type ArtifactDeployment,
+  type ArtifactDetails,
+  type ArtifactRevision,
+  type ArtifactRuntime,
+  type ArtifactStatus,
+  type ArtifactSummary,
 } from "@everything/artifact-contracts";
 import type { Deployment } from "../../deployment/model/deployment.js";
 import type { Artifact } from "../model/artifact.js";
@@ -64,6 +64,13 @@ export function representSummary(
     | undefined,
   credentials: AppCredentialView | undefined,
 ): ArtifactSummary {
+  // A stale or absent deployment cannot advertise an owner's approval on a different release.
+  const requested =
+    artifact.kind === "dynamic" &&
+    deployment &&
+    deployment.release === artifact.liveDeployment &&
+    deployment.release === artifact.release &&
+    requestsThreadReset(deployment.capabilities);
   return {
     id: artifact.id,
     slug: artifact.slug,
@@ -72,11 +79,7 @@ export function representSummary(
     description: artifact.description,
     database: deployment?.database ?? false,
     capabilities: deployment?.capabilities ?? [],
-    ...(artifact.kind === "dynamic" &&
-    deployment &&
-    deployment.release === artifact.liveDeployment &&
-    deployment.release === artifact.release &&
-    requestsThreadReset(deployment.capabilities)
+    ...(requested
       ? {
           threadResetPermission:
             deployment.threadResetAllowed === true ? "allowed" : "pending",

@@ -89,6 +89,8 @@ export const permissionParams = Type.Object(
   { ownerId, artifactId: Type.String({ format: "uuid" }) },
   { additionalProperties: false },
 );
+
+/** Validated owner and immutable app identifier. */
 export type PermissionParams = Static<typeof permissionParams>;
 
 /** The owner can decide only for the release shown in Apps. */
@@ -96,6 +98,8 @@ export const threadResetPermissionBody = Type.Object(
   { release: Type.Integer({ minimum: 1 }), allowed: Type.Boolean() },
   { additionalProperties: false },
 );
+
+/** Validated decision for one deployment. */
 export type ThreadResetPermissionBody = Static<
   typeof threadResetPermissionBody
 >;
@@ -109,6 +113,8 @@ export const threadResetClientBody = Type.Object(
   },
   { additionalProperties: false },
 );
+
+/** Validated identity fields for a fresh permission check. */
 export type ThreadResetClientBody = Static<typeof threadResetClientBody>;
 
 /** Query choosing which source to check out. */
