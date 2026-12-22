@@ -111,7 +111,7 @@ export class HttpArtifactLibrary implements ArtifactLibrary {
     id: string,
     input: ThreadResetPermissionInput,
   ): Promise<void> {
-    await this.transport.request(
+    const acknowledgement = await this.transport.request(
       `/v1/artifacts/${encodeURIComponent(id)}/thread-reset`,
       {
         method: "PUT",
@@ -121,6 +121,9 @@ export class HttpArtifactLibrary implements ArtifactLibrary {
         }),
       },
     );
+    // Only the documented empty 204 response confirms the change for the reviewed release.
+    if (acknowledgement !== undefined)
+      throw new Error("Couldn’t confirm the app’s permission.");
   }
 
   /** Permanently remove a stopped or unpublished app. */

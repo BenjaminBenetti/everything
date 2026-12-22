@@ -99,6 +99,7 @@ export function threadResetPermission(
 ): ArtifactSummary["threadResetPermission"] {
   if (
     app.kind !== "dynamic" ||
+    !Number.isSafeInteger(app.release) ||
     app.release < 1 ||
     app.status === "unpublished" ||
     !requestsThreadReset(app.capabilities)

@@ -192,7 +192,8 @@ test("only requesting dynamic releases show reset decisions and only approvals a
       permission === "allowed",
     );
     assert.equal(threadResetPermission({ ...item, kind: "static" }), undefined);
-    assert.equal(threadResetPermission({ ...item, release: 0 }), undefined);
+    for (const release of [0, -1, 1.5, Number.NaN])
+      assert.equal(threadResetPermission({ ...item, release }), undefined);
     assert.equal(
       threadResetPermission({ ...item, status: "unpublished" }),
       undefined,

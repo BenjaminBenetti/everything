@@ -60,7 +60,7 @@ async function prepare(context: BrowserContext) {
     requests: [] as { path: string; body: unknown; origin: string }[],
     reads: 0,
     failList: false,
-    failChange: false,
+    changeFailure: undefined as 200 | 503 | undefined,
     hold: undefined as Promise<void> | undefined,
   };
   await context.route("**/v1/session", (route) =>
@@ -111,9 +111,9 @@ async function prepare(context: BrowserContext) {
         status: 409,
         json: { code: "THREAD_RESET_REQUEST_CHANGED" },
       });
-    if (state.failChange)
+    if (state.changeFailure)
       return route.fulfill({
-        status: 503,
+        status: state.changeFailure,
         json: { message: "Internal fixture detail" },
       });
     planner.threadResetPermission = body.allowed ? "allowed" : "pending";
@@ -275,17 +275,20 @@ test("a failed permission request keeps the server decision and controls wait fo
   context,
 }) => {
   const state = await prepare(context);
-  state.failChange = true;
   await page.goto("/apps");
   const card = page.getByRole("article", { name: "Daily Planner" });
   const trigger = card.getByRole("button", { name: /^Allow / });
-  await trigger.click();
   const dialog = page.getByRole("alertdialog");
-  await dialog.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("couldn’t confirm");
-  await expect(dialog).not.toContainText("Internal fixture detail");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(card.getByRole("status")).toHaveText("Pending");
+  // Neither an unavailable server nor an unexpected JSON response acknowledges a change.
+  for (const status of [503, 200] as const) {
+    state.changeFailure = status;
+    await trigger.click();
+    await dialog.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText("couldn’t confirm");
+    await expect(dialog).not.toContainText("Internal fixture detail");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(card.getByRole("status")).toHaveText("Pending");
+  }
   state.failList = true;
   await expect(trigger).toBeDisabled({ timeout: 12_000 });
   state.planner.threadResetPermission = "allowed";
@@ -293,7 +296,7 @@ test("a failed permission request keeps the server decision and controls wait fo
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(card.getByRole("status")).toHaveText("Allowed");
   await expect(card.getByRole("button", { name: /^Revoke / })).toBeEnabled();
-  expect(state.requests).toHaveLength(1);
+  expect(state.requests).toHaveLength(2);
 });
 
 test("long names and slugs stay readable and the confirmation remains reachable on small screens", async ({
