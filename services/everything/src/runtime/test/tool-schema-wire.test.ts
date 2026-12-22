@@ -287,9 +287,10 @@ test("ChatGPT tools say strict: false and keep their declared required fields, w
     }
 });
 
-test("deploy_app sends optional CPU and memory counts unchanged and get_app returns effective settings", async (context) => {
+test("deploy_app sends resources and capability requests unchanged and get_app reports the owner's decision", async (context) => {
   const requests: unknown[] = [];
   const deployment = {
+    capabilities: ["api-key", "everything-api", "teammate-thread-reset"],
     memoryRequestMi: 192,
     memoryLimitMi: 1536,
     cpuRequestMilli: 275,
@@ -304,7 +305,10 @@ test("deploy_app sends optional CPU and memory counts unchanged and get_app retu
     { token: async () => "test" },
     async (url, init) => {
       requests.push([String(url), init?.body && JSON.parse(String(init.body))]);
-      return Response.json({ deployment });
+      return Response.json({
+        deployment,
+        threadResetPermission: init?.method === "POST" ? "pending" : "allowed",
+      });
     },
   );
   const workbench = new ArtifactWorkbench(gateway, noCredentialGrants);
@@ -317,6 +321,12 @@ test("deploy_app sends optional CPU and memory counts unchanged and get_app retu
   ];
   const calls = [
     ...valid,
+    ...[
+      null,
+      "everything-api",
+      ["teammate-thread-reset"],
+      ["everything-api", "everything-api"],
+    ].map((capabilities) => ({ name: "deploy_app", input: { capabilities } })),
     ...["192", true, null, 1.5, 0, artifactLimits.memoryMi + 1].map(
       (memoryRequestMi) => ({
         name: "deploy_app",
@@ -368,11 +378,15 @@ test("deploy_app sends optional CPU and memory counts unchanged and get_app retu
     const output = (bodies[1]!.input as Record<string, unknown>[]).find(
       (item) => item.type === "function_call_output",
     );
-    if (index < valid.length)
-      assert.deepEqual(
-        JSON.parse(String(output?.output)).deployment,
-        deployment,
+    if (index < valid.length) {
+      const app = JSON.parse(String(output?.output));
+      assert.deepEqual(app.deployment, deployment);
+      assert.equal(
+        app.threadResetPermission,
+        name === "deploy_app" ? "pending" : "allowed",
       );
+    } else if ("capabilities" in input)
+      assert.match(String(output?.output), /capabilit|teammate-thread-reset/);
     else if ("memoryRequestMi" in input)
       assert.match(String(output?.output), /memoryRequestMi.*MiB/);
     else
