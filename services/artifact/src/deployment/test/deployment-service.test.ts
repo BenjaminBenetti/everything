@@ -1,7 +1,7 @@
 import { ArtifactLifecycleService } from "../../artifact/service/artifact-lifecycle-service.js";
 import { ThreadResetPermission } from "../../artifact/service/thread-reset-permission.js";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { artifactLimits } from "@everything/artifact-contracts";
 import { errorHandler } from "@everything/errors/fastify";
 import Fastify from "fastify";
@@ -218,7 +218,8 @@ test("queued CPU changes check the new live request under the app lock", async (
   assert.equal(deployments.records.length, 1);
 });
 
-test("the deployment API rejects malformed resources and returns effective numbers on every release", async (t) => {
+/** Exercise the real deployment schema and service together, including the app details response. */
+async function deploymentApi(t: TestContext) {
   const { service, artifacts, deployments, reconciled } = await fixture();
   const api = Fastify({ ajv: strictRequestValidation });
   t.after(() => api.close());
@@ -250,6 +251,32 @@ test("the deployment API rejects malformed resources and returns effective numbe
         "x-everything-actor-name": ada.name,
       },
     });
+  return { deploy, deployments, reconciled };
+}
+
+test("a teammate can request thread resets in a deployment but cannot supply the owner's approval", async (t) => {
+  const { deploy, deployments, reconciled } = await deploymentApi(t);
+  const capabilities = ["everything-api", "api-key", "teammate-thread-reset"];
+  for (const injected of [
+    { allowed: true },
+    { threadResetAllowed: true },
+    { threadResetPermission: "allowed" },
+  ])
+    assert.equal((await deploy({ capabilities, ...injected })).statusCode, 400);
+  assert.equal(deployments.records.length, 0);
+  assert.equal(reconciled.length, 0);
+  const response = await deploy({ capabilities });
+  assert.equal(response.statusCode, 200);
+  const app = response.json();
+  assert.deepEqual(app.capabilities, capabilities);
+  assert.deepEqual(app.deployment.capabilities, capabilities);
+  assert.equal(app.threadResetPermission, "pending");
+  assert.equal("threadResetAllowed" in app.deployment, false);
+  assert.equal(deployments.records[0]?.threadResetAllowed, false);
+});
+
+test("the deployment API rejects malformed resources and returns effective numbers on every release", async (t) => {
+  const { deploy, deployments, reconciled } = await deploymentApi(t);
   for (const [field, maximum, code] of resourceFields) {
     for (const value of [
       "256",
