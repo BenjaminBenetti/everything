@@ -21,6 +21,7 @@ import type {
   MissingContent,
   PublishRevisionInput,
   StartBuildInput,
+  ThreadResetPermissionInput,
   UpdateArtifactInput,
 } from "@everything/artifact-contracts";
 import type {
@@ -33,6 +34,7 @@ import type {
 } from "@everything/artifact-contracts/credential";
 import type { AccessTokenSource } from "@everything/security/client-credentials";
 import type {
+  AppBackendClient,
   AppClientIdentity,
   AppClientResolution,
 } from "@everything/artifact-contracts/everything-api";
@@ -45,6 +47,7 @@ import type {
   LogChoice,
   SourceChoice,
   TeammateArtifactView,
+  ThreadResetGateway,
 } from "../interface/artifact-gateway.js";
 
 /** Where Everything reaches the artifact service, and where teammate pods reach its two hosts. */
@@ -75,7 +78,11 @@ const transferTimeoutMs = 5 * 60_000;
 
 /** Calls the artifact service's internal API with a service-account token. */
 export class HttpArtifactGateway
-  implements ArtifactGateway, CredentialGateway, ArtifactVisibilityGateway
+  implements
+    ArtifactGateway,
+    CredentialGateway,
+    ArtifactVisibilityGateway,
+    ThreadResetGateway
 {
   // ===========================================
   // Construction
@@ -405,6 +412,51 @@ export class HttpArtifactGateway
       "/internal/v1/credentials",
     );
     return [...result.credentials];
+  }
+
+  // ===========================================
+  // Thread reset permission
+  // ===========================================
+
+  /** Pass only the authenticated owner's decision for the reviewed release. */
+  async setThreadResetPermission(
+    actor: ArtifactActor,
+    id: string,
+    input: ThreadResetPermissionInput,
+  ): Promise<void> {
+    const response = await this.send(
+      `${this.artifact(actor.ownerId, id)}/thread-reset`,
+      {
+        method: "PUT",
+        actor,
+        json: { release: input.release, allowed: input.allowed },
+      },
+    );
+    if (response.status !== 204)
+      throw new Error("Unexpected permission response");
+  }
+
+  /** Ask with verified client facts and our own service credential. Never send the app token or target. */
+  async threadResetAllowed(
+    ownerId: string,
+    id: string,
+    client: AppBackendClient,
+  ): Promise<boolean> {
+    const response = await this.send(
+      `${this.artifact(ownerId, id)}/thread-reset/check`,
+      {
+        method: "POST",
+        json: {
+          kind: client.kind,
+          subject: client.subject,
+          issuedAt: client.issuedAt,
+        },
+        timeoutMs: resolutionTimeoutMs,
+      },
+    );
+    if (response.status !== 200) return false;
+    const result = (await response.json()) as { allowed?: unknown } | null;
+    return result?.allowed === true && Object.keys(result).length === 1;
   }
 
   // ===========================================

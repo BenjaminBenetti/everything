@@ -4,17 +4,21 @@ import type {
   ArtifactView,
   ArtifactViewInput,
   ArtifactVisibility,
+  ThreadResetPermissionInput,
 } from "@everything/artifact-contracts";
+import type { AppBackendClient } from "@everything/artifact-contracts/everything-api";
 import {
   AppApiKeyUnavailableError,
   ArtifactNotFoundError,
   ArtifactRequestFailure,
   ArtifactServiceUnavailableError,
   AppActionConflictError,
+  ThreadResetRequestChangedError,
 } from "../error/artifact-errors.js";
 import type {
   ArtifactGateway,
   ArtifactVisibilityGateway,
+  ThreadResetGateway,
 } from "../interface/artifact-gateway.js";
 import type { ArtifactLibrary } from "../interface/artifact-library.js";
 import type { CredentialGrants } from "../../credential/service/credential-grants.js";
@@ -45,7 +49,8 @@ export class ArtifactLibraryService implements ArtifactLibrary {
       ArtifactGateway,
       "list" | "view" | "start" | "stop" | "delete" | "apiKey"
     > &
-      ArtifactVisibilityGateway,
+      ArtifactVisibilityGateway &
+      ThreadResetGateway,
     private readonly credentials: Pick<CredentialGrants, "named">,
   ) {}
 
@@ -116,6 +121,44 @@ export class ArtifactLibraryService implements ArtifactLibrary {
       });
     } catch (error) {
       throw translate(error);
+    }
+  }
+
+  // ===========================================
+  // Thread resets
+  // ===========================================
+
+  /** Only the verified owner is the actor. A changed release needs a new decision. */
+  async setThreadResetPermission(
+    ownerId: string,
+    id: string,
+    input: ThreadResetPermissionInput,
+  ): Promise<void> {
+    try {
+      await this.gateway.setThreadResetPermission(
+        ownerActor(ownerId),
+        id,
+        input,
+      );
+    } catch (error) {
+      if (error instanceof ArtifactRequestFailure && error.status === 409)
+        throw new ThreadResetRequestChangedError();
+      throw translate(error);
+    }
+  }
+
+  /** Resolve this request afresh. Do not disclose upstream failures or a missing app. */
+  async threadResetAllowed(
+    ownerId: string,
+    id: string,
+    client: AppBackendClient,
+  ): Promise<boolean> {
+    try {
+      return await this.gateway.threadResetAllowed(ownerId, id, client);
+    } catch (error) {
+      if (error instanceof ArtifactRequestFailure && error.status === 404)
+        return false;
+      throw new ArtifactServiceUnavailableError();
     }
   }
 

@@ -6,9 +6,15 @@ import {
   everythingAppClientId,
   everythingAppClientPrefix,
   everythingAppIdOf,
+  type AppBackendClient,
   type AppClientIdentity,
   type AppClientResolution,
 } from "@everything/artifact-contracts/everything-api";
+
+/** The protected API keeps the original service account for operations that recheck app identity. */
+export interface ApiIdentity extends Identity {
+  readonly appClient?: AppBackendClient;
+}
 
 /** Where Everything learns which app and owner a scoped app client acts for: the artifact service. */
 export interface AppClientLookup {
@@ -51,15 +57,32 @@ export function appIdentity(
 export function appClientIdentity(
   lookup: AppClientLookup,
 ): NonNullable<KeycloakTokenConfiguration["resolveIdentity"]> {
-  return async (identity, claims) => {
+  return async (identity, claims): Promise<ApiIdentity> => {
+    // Only the verifier supplies these facts. A token cannot assert a permission or choose a client kind.
+    const backend = (
+      kind: AppBackendClient["kind"],
+      owner: Identity,
+    ): ApiIdentity =>
+      typeof claims.iat === "number" && Number.isSafeInteger(claims.iat)
+        ? {
+            ...owner,
+            appClient: {
+              kind,
+              subject: identity.subject,
+              issuedAt: claims.iat,
+            },
+          }
+        : owner;
     const audiences =
       typeof claims.aud === "string"
         ? [claims.aud]
         : Array.isArray(claims.aud)
           ? (claims.aud as unknown[])
           : [];
-    if (!audiences.includes(everythingAppAudience))
-      return appIdentity(identity, claims);
+    if (!audiences.includes(everythingAppAudience)) {
+      const resolved = appIdentity(identity, claims);
+      return resolved.app ? backend("mapped", resolved) : resolved;
+    }
     const appId = everythingAppIdOf(claims.azp);
     if (
       audiences.length !== 1 ||
@@ -76,6 +99,9 @@ export function appClientIdentity(
     });
     if (!resolved || resolved.appId !== appId || !resolved.ownerId.trim())
       throw new Error("Invalid app identity");
-    return { subject: resolved.ownerId, app: resolved.appId };
+    return backend("scoped", {
+      subject: resolved.ownerId,
+      app: resolved.appId,
+    });
   };
 }

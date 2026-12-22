@@ -33,6 +33,7 @@ import type { AgentModelInfoReader } from "../../agent/interface/agent-model-inf
 import { agentModelInfoController } from "../../agent/controller/agent-model-info-controller.js";
 import type { AgentRemoval } from "../../agent/interface/agent-removal.js";
 import { conversationController } from "../../conversation/controller/conversation-controller.js";
+import { requireMainThreadReset } from "../../conversation/handler/main-thread-reset-access.js";
 import { channelController } from "../../channel/controller/channel-controller.js";
 import type { ChannelOperations } from "../../channel/interface/channel-operations.js";
 import { workspaceImageController } from "../../workspace/controller/workspace-image-controller.js";
@@ -208,7 +209,11 @@ function protectedApi(
   cookie: SessionCookie,
 ): FastifyPluginAsync {
   return async (scope) => {
-    await registerApiDocumentation(scope, dependencies.apiDocumentation);
+    await registerApiDocumentation(
+      scope,
+      dependencies.apiDocumentation,
+      cookie.name,
+    );
     scope.addHook("onRequest", async (request) => {
       cookie.protectMutation(request);
     });
@@ -236,7 +241,7 @@ function protectedApi(
     await providerController(scope, dependencies.providers);
     await providerModelController(scope, dependencies.models);
     await conversationController(scope, dependencies.conversations, (request) =>
-      cookie.requireSignedInUser(request),
+      requireMainThreadReset(request, cookie, dependencies.artifacts),
     );
     const channels = dependencies.channels;
     if (channels)
