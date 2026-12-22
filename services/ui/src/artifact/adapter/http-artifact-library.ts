@@ -4,6 +4,7 @@ import type {
   ArtifactSummary,
   ArtifactView,
   ArtifactVisibility,
+  ThreadResetPermissionInput,
 } from "@everything/artifact-contracts";
 import type {
   AppCredentialList,
@@ -102,6 +103,23 @@ export class HttpArtifactLibrary implements ArtifactLibrary {
     return this.transport.request<ArtifactSummary>(
       `/v1/artifacts/${encodeURIComponent(id)}/visibility`,
       { method: "PUT", body: JSON.stringify({ visibility }) },
+    );
+  }
+
+  /** Send only the reviewed release and the owner's decision, using the same-origin session. */
+  async setThreadResetPermission(
+    id: string,
+    input: ThreadResetPermissionInput,
+  ): Promise<void> {
+    await this.transport.request(
+      `/v1/artifacts/${encodeURIComponent(id)}/thread-reset`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          release: input.release,
+          allowed: input.allowed,
+        }),
+      },
     );
   }
 

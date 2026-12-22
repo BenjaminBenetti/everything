@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ArtifactSummary } from "@everything/artifact-contracts";
 import {
   publicConsequences,
+  threadResetPermission,
   visibilityLabels,
   visibleApps,
 } from "../model/artifact-presentation.js";
@@ -171,4 +172,41 @@ test("making an app public explains link access, acting as the owner, and what c
     JSON.stringify([plain, connected, visibilityLabels]),
     /artifact|agent/i,
   );
+});
+
+test("only requesting dynamic releases show reset decisions and only approvals add a sharing warning", () => {
+  const requested: ArtifactSummary = {
+    ...app("planner", "running", 1),
+    capabilities: ["everything-api", "teammate-thread-reset"],
+  };
+  assert.equal(threadResetPermission(requested), undefined);
+  for (const permission of ["pending", "allowed"] as const) {
+    const item = { ...requested, threadResetPermission: permission };
+    assert.equal(threadResetPermission(item), permission);
+    assert.equal(
+      threadResetPermission({ ...item, status: "stopped" }),
+      permission,
+    );
+    assert.equal(
+      publicConsequences(item).join(" ").includes("thread resets"),
+      permission === "allowed",
+    );
+    assert.equal(threadResetPermission({ ...item, kind: "static" }), undefined);
+    assert.equal(threadResetPermission({ ...item, release: 0 }), undefined);
+    assert.equal(
+      threadResetPermission({ ...item, status: "unpublished" }),
+      undefined,
+    );
+    assert.equal(
+      threadResetPermission({ ...item, capabilities: ["everything-api"] }),
+      undefined,
+    );
+    assert.equal(
+      threadResetPermission({
+        ...item,
+        capabilities: ["teammate-thread-reset"],
+      }),
+      undefined,
+    );
+  }
 });
