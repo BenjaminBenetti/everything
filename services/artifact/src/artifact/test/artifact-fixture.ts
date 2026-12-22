@@ -398,25 +398,11 @@ export class MemoryDeployments implements DeploymentRepository {
     const record: Deployment = {
       ...scope,
       ...deployment,
-      threadResetAllowed: false,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
     };
     this.records.push(record);
     return record;
-  }
-  async setThreadResetAllowed(
-    scope: WithinArtifactScope,
-    release: number,
-    allowed: boolean,
-  ) {
-    const record = await this.findByRelease(scope, release);
-    if (!record) return false;
-    this.records[this.records.indexOf(record)] = {
-      ...record,
-      threadResetAllowed: allowed,
-    };
-    return true;
   }
   async prune(scope: WithinArtifactScope, keep: number, protect: number) {
     const expired = this.records

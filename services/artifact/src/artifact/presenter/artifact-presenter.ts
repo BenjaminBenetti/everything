@@ -1,16 +1,15 @@
 import type { AppCredentialView } from "../../credential/service/app-credentials.js";
-import {
-  requestsThreadReset,
-  type ArtifactBuild,
-  type ArtifactDeployment,
-  type ArtifactDetails,
-  type ArtifactRevision,
-  type ArtifactRuntime,
-  type ArtifactStatus,
-  type ArtifactSummary,
+import type {
+  ArtifactBuild,
+  ArtifactDeployment,
+  ArtifactDetails,
+  ArtifactRevision,
+  ArtifactRuntime,
+  ArtifactStatus,
+  ArtifactSummary,
 } from "@everything/artifact-contracts";
 import type { Deployment } from "../../deployment/model/deployment.js";
-import type { Artifact } from "../model/artifact.js";
+import { currentDeploymentRelease, type Artifact } from "../model/artifact.js";
 
 /** History and runtime shown with an artifact's details. */
 export interface ArtifactHistory {
@@ -57,34 +56,21 @@ export function representSummary(
   observed: ArtifactRuntime | undefined,
   origins: HostOrigins,
   deployment:
-    | Pick<
-        Deployment,
-        "release" | "database" | "capabilities" | "threadResetAllowed"
-      >
-    | undefined,
+    Pick<Deployment, "release" | "database" | "capabilities"> | undefined,
   credentials: AppCredentialView | undefined,
 ): ArtifactSummary {
-  // A stale or absent deployment cannot advertise an owner's approval on a different release.
-  const requested =
-    artifact.kind === "dynamic" &&
-    deployment &&
-    deployment.release === artifact.liveDeployment &&
-    deployment.release === artifact.release &&
-    requestsThreadReset(deployment.capabilities);
+  const current =
+    deployment?.release === currentDeploymentRelease(artifact)
+      ? deployment
+      : undefined;
   return {
     id: artifact.id,
     slug: artifact.slug,
     kind: artifact.kind,
     title: artifact.title,
     description: artifact.description,
-    database: deployment?.database ?? false,
-    capabilities: deployment?.capabilities ?? [],
-    ...(requested
-      ? {
-          threadResetPermission:
-            deployment.threadResetAllowed === true ? "allowed" : "pending",
-        }
-      : {}),
+    database: current?.database ?? false,
+    capabilities: current?.capabilities ?? [],
     credentials:
       artifact.kind === "dynamic" ? (credentials?.credentials ?? []) : [],
     credentialGeneration: credentials?.generation ?? 0,
@@ -108,24 +94,25 @@ export function representDetails(
   origins: HostOrigins,
   credentials: AppCredentialView | undefined,
 ): ArtifactDetails {
-  const deployment: ArtifactDeployment | null = history.deployment
-    ? {
-        release: history.deployment.release,
-        createdAt: history.deployment.createdAt,
-        author: history.deployment.author,
-        build: history.deployment.build,
-        port: history.deployment.port,
-        memoryRequestMi: history.deployment.memoryRequestMi,
-        memoryLimitMi: history.deployment.memoryLimitMi,
-        cpuRequestMilli: history.deployment.cpuRequestMilli,
-        cpuLimitMilli: history.deployment.cpuLimitMilli,
-        env: history.deployment.env,
-        database: history.deployment.database,
-        capabilities: history.deployment.capabilities,
-        diskGi: history.deployment.diskGi,
-        healthPath: history.deployment.healthPath,
-      }
-    : null;
+  const deployment: ArtifactDeployment | null =
+    history.deployment?.release === currentDeploymentRelease(artifact)
+      ? {
+          release: history.deployment.release,
+          createdAt: history.deployment.createdAt,
+          author: history.deployment.author,
+          build: history.deployment.build,
+          port: history.deployment.port,
+          memoryRequestMi: history.deployment.memoryRequestMi,
+          memoryLimitMi: history.deployment.memoryLimitMi,
+          cpuRequestMilli: history.deployment.cpuRequestMilli,
+          cpuLimitMilli: history.deployment.cpuLimitMilli,
+          env: history.deployment.env,
+          database: history.deployment.database,
+          capabilities: history.deployment.capabilities,
+          diskGi: history.deployment.diskGi,
+          healthPath: history.deployment.healthPath,
+        }
+      : null;
   return {
     ...representSummary(
       artifact,

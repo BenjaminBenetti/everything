@@ -66,7 +66,7 @@ test("summaries expose only public capability flags from the owner's current dep
     cpuRequestMilli: 175,
     cpuLimitMilli: 1125,
     database: true,
-    capabilities: ["everything-api"],
+    capabilities: ["everything-api", "teammate-thread-reset"],
     env: { PRIVATE_VALUE: "not-public" },
   });
   await deployments.create(scope, {
@@ -82,7 +82,10 @@ test("summaries expose only public capability flags from the owner's current dep
   const summary = list.find((item) => item.id === app.id)!;
   assert.equal(summary.status, "stopped");
   assert.equal(summary.database, true);
-  assert.deepEqual(summary.capabilities, ["everything-api"]);
+  assert.deepEqual(summary.capabilities, [
+    "everything-api",
+    "teammate-thread-reset",
+  ]);
   assert.equal("threadResetPermission" in summary, false);
   assert.equal("threadResetAllowed" in summary, false);
   assert.deepEqual(summary.createdBy, ada);
@@ -103,6 +106,19 @@ test("summaries expose only public capability flags from the owner's current dep
   assert.equal((await service.details(owner, "draft")).deployment, null);
   assert.equal(details.database, summary.database);
   assert.deepEqual(details.capabilities, summary.capabilities);
+  assert.deepEqual(details.deployment?.capabilities, summary.capabilities);
+  assert.doesNotMatch(
+    JSON.stringify(details),
+    /threadResetPermission|threadResetAllowed|thread_reset_allowed/,
+  );
+
+  await artifacts.update({ ownerId: owner }, app.id, {
+    release: 3,
+    updatedBy: grace,
+  });
+  const stale = await service.details(owner, app.id);
+  assert.deepEqual(stale.capabilities, []);
+  assert.equal(stale.deployment, null);
 
   await artifacts.update({ ownerId: owner }, app.id, {
     liveDeployment: 3,

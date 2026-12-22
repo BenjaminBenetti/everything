@@ -50,23 +50,3 @@ export const appVisibilityBody = Type.Object(
 
 /** Validated choice of who can open an app. */
 export type AppVisibilityBody = Static<typeof appVisibilityBody>;
-
-/** Bind permission changes to the deployment shown to the signed-in owner. */
-export const threadResetPermissionBody = Type.Object(
-  {
-    release: Type.Integer({
-      minimum: 1,
-      description: "Current app release reviewed in Apps.",
-    }),
-    allowed: Type.Boolean({
-      description:
-        "Allow repeated resets for this release, or revoke permission.",
-    }),
-  },
-  { additionalProperties: false },
-);
-
-/** The validated choice for one release. */
-export type ThreadResetPermissionBody = Static<
-  typeof threadResetPermissionBody
->;

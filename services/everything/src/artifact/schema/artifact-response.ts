@@ -20,14 +20,8 @@ export const artifactSummaryResponse = Type.Object({
     Type.Union(artifactCapabilities.map((value) => Type.Literal(value))),
     {
       description:
-        "The current deployment’s requests. teammate-thread-reset also requires owner approval.",
+        "The current deployment’s capabilities. A running backend with everything-api and teammate-thread-reset can repeatedly clear the main chat history and model context of any of your teammates.",
     },
-  ),
-  threadResetPermission: Type.Optional(
-    Type.Union([Type.Literal("pending"), Type.Literal("allowed")], {
-      description:
-        "Shown only for releases that requested thread resets. Only a running app with approval can use them.",
-    }),
   ),
   credentials: Type.Array(appCredentialResponse),
   url: Type.String(),

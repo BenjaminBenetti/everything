@@ -9,7 +9,10 @@ import {
   type DeployInput,
   type DeploymentResources,
 } from "@everything/artifact-contracts";
-import type { Artifact } from "../../artifact/model/artifact.js";
+import {
+  currentDeploymentRelease,
+  type Artifact,
+} from "../../artifact/model/artifact.js";
 import type { ArtifactLock } from "../../artifact/service/artifact-lock.js";
 import {
   requireLatestRelease,
@@ -202,12 +205,17 @@ export class DeploymentService {
 
   /** The live deployment, whose settings fill those a request omits. */
   private async live(artifact: Artifact): Promise<Deployment | undefined> {
-    return artifact.liveDeployment === null
-      ? undefined
-      : this.deployments.findByRelease(
-          { ownerId: artifact.ownerId, artifactId: artifact.id },
-          artifact.liveDeployment,
-        );
+    if (artifact.liveDeployment === null) return undefined;
+    // A mismatched pointer is inconsistent storage. Never inherit a superseded release's access.
+    const release = currentDeploymentRelease(artifact);
+    if (release === null)
+      throw new Error(
+        "The live deployment does not match the app's current release.",
+      );
+    return this.deployments.findByRelease(
+      { ownerId: artifact.ownerId, artifactId: artifact.id },
+      release,
+    );
   }
 }
 

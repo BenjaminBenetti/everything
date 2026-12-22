@@ -106,19 +106,7 @@ export class AppDeletionIncompleteError extends ApplicationError {
   }
 }
 
-/** The release changed or has no request for this permission. */
-export class ThreadResetRequestChangedError extends ApplicationError {
-  /** Ask the owner to review the current deployment. */
-  constructor() {
-    super(
-      409,
-      "THREAD_RESET_REQUEST_CHANGED",
-      "This app’s request changed. Review the current release in Apps.",
-    );
-  }
-}
-
-/** Only the app's owner can change its visibility or grant thread resets. */
+/** Only the app's owner can change its visibility. */
 export class OwnerActionRequiredError extends ApplicationError {
   /** Explain that the owner makes this change from Apps. */
   constructor() {

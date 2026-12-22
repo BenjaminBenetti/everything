@@ -301,7 +301,7 @@ async function capturePrevious(
   if (version !== "0.27") await source.undoLastMigration();
   if (version === "0.22") await source.undoLastMigration();
   if (deferred) await adopt(source);
-  const { threadResetAllowed: _approval, ...withCpu } =
+  const { threadResetAllowed: _reset, ...withCpu } =
     DeploymentEntity.options.columns;
   const {
     cpuRequestMilli: _cpuRequest,
@@ -459,7 +459,7 @@ for (const version of ["0.22", "0.23", "0.27"] as const)
         assert.deepEqual(await history(source), upgraded);
         for (const db of [source, destination.source])
           assert.deepEqual(
-            (await new PostgresDeploymentRepository(db).list(app)).map(
+            (await db.getRepository(DeploymentEntity).findBy(app)).map(
               (row) => row.threadResetAllowed,
             ),
             [false, false],
@@ -514,7 +514,7 @@ for (const version of ["0.22", "0.23", "0.27"] as const)
     );
 
 test(
-  "a deployment's reset request is portable but only its destination owner can approve it",
+  "catalogs preserve enabled reset capabilities and strip inactive legacy requests on export and import",
   { skip },
   async (context) => {
     const next = await workspace(context);
@@ -524,59 +524,97 @@ test(
     );
     const app = await records.app();
     const deployments = new PostgresDeploymentRepository(source);
-    const capabilities = ["everything-api", "teammate-thread-reset"] as const;
-    await records.deploy(app, 1, ["everything-api"]);
+    const stored = source.getRepository(DeploymentEntity);
+    const api = ["api-key", "everything-api"] as const;
+    const pair = [...api, "teammate-thread-reset"] as const;
+    await records.deploy(app, 1, api);
     await assert.rejects(
-      deployments.setThreadResetAllowed(app, 1, true),
+      stored.update({ ...app, release: 1 }, { threadResetAllowed: true }),
       /artifact_deployments_thread_reset_check/,
     );
-    await records.deploy(app, 2, capabilities);
-    assert.equal(
-      await deployments.setThreadResetAllowed(
-        { ...app, ownerId: "other" },
-        2,
-        true,
-      ),
-      false,
+    await records.deploy(app, 2, pair);
+    await records.deploy(app, 3, pair);
+    // Simulate the identical rows v0.28 stored for pending and revoked requests.
+    await stored.update({ ...app, release: 2 }, { threadResetAllowed: false });
+    assert.deepEqual(
+      (await stored.findOneByOrFail({ ...app, release: 2 })).capabilities,
+      pair,
     );
-    assert.equal(
-      (await deployments.findByRelease(app, 2))?.threadResetAllowed,
-      false,
+    assert.deepEqual(
+      (await deployments.findByRelease(app, 2))?.capabilities,
+      api,
     );
-    assert.equal(await deployments.setThreadResetAllowed(app, 2, true), true);
+    const enabled = await deployments.findByRelease(app, 3);
+    assert.deepEqual(enabled?.capabilities, pair);
+    assert.equal("threadResetAllowed" in enabled!, false);
+    assert.equal(
+      await deployments.findByRelease({ ...app, ownerId: "other" }, 3),
+      undefined,
+    );
+
     const archive = next();
     await releaseCatalog(source, false).capture(archive);
-    assert.equal(
-      (await deployments.findByRelease(app, 2))?.threadResetAllowed,
-      true,
-    );
-    // Even an archive modified to grant itself access must require destination approval.
     const path = join(archive, "artifact_deployments.rows");
-    const rows: string[] = [];
+    const rows: Record<string, unknown>[] = [];
     for await (const record of recordFile(path)) {
       const row = JSON.parse(record) as Record<string, unknown>;
-      assert.equal(row.thread_reset_allowed, false);
-      rows.push(JSON.stringify({ ...row, thread_reset_allowed: true }));
+      assert.deepEqual(row.capabilities, row.release === 3 ? pair : api);
+      assert.equal(row.thread_reset_allowed, row.release === 3);
+      rows.push(row);
     }
-    const file = await open(path, "w");
-    try {
-      for (const row of rows) await writeRecord(file, row);
-    } finally {
-      await file.close();
-    }
+    assert.equal(rows.length, 3);
     const destination = await migratedDatabase(context, "artifact");
+    const restored = new PostgresDeploymentRepository(destination.source);
     await preview(destination.source, archive);
     await restore(destination.source, archive, true);
-    const restored = await new PostgresDeploymentRepository(
-      destination.source,
-    ).findByRelease(app, 2);
-    assert.deepEqual(restored?.capabilities, capabilities);
-    assert.equal(restored?.threadResetAllowed, false);
-    await records.deploy(app, 3, capabilities);
-    assert.equal(
-      (await deployments.findByRelease(app, 3))?.threadResetAllowed,
-      false,
+    assert.deepEqual(await restored.list(app), await deployments.list(app));
+
+    /** Replace the live deployment in the archive without changing its catalog layout. */
+    async function replaceLive(changes: Record<string, unknown>) {
+      const file = await open(path, "w");
+      try {
+        for (const row of rows)
+          await writeRecord(
+            file,
+            JSON.stringify(row.release === 3 ? { ...row, ...changes } : row),
+          );
+      } finally {
+        await file.close();
+      }
+    }
+    // Older exports always cleared the flag. Names alone cannot recover access.
+    await replaceLive({ thread_reset_allowed: false });
+    await preview(destination.source, archive);
+    await restore(destination.source, archive, true);
+    assert.deepEqual((await restored.findByRelease(app, 3))?.capabilities, api);
+    assert.deepEqual(
+      (
+        await destination.source
+          .getRepository(DeploymentEntity)
+          .findOneByOrFail({ ...app, release: 3 })
+      ).capabilities,
+      api,
     );
+
+    // An archive cannot supply a flag alone, a coercible value or an invalid capability list.
+    for (const fields of [
+      { capabilities: api },
+      { capabilities: ["teammate-thread-reset"] },
+      { capabilities: [...pair, "teammate-thread-reset"] },
+      { capabilities: [...pair, "unknown"] },
+      { thread_reset_allowed: "true" },
+    ]) {
+      await replaceLive(fields);
+      await assert.rejects(
+        preview(destination.source, archive),
+        /Invalid stored app capabilities/,
+      );
+      await assert.rejects(
+        restore(destination.source, archive, true),
+        /Invalid stored app capabilities/,
+      );
+    }
+    assert.deepEqual((await restored.findByRelease(app, 3))?.capabilities, api);
   },
 );
 
@@ -619,7 +657,7 @@ test(
     const original = await header(archive);
     const cpu = DeploymentCpu1797292800000.name;
     const memory = DeploymentMemory1797206400000.name;
-    const approval = ThreadResetPermission1797379200000.name;
+    const reset = ThreadResetPermission1797379200000.name;
     // An empty table rules out rejection by row shape. The header must fail on its own.
     for (const [suffix, columns] of [
       [[cpu], ["memory_request_mi", "memory_limit_mi", "thread_reset_allowed"]],
@@ -635,8 +673,8 @@ test(
       ],
       [[cpu, memory], ["thread_reset_allowed"]],
       [[memory, cpu], []],
-      [[memory, cpu, approval], ["thread_reset_allowed"]],
-      [[memory, approval, cpu], []],
+      [[memory, cpu, reset], ["thread_reset_allowed"]],
+      [[memory, reset, cpu], []],
     ] as const) {
       const changed = JSON.parse(original) as {
         migrations: string[];

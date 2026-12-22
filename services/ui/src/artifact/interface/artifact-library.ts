@@ -1,7 +1,6 @@
 import type {
   ArtifactSummary,
   ArtifactVisibility,
-  ThreadResetPermissionInput,
 } from "@everything/artifact-contracts";
 import type {
   AppCredentialList,
@@ -35,9 +34,4 @@ export interface ArtifactLibrary {
     id: string,
     visibility: ArtifactVisibility,
   ): Promise<ArtifactSummary>;
-  /** Allow or revoke resets for the deployment the owner reviewed. */
-  setThreadResetPermission(
-    id: string,
-    input: ThreadResetPermissionInput,
-  ): Promise<void>;
 }

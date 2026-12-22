@@ -60,7 +60,7 @@ test("teammates get every app tool, each described for the model", () => {
   }
 });
 
-test("no teammate tool can make an app public or approve a thread reset request", () => {
+test("only deploy_app sets reset access and no teammate tool can make an app public", () => {
   const tools = appTools({} as ArtifactWorkbench, context);
   assert.ok(
     !tools.some((tool) => /public|visibility|share/i.test(tool.name)),
@@ -71,6 +71,11 @@ test("no teammate tool can make an app public or approve a thread reset request"
     assert.doesNotMatch(
       JSON.stringify(tool.parameters),
       /threadResetPermission|threadResetAllowed/,
+      tool.name,
+    );
+    assert.equal(
+      JSON.stringify(tool.parameters).includes("teammate-thread-reset"),
+      tool.name === appToolNames.deploy,
       tool.name,
     );
     assert.doesNotMatch(
@@ -87,14 +92,29 @@ test("no teammate tool can make an app public or approve a thread reset request"
   assert.match(prompt, /Apps are private/);
   assert.match(
     prompt,
-    /teammate-thread-reset.+fresh approval from the owner in Apps/,
+    /Only when the user asks.+deploy_app.+teammate-thread-reset.+everything-api/,
+  );
+  assert.match(prompt, /get_app first and preserve other capabilities/);
+  assert.match(
+    prompt,
+    /explicit confirmation each time.+lastMessageId.+Never retry/,
+  );
+  assert.doesNotMatch(
+    prompt,
+    /threadResetPermission|teammate-thread-reset.*approv/i,
   );
   assert.match(prompt, /Only the user can make an app public/);
   assert.match(prompt, /you can't/);
 });
 
 test("list_apps returns the shared apps under the name the model uses", async () => {
-  const apps = [{ slug: "trip-planner", title: "Trip planner" }];
+  const apps = [
+    {
+      slug: "trip-planner",
+      title: "Trip planner",
+      capabilities: ["everything-api", "teammate-thread-reset"],
+    },
+  ];
   const workbench = {
     /** Keep the list scoped to the acting teammate's owner. */
     async list(actingContext: WorkbenchContext) {
@@ -157,13 +177,26 @@ test("deploy_app forwards explicit capability requests and removals, and explain
   assert.match(tool.description, /APP_API_KEY/);
   assert.match(tool.description, /revokes/);
   assert.match(tool.description, /teammate-thread-reset/);
-  assert.match(tool.description, /owner must allow Reset teammate threads/);
+  assert.match(
+    tool.description,
+    /Only when the user asks.+teammate-thread-reset.+everything-api/,
+  );
+  assert.match(
+    tool.description,
+    /repeatedly clear.+explicit confirmation each time/,
+  );
+  assert.doesNotMatch(
+    tool.description + JSON.stringify(tool.parameters),
+    /threadResetPermission|approv/i,
+  );
   assert.match(tool.description, /Never retry a 409 automatically/);
   assert.match(JSON.stringify(tool.parameters), /teammate-thread-reset/);
   for (const capabilities of [
     null,
     "everything-api",
     ["teammate-thread-reset"],
+    ["everything-api", "teammate-thread-reset", "teammate-thread-reset"],
+    ["everything-api", "unknown"],
     ["api-key", "api-key"],
   ])
     assert.throws(() => tool.prepareArguments!({ app: "app", capabilities }), {

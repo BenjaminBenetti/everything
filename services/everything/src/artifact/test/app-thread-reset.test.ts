@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
+  hasThreadResetCapability,
+  type ArtifactCapability,
+} from "@everything/artifact-contracts";
+import {
   everythingAppAudience,
   everythingAppClaims,
   everythingAppClientId,
@@ -18,20 +22,18 @@ import {
   browser,
   issuer,
   ownerToken,
-  publicOrigin,
   serviceToken,
   sessionCookie,
 } from "./app-http-fixture.js";
 
 const teammate = "6f1c1f6e-8c7e-4c4b-9a43-2d8b8f7c8f11";
 const last = "770d7b5a-1e48-493e-b508-b625eb33216a";
-const permission = `/v1/artifacts/${appId}/thread-reset`;
 const endpoint = `/v1/agents/${teammate}/messages/reset`;
 const internal = `/internal/v1/owners/owner/artifacts/${appId}/thread-reset`;
 const scoped = accessToken("bound-account", everythingAppClientId(appId), {
   aud: everythingAppAudience,
 });
-const decision = { release: 2, allowed: true };
+const pair = ["everything-api", "teammate-thread-reset"] as const;
 const confirmed = { lastMessageId: last };
 
 /** Simulate a backend that sends no ambient browser credentials. */
@@ -42,11 +44,11 @@ function bearer(token: string) {
 /** Keep a small authoritative app and main thread behind the real HTTP handlers and verifier. */
 async function application(context: TestContext) {
   const state = {
-    allowed: false,
+    capabilities: ["everything-api"] as readonly ArtifactCapability[],
+    running: true,
     bound: true,
     busy: false,
     last: last as string | null,
-    changes: 0,
     checks: 0,
     lookups: 0,
     resets: 0,
@@ -71,17 +73,6 @@ async function application(context: TestContext) {
           ? Response.json({ ownerId: "owner", appId })
           : missing();
       }
-      if (path === internal) {
-        assert.equal(init.method, "PUT");
-        assert.equal(headers.get("x-everything-actor-id"), "owner");
-        assert.equal(headers.get("x-everything-actor-name"), "You");
-        if (body.release !== decision.release)
-          return Response.json({}, { status: 409 });
-        assert.deepEqual(body, { release: 2, allowed: Boolean(body.allowed) });
-        state.allowed = body.allowed;
-        state.changes++;
-        return new Response(null, { status: 204 });
-      }
       if (path !== internal + "/check") return missing();
       assert.equal(init.method, "POST");
       assert.equal(headers.has("x-everything-actor-id"), false);
@@ -98,7 +89,12 @@ async function application(context: TestContext) {
         (body.kind === "mapped" && body.subject === "service-account-app");
       return (
         state.checkResponse?.() ??
-        Response.json({ allowed: current && state.allowed })
+        Response.json({
+          allowed:
+            current &&
+            state.running &&
+            hasThreadResetCapability(state.capabilities),
+        })
       );
     },
     {
@@ -134,11 +130,6 @@ async function application(context: TestContext) {
   return {
     app,
     state,
-    change: (
-      headers: Record<string, string>,
-      payload: object = decision,
-      url = permission,
-    ) => app.inject({ method: "PUT", url, headers, payload }),
     reset: (
       headers: Record<string, string>,
       payload: object = confirmed,
@@ -147,64 +138,25 @@ async function application(context: TestContext) {
   };
 }
 
-// ===========================================
-// Owner consent
-// ===========================================
-
-test("a decision requires this app's signed-in browser owner, exact origin and reviewed release", async (context) => {
-  const { change, state } = await application(context);
-  const { origin: _origin, ...noOrigin } = browser;
-  for (const headers of [
-    noOrigin,
-    { ...browser, origin: "null" },
-    { ...browser, origin: "https://public-apps.everything.test" },
-    { ...browser, "sec-fetch-site": "same-site" },
-  ]) {
-    const response = await change(headers);
-    assert.equal(response.statusCode, 403);
-    assert.equal(response.json().code, "SESSION_ORIGIN_REJECTED");
+test("neither an app nor a browser can grant reset access or deploy through the public API", async (context) => {
+  const { app, state } = await application(context);
+  assert.equal(
+    app.hasRoute({ method: "PUT", url: "/v1/artifacts/:appId/thread-reset" }),
+    false,
+  );
+  const path = `/v1/artifacts/${appId}`;
+  for (const headers of [browser, bearer(appToken), bearer(scoped)]) {
+    for (const [method, url, payload] of [
+      ["PUT", path + "/thread-reset", { release: 2, allowed: true }],
+      ["POST", path + "/thread-reset/check", { allowed: true }],
+      ["POST", path + "/deployments", { capabilities: pair }],
+      ["PATCH", path, { capabilities: pair }],
+    ] as const) {
+      const response = await app.inject({ method, url, headers, payload });
+      assert.equal(response.statusCode, 404, `${method} ${url}`);
+    }
   }
-  for (const token of [appToken, scoped, serviceToken, ownerToken]) {
-    const response = await change({ ...browser, ...bearer(token) });
-    assert.equal(response.statusCode, 403);
-    assert.equal(response.json().code, "SIGNED_IN_USER_REQUIRED");
-  }
-  assert.equal((await change({ origin: publicOrigin })).statusCode, 401);
-  assert.equal(
-    (await change({ ...browser, ...bearer("invalid") })).statusCode,
-    401,
-  );
-  assert.equal(
-    (await change({ ...browser, cookie: `${sessionCookie}=other-session` }))
-      .statusCode,
-    404,
-  );
-  for (const payload of [
-    { allowed: true },
-    { release: 2 },
-    { ...decision, release: 0 },
-    { ...decision, allowed: "true" },
-    { ...decision, ownerId: "owner" },
-  ])
-    assert.equal((await change(browser, payload)).statusCode, 400);
-  assert.equal(
-    (await change(browser, decision, permission.replace(appId, "planner")))
-      .statusCode,
-    400,
-  );
-  const stale = await change(browser, { ...decision, release: 1 });
-  assert.equal(stale.statusCode, 409);
-  assert.equal(stale.json().code, "THREAD_RESET_REQUEST_CHANGED");
-  assert.equal(state.changes, 0);
-  const success = await change({
-    ...browser,
-    "x-everything-actor-id": "teammate",
-    "x-everything-actor-name": "Forged",
-  });
-  assert.equal(success.statusCode, 204);
-  assert.equal(success.headers["cache-control"], "no-store");
-  assert.equal(success.body, "");
-  assert.equal(state.changes, 1);
+  assert.equal(state.checks, 0);
   assert.equal(state.lookups, 0);
 });
 
@@ -216,13 +168,20 @@ for (const [kind, token] of [
   ["mapped", appToken],
   ["scoped", scoped],
 ] as const) {
-  test(`the same ${kind} token needs current approval for every reset and keeps all other restrictions`, async (context) => {
-    const { change, reset, state, app } = await application(context);
+  test(`the same ${kind} token needs both live capabilities for every reset and keeps all other restrictions`, async (context) => {
+    const { reset, state, app } = await application(context);
     const headers = bearer(token);
     const denied = await reset(headers);
     assert.equal(denied.statusCode, 403);
     assert.equal(denied.json().code, "APP_THREAD_RESET_FORBIDDEN");
-    assert.match(denied.json().message, /teammate-thread-reset.+Apps/);
+    assert.match(
+      denied.json().message,
+      /deploy.+everything-api.+teammate-thread-reset/,
+    );
+    assert.doesNotMatch(
+      denied.json().message,
+      /approv|in Apps|only the owner/i,
+    );
     assert.equal(
       (
         await reset(
@@ -234,11 +193,14 @@ for (const [kind, token] of [
       denied.body,
     );
     assert.equal(state.lookups, 0);
-    assert.equal((await change(browser)).statusCode, 204);
+    // The artifact service now sees a ready release deployed with the pair by a teammate.
+    state.capabilities = pair;
     for (const payload of [
       {},
       { lastMessageId: "old" },
       { ...confirmed, appId },
+      { ...confirmed, capabilities: pair },
+      { ...confirmed, allowed: true },
     ])
       assert.equal((await reset(headers, payload)).statusCode, 400);
     assert.equal(state.lookups, 0);
@@ -277,7 +239,18 @@ for (const [kind, token] of [
     );
     assert.equal(state.resets, 2);
 
-    // The service account stays server-side and approval unlocks no other browser operation.
+    state.running = false;
+    assert.equal(
+      (await reset(headers, { lastMessageId: null })).body,
+      denied.body,
+    );
+    state.running = true;
+    assert.equal(
+      (await reset(headers, { lastMessageId: null })).statusCode,
+      204,
+    );
+
+    // The service account stays server-side. Reset access unlocks no other browser operation.
     assert.deepEqual((await app.inject({ url: "/v1/me", headers })).json(), {
       subject: "owner",
     });
@@ -304,21 +277,17 @@ for (const [kind, token] of [
     });
     assert.equal(attach.statusCode, 403);
     assert.equal(attach.json().code, "APP_CREDENTIAL_ACCESS_FORBIDDEN");
-    assert.equal(
-      (await change(headers, { ...decision, allowed: false })).statusCode,
-      403,
-    );
-    assert.equal(state.changes, 1);
-    assert.equal(
-      (await change(browser, { ...decision, allowed: false })).statusCode,
-      204,
-    );
+    // Dropping only reset access leaves the token valid, but the very next reset fails.
+    state.capabilities = ["everything-api"];
     const before = state.checks;
     state.last = last;
     assert.equal((await reset(headers)).body, denied.body);
     assert.equal(state.checks, before + 1);
-    assert.equal(state.resets, 2);
+    assert.equal(state.resets, 3);
     assert.equal(state.last, last);
+    state.capabilities = pair;
+    assert.equal((await reset(headers)).statusCode, 204);
+    assert.equal(state.resets, 4);
   });
 }
 
@@ -327,7 +296,10 @@ test("only the original same-origin session path can reset without verified app 
   const { origin: _origin, ...noOrigin } = browser;
   for (const headers of [
     noOrigin,
+    { ...browser, origin: "null" },
+    { ...browser, origin: "https://public-apps.everything.test" },
     { ...browser, origin: "https://app.test" },
+    { ...browser, "sec-fetch-site": "same-site" },
     { ...browser, "sec-fetch-site": "cross-site" },
     { ...browser, ...bearer(ownerToken) },
     { ...browser, ...bearer(serviceToken) },
@@ -353,8 +325,9 @@ test("only the original same-origin session path can reset without verified app 
 });
 
 test("app identity, active bindings and permission come only from verified and fresh server decisions", async (context) => {
-  const { change, reset, state } = await application(context);
+  const { reset, state } = await application(context);
   const forged = {
+    threadResetAllowed: true,
     threadResetPermission: "allowed",
     allowed: true,
     capabilities: ["everything-api", "teammate-thread-reset"],
@@ -379,7 +352,7 @@ test("app identity, active bindings and permission come only from verified and f
     ).statusCode,
     403,
   );
-  assert.equal((await change(browser)).statusCode, 204);
+  state.capabilities = pair;
   for (const token of [
     mapped(teammate, "service-account-app"),
     mapped(appId, "stale-account"),

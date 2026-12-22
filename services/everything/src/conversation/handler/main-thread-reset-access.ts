@@ -5,7 +5,7 @@ import type { ApiIdentity } from "../../identity/service/app-identity.js";
 import type { SessionCookie } from "../../session/handler/session-cookie.js";
 import { AppThreadResetForbiddenError } from "../error/conversation-errors.js";
 
-/** Keep browser-only controls intact. Only the main reset accepts a verified, approved app backend. */
+/** Keep browser-only controls intact. Only the main reset also accepts an eligible app backend. */
 export async function requireMainThreadReset(
   request: FastifyRequest,
   cookie: Pick<SessionCookie, "requireSignedInUser">,

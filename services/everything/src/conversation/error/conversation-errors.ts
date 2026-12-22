@@ -16,14 +16,14 @@ export class EmptyMessageError extends ApplicationError {
   }
 }
 
-/** An app cannot reset any thread without the current deployment's explicit approval. */
+/** A reset requires the current running app's backend and both deployment capabilities. */
 export class AppThreadResetForbiddenError extends ApplicationError {
   /** Explain how to request access without revealing whether the target exists. */
   constructor() {
     super(
       403,
       "APP_THREAD_RESET_FORBIDDEN",
-      "Deploy the app with everything-api and teammate-thread-reset. Ask the owner to allow Reset teammate threads for this release in Apps. Use the running app’s current backend credentials.",
+      "Ask a teammate to deploy this app with everything-api and teammate-thread-reset. Once it’s running, use a fresh access token from its backend.",
     );
   }
 }

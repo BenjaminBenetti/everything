@@ -84,7 +84,7 @@ export const visibilityBody = Type.Object(
 /** Validated choice of who can open an app. */
 export type VisibilityBody = Static<typeof visibilityBody>;
 
-/** Permission checks and decisions address the exact app, never a slug. */
+/** Permission checks address the exact app, never a slug. */
 export const permissionParams = Type.Object(
   { ownerId, artifactId: Type.String({ format: "uuid" }) },
   { additionalProperties: false },
@@ -92,17 +92,6 @@ export const permissionParams = Type.Object(
 
 /** Validated owner and immutable app identifier. */
 export type PermissionParams = Static<typeof permissionParams>;
-
-/** The owner can decide only for the release shown in Apps. */
-export const threadResetPermissionBody = Type.Object(
-  { release: Type.Integer({ minimum: 1 }), allowed: Type.Boolean() },
-  { additionalProperties: false },
-);
-
-/** Validated decision for one deployment. */
-export type ThreadResetPermissionBody = Static<
-  typeof threadResetPermissionBody
->;
 
 /** Client facts supplied only by Everything after token verification. */
 export const threadResetClientBody = Type.Object(

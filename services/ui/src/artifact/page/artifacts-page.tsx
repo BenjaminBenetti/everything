@@ -31,7 +31,8 @@ export function ArtifactsPage() {
     filters.kind ||
     filters.database ||
     filters.api ||
-    filters.apiKey
+    filters.apiKey ||
+    filters.threadReset
   );
 
   /** Restore the full library, including clearing any search term. */

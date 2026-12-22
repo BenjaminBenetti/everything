@@ -37,7 +37,7 @@ export class ProvisionedArtifactCapabilities implements ArtifactCapabilities {
   ): Promise<CapabilityEnvironment> {
     const secretNames: string[] = [];
     const fingerprint = createHash("sha256");
-    // A reset request has no environment or Secret. Every service still needs a provider.
+    // Thread resets use the existing Everything API client without another environment or Secret.
     const problem = deploymentCapabilitiesProblem(enabled);
     if (problem) throw new Error(problem);
     for (const name of enabled)

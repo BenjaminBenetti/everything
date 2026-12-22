@@ -12,6 +12,7 @@ import { ArtifactLock } from "../../artifact/service/artifact-lock.js";
 import { ArtifactLookup } from "../../artifact/service/artifact-lookup.js";
 import {
   ada,
+  grace,
   file,
   MemoryArtifacts,
   MemoryBuilds,
@@ -19,6 +20,7 @@ import {
   owner,
 } from "../../artifact/test/artifact-fixture.js";
 import type { Artifact } from "../../artifact/model/artifact.js";
+import { effectiveDeploymentCapabilities } from "../model/deployment.js";
 import { DeploymentService } from "../service/deployment-service.js";
 import {
   MemoryCredentialGrants,
@@ -254,12 +256,13 @@ async function deploymentApi(t: TestContext) {
   return { deploy, deployments, reconciled };
 }
 
-test("a teammate can request thread resets in a deployment but cannot supply the owner's approval", async (t) => {
+test("a teammate deploys thread resets through the capability list alone", async (t) => {
   const { deploy, deployments, reconciled } = await deploymentApi(t);
   const capabilities = ["everything-api", "api-key", "teammate-thread-reset"];
   for (const injected of [
     { allowed: true },
     { threadResetAllowed: true },
+    { thread_reset_allowed: true },
     { threadResetPermission: "allowed" },
   ])
     assert.equal((await deploy({ capabilities, ...injected })).statusCode, 400);
@@ -270,9 +273,12 @@ test("a teammate can request thread resets in a deployment but cannot supply the
   const app = response.json();
   assert.deepEqual(app.capabilities, capabilities);
   assert.deepEqual(app.deployment.capabilities, capabilities);
-  assert.equal(app.threadResetPermission, "pending");
-  assert.equal("threadResetAllowed" in app.deployment, false);
-  assert.equal(deployments.records[0]?.threadResetAllowed, false);
+  assert.doesNotMatch(
+    response.body,
+    /threadResetPermission|threadResetAllowed|thread_reset_allowed/,
+  );
+  assert.deepEqual(deployments.records[0]?.capabilities, capabilities);
+  assert.deepEqual(deployments.records[0]?.author, ada);
 });
 
 test("the deployment API rejects malformed resources and returns effective numbers on every release", async (t) => {
@@ -403,21 +409,46 @@ test("a thread reset request needs API access and follows whole-list replacement
   );
 });
 
-test("only the current requesting release can reset, and a stopped app can still lose approval", async () => {
+test("only previously enabled resets carry forward when a teammate changes another setting", async () => {
+  const api = ["api-key", "everything-api"] as const;
+  const pair = [...api, "teammate-thread-reset"] as const;
+  for (const enabled of [true, false, undefined]) {
+    const { service, deployments, scope } = await fixture();
+    const current = effectiveDeploymentCapabilities(pair, enabled);
+    await service.deploy(owner, ada, "app", { capabilities: current });
+    await service.deploy(owner, grace, "app", { memoryLimitMi: 768 });
+    assert.deepEqual(
+      (await deployments.findByRelease(scope, 2))?.capabilities,
+      enabled ? pair : api,
+    );
+    await service.deploy(owner, grace, "app", { capabilities: pair });
+    assert.deepEqual(
+      (await deployments.findByRelease(scope, 3))?.capabilities,
+      pair,
+    );
+  }
+  assert.throws(
+    () => effectiveDeploymentCapabilities(api, true),
+    /Invalid stored app capabilities/,
+  );
+  assert.throws(
+    () => effectiveDeploymentCapabilities(["teammate-thread-reset"], true),
+    /Invalid stored app capabilities/,
+  );
+});
+
+test("teammates can deploy, retain, remove and restore resets on the running release", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const { artifacts, deployments, lifecycle, lock, scope, service } =
     await fixture();
-  const actor = { id: owner, name: "You" };
-  const capabilities = [
-    "everything-api",
-    "teammate-thread-reset",
-    "api-key",
-  ] as const;
+  const api = ["everything-api", "api-key"] as const;
+  const capabilities = [...api, "teammate-thread-reset"] as const;
   const client = {
     kind: "scoped",
     subject: "account",
-    issuedAt: Math.floor(Date.now() / 1000) + 1,
+    issuedAt: Math.floor(Date.now() / 1000),
   } as const;
-  let ready = true;
+  let ready = false;
   let active = true;
   const permission = new ThreadResetPermission(
     artifacts,
@@ -426,8 +457,6 @@ test("only the current requesting release can reset, and a stopped app can still
     { isReleaseRunning: async () => ready },
     lock,
   );
-  const decide = (release: number, allowed = true) =>
-    permission.change(scope, actor, { release, allowed });
   const check = () => permission.allowed(scope, client);
   const summary = async () => {
     const app = (await artifacts.getById(
@@ -443,26 +472,18 @@ test("only the current requesting release can reset, and a stopped app can still
       undefined,
     );
   };
-  const changed = { code: "THREAD_RESET_REQUEST_CHANGED" };
-  await assert.rejects(decide(1), changed);
-  await service.deploy(owner, ada, "app", { capabilities: ["everything-api"] });
-  await assert.rejects(decide(1), changed);
-  assert.equal((await summary()).threadResetPermission, undefined);
-  await service.deploy(owner, ada, "app", { capabilities });
-  assert.equal((await summary()).threadResetPermission, "pending");
   assert.equal(await check(), false);
-  await assert.rejects(
-    permission.change(scope, ada, { release: 2, allowed: true }),
-    { code: "OWNER_ACTION_REQUIRED" },
-  );
-  await assert.rejects(decide(1), changed);
+  await service.deploy(owner, ada, "app", { capabilities, database: true });
+  assert.deepEqual((await summary()).capabilities, capabilities);
   assert.equal(await check(), false);
-  await decide(2);
+  ready = true;
   assert.equal(await check(), true);
-  assert.equal((await summary()).threadResetPermission, "allowed");
-  assert.equal("threadResetAllowed" in (await summary()).deployment!, false);
+  assert.equal(await check(), true);
   assert.equal(
-    await permission.allowed(scope, { ...client, issuedAt: 1 }),
+    await permission.allowed(scope, {
+      ...client,
+      issuedAt: client.issuedAt - 1,
+    }),
     false,
   );
   assert.equal(
@@ -470,52 +491,33 @@ test("only the current requesting release can reset, and a stopped app can still
     false,
   );
   const other = artifacts.add("dynamic", "other", {
-    release: 2,
-    liveDeployment: 2,
+    release: 1,
+    liveDeployment: 1,
     running: true,
   });
-  const site = artifacts.add("static", "site", { release: 2, liveRevision: 2 });
-  for (const artifactId of [site.id, other.id]) {
+  const site = artifacts.add("static", "site", { release: 1, liveRevision: 1 });
+  for (const artifactId of [site.id, other.id])
     assert.equal(
       await permission.allowed({ ...scope, artifactId }, client),
       false,
     );
-    await assert.rejects(
-      permission.change({ ...scope, artifactId }, actor, {
-        release: 2,
-        allowed: true,
-      }),
-      changed,
-    );
-  }
+
   active = false;
   assert.equal(await check(), false);
   active = true;
-  ready = false;
-  assert.equal(await check(), false);
-  ready = true;
   await lifecycle.stop(owner, ada, "app");
   assert.equal(await check(), false);
-  assert.equal((await summary()).threadResetPermission, "allowed");
-  await decide(2, false);
+  assert.deepEqual((await summary()).capabilities, capabilities);
   await lifecycle.start(owner, ada, "app");
-  assert.equal(await check(), false);
-  await decide(2);
   assert.equal(await check(), true);
-  // Even the same image with all settings omitted is a new deployment.
-  await service.deploy(owner, ada, "app", {});
-  assert.equal((await summary()).threadResetPermission, "pending");
+  await service.deploy(owner, grace, "app", { port: 3000 });
+  assert.equal((await summary()).database, true);
+  assert.deepEqual((await summary()).deployment?.capabilities, capabilities);
+  assert.equal(await check(), true);
+
+  // The same issued token loses access as soon as the new list replaces the old one.
+  await service.deploy(owner, grace, "app", { capabilities: api });
   assert.equal(await check(), false);
-  await assert.rejects(decide(2), changed);
-  await decide(3);
-  await service.deploy(owner, ada, "app", { capabilities: ["api-key"] });
-  assert.equal((await summary()).threadResetPermission, undefined);
-  assert.equal(await check(), false);
-  await assert.rejects(decide(4), changed);
-  await service.deploy(owner, ada, "app", { capabilities });
-  assert.equal(await check(), false);
-  await decide(5);
-  await decide(5, false);
   await artifacts.update({ ownerId: owner }, scope.artifactId, {
     title: "Updated",
     updatedBy: ada,
@@ -524,21 +526,37 @@ test("only the current requesting release can reset, and a stopped app can still
     { ownerId: owner },
     scope.artifactId,
     "public",
-    actor,
+    { id: owner, name: "You" },
   );
   assert.equal(await check(), false);
   assert.equal((await summary()).visibility, "public");
-  assert.deepEqual((await summary()).capabilities, capabilities);
+  assert.deepEqual((await summary()).capabilities, api);
+  await service.deploy(owner, ada, "app", { capabilities: [] });
+  assert.equal(await check(), false);
+  await service.deploy(owner, ada, "app", {});
+  assert.deepEqual((await summary()).capabilities, []);
+  assert.equal(await check(), false);
+
+  // A new release still requires a token issued at or after its deployment.
+  t.mock.timers.tick(1000);
+  await service.deploy(owner, grace, "app", { capabilities });
+  assert.equal(await check(), false);
+  assert.equal(
+    await permission.allowed(scope, {
+      ...client,
+      issuedAt: client.issuedAt + 1,
+    }),
+    true,
+  );
 });
 
 test(
-  "a reset rechecks approval after a concurrent revocation, stop or newly approved deployment",
+  "a reset rechecks its release after a concurrent capability removal, stop or redeploy",
   { timeout: 5000 },
   async () => {
-    for (const change of ["revoke", "stop", "deploy"]) {
+    for (const change of ["remove", "stop", "deploy"]) {
       const { artifacts, deployments, lifecycle, lock, scope, service } =
         await fixture();
-      const actor = { id: owner, name: "You" };
       await service.deploy(owner, ada, "app", {
         capabilities: ["everything-api", "teammate-thread-reset"],
       });
@@ -547,28 +565,20 @@ test(
         deployments,
         { currentClient: async () => true },
         {
-          /** The owner can still change the app while the runtime is answering the first check. */
+          /** A deployment or stop can complete during the runtime lookup. */
           async isReleaseRunning(_id, release) {
             assert.equal(release, 1);
-            if (change === "revoke")
-              await permission.change(scope, actor, {
-                release,
-                allowed: false,
+            if (change === "remove")
+              await service.deploy(owner, grace, "app", {
+                capabilities: ["everything-api"],
               });
             else if (change === "stop") await lifecycle.stop(owner, ada, "app");
-            else {
-              await service.deploy(owner, ada, "app", {});
-              await permission.change(scope, actor, {
-                release: 2,
-                allowed: true,
-              });
-            }
+            else await service.deploy(owner, ada, "app", {});
             return true;
           },
         },
         lock,
       );
-      await permission.change(scope, actor, { release: 1, allowed: true });
       assert.equal(
         await permission.allowed(scope, {
           kind: "scoped",
@@ -582,10 +592,45 @@ test(
   },
 );
 
+test("a superseded deployment cannot authorize a reset or pass its capabilities to another release", async () => {
+  const { app, artifacts, deployments, lock, scope, service } = await fixture();
+  await service.deploy(owner, ada, "app", {
+    capabilities: ["everything-api", "teammate-thread-reset"],
+  });
+  await service.deploy(owner, grace, "app", {
+    capabilities: ["everything-api"],
+  });
+  // An inconsistent pointer must never resurrect the older release's reset access.
+  await artifacts.update({ ownerId: owner }, app.id, {
+    liveDeployment: 1,
+    updatedBy: ada,
+  });
+  const permission = new ThreadResetPermission(
+    artifacts,
+    deployments,
+    { currentClient: async () => true },
+    { isReleaseRunning: async () => true },
+    lock,
+  );
+  assert.equal(
+    await permission.allowed(scope, {
+      kind: "mapped",
+      subject: "account",
+      issuedAt: Math.floor(Date.now() / 1000),
+    }),
+    false,
+  );
+  await assert.rejects(
+    service.deploy(owner, grace, "app", { port: 3000 }),
+    /live deployment does not match/,
+  );
+  assert.equal(deployments.records.length, 2);
+});
+
 test("after a deletion unpublished an app, a deploy that omits capabilities doesn't give its Everything API access back", async () => {
   const { artifacts, app, deployments, scope, service } = await fixture();
   await service.deploy(owner, ada, "app", {
-    capabilities: ["everything-api"],
+    capabilities: ["everything-api", "teammate-thread-reset"],
     database: true,
     diskGi: 1,
   });

@@ -287,7 +287,7 @@ test("ChatGPT tools say strict: false and keep their declared required fields, w
     }
 });
 
-test("deploy_app sends resources and capability requests unchanged and get_app reports the owner's decision", async (context) => {
+test("deploy_app sends resources and capabilities unchanged and get_app reports the effective list", async (context) => {
   const requests: unknown[] = [];
   const deployment = {
     capabilities: ["api-key", "everything-api", "teammate-thread-reset"],
@@ -307,7 +307,7 @@ test("deploy_app sends resources and capability requests unchanged and get_app r
       requests.push([String(url), init?.body && JSON.parse(String(init.body))]);
       return Response.json({
         deployment,
-        threadResetPermission: init?.method === "POST" ? "pending" : "allowed",
+        capabilities: deployment.capabilities,
       });
     },
   );
@@ -325,6 +325,8 @@ test("deploy_app sends resources and capability requests unchanged and get_app r
       null,
       "everything-api",
       ["teammate-thread-reset"],
+      ["everything-api", "teammate-thread-reset", "teammate-thread-reset"],
+      ["everything-api", "unknown"],
       ["everything-api", "everything-api"],
     ].map((capabilities) => ({ name: "deploy_app", input: { capabilities } })),
     ...["192", true, null, 1.5, 0, artifactLimits.memoryMi + 1].map(
@@ -381,10 +383,8 @@ test("deploy_app sends resources and capability requests unchanged and get_app r
     if (index < valid.length) {
       const app = JSON.parse(String(output?.output));
       assert.deepEqual(app.deployment, deployment);
-      assert.equal(
-        app.threadResetPermission,
-        name === "deploy_app" ? "pending" : "allowed",
-      );
+      assert.deepEqual(app.capabilities, deployment.capabilities);
+      assert.equal("threadResetPermission" in app, false);
     } else if ("capabilities" in input)
       assert.match(String(output?.output), /capabilit|teammate-thread-reset/);
     else if ("memoryRequestMi" in input)

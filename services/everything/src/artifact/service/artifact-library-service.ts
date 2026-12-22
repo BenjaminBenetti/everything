@@ -4,7 +4,6 @@ import type {
   ArtifactView,
   ArtifactViewInput,
   ArtifactVisibility,
-  ThreadResetPermissionInput,
 } from "@everything/artifact-contracts";
 import type { AppBackendClient } from "@everything/artifact-contracts/everything-api";
 import {
@@ -13,7 +12,6 @@ import {
   ArtifactRequestFailure,
   ArtifactServiceUnavailableError,
   AppActionConflictError,
-  ThreadResetRequestChangedError,
 } from "../error/artifact-errors.js";
 import type {
   ArtifactGateway,
@@ -127,25 +125,6 @@ export class ArtifactLibraryService implements ArtifactLibrary {
   // ===========================================
   // Thread resets
   // ===========================================
-
-  /** Only the verified owner is the actor. A changed release needs a new decision. */
-  async setThreadResetPermission(
-    ownerId: string,
-    id: string,
-    input: ThreadResetPermissionInput,
-  ): Promise<void> {
-    try {
-      await this.gateway.setThreadResetPermission(
-        ownerActor(ownerId),
-        id,
-        input,
-      );
-    } catch (error) {
-      if (error instanceof ArtifactRequestFailure && error.status === 409)
-        throw new ThreadResetRequestChangedError();
-      throw translate(error);
-    }
-  }
 
   /** Resolve this request afresh. Do not disclose upstream failures or a missing app. */
   async threadResetAllowed(

@@ -70,10 +70,12 @@ Preview and restore accept these exact app catalogs with or without the scoped c
 | --- | --- | --- |
 | v0.22, before memory settings | Defaults | Defaults |
 | v0.23, with memory settings | Saved values | Defaults |
-| With both resource migrations, before thread reset approval | Saved values | Saved values |
-| With both resource migrations and thread reset approval | Saved values | Saved values |
+| With both resource migrations, before the thread reset column | Saved values | Saved values |
+| With both resource migrations and the thread reset column | Saved values | Saved values |
 
-Migration `1797379200000-thread-reset-permission` adds a flag that defaults to false on every deployment. App backups preserve the [reset request](foundation.md#reset-teammate-threads) in the capabilities list. Export and restore both clear the approval flag, even if an archive supplies a true value. After restore, review requests in Apps and allow only the current releases you trust. Older catalogs import without approval. Earlier releases cannot read the new catalog layout. Rolling back the migration discards all approvals. Remove the request from live apps before running a version that does not understand the capability.
+Migration `1797379200000-thread-reset-permission` added `thread_reset_allowed`. The catalog layout is unchanged. New deployments derive this compatibility flag from the [reset capability](foundation.md#reset-teammate-threads). Trusted backups preserve it only with a valid list containing both `everything-api` and `teammate-thread-reset`. An isolated true flag is invalid.
+
+Capture and restore strip inactive reset requests. In v0.28.0 and v0.28.1, pending and revoked requests were indistinguishable, and backups cleared the flag even for enabled deployments. Those archives and older catalogs restore without reset access. A teammate can add it again with `deploy_app` at the user's request. A live upgrade retains enabled pairs. Before rolling back to a version without this capability, remove it from live apps. Rolling back the migration discards the flag.
 
 The migration history, columns and every deployment row must agree. Restore rejects skipped migrations and missing or extra columns. Take a backup before upgrading. Older releases cannot restore a catalog that includes the CPU migration or back up a database that has run it. The scoped client `revert` leaves CPU settings in place. Explicitly rolling back the CPU migration discards custom CPU settings for every release.
 
