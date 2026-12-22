@@ -101,13 +101,34 @@ async function application(context: TestContext) {
         Response.json({ allowed: current && state.allowed })
       );
     },
-    async (owner, id, expected) => {
-      state.lookups++;
-      if (owner !== "owner" || id !== teammate) throw new AgentNotFoundError();
-      if (expected !== state.last) throw new ConversationChangedError();
-      if (state.busy) throw new ConversationBusyError();
-      state.resets++;
-      state.last = null;
+    {
+      async list(owner, id) {
+        if (owner !== "owner" || id !== teammate)
+          throw new AgentNotFoundError();
+        return {
+          messages: state.last
+            ? [
+                {
+                  id: state.last,
+                  role: "assistant",
+                  text: "Ready",
+                  createdAt: new Date().toISOString(),
+                  attachments: [],
+                },
+              ]
+            : [],
+          nextCursor: null,
+        };
+      },
+      async reset(owner, id, expected) {
+        state.lookups++;
+        if (owner !== "owner" || id !== teammate)
+          throw new AgentNotFoundError();
+        if (expected !== state.last) throw new ConversationChangedError();
+        if (state.busy) throw new ConversationBusyError();
+        state.resets++;
+        state.last = null;
+      },
     },
   );
   return {
@@ -236,10 +257,20 @@ for (const [kind, token] of [
     );
     assert.equal(state.resets, 0);
     assert.equal(state.last, last);
-    const success = await reset(headers);
+    const history = async () => {
+      const page = await app.inject({
+        url: `/v1/agents/${teammate}/messages`,
+        headers,
+      });
+      assert.equal(page.statusCode, 200);
+      return page.json().messages;
+    };
+    const reviewed = await history();
+    const success = await reset(headers, { lastMessageId: reviewed.at(-1).id });
     assert.equal(success.statusCode, 204);
     assert.equal(success.body, "");
     assert.equal(state.last, null);
+    assert.deepEqual(await history(), []);
     assert.equal(
       (await reset(headers, { lastMessageId: null })).statusCode,
       204,

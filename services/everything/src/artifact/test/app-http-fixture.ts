@@ -117,7 +117,7 @@ async function keySet(context: TestContext): Promise<string> {
 export async function appHttpFixture(
   context: TestContext,
   fetcher: typeof fetch,
-  reset?: HttpDependencies["conversations"]["reset"],
+  conversations?: Pick<HttpDependencies["conversations"], "list" | "reset">,
 ) {
   const gateway = new HttpArtifactGateway(
     {
@@ -168,8 +168,11 @@ export async function appHttpFixture(
     agentActivity: unusedOperations(),
     profiles: unusedOperations(),
     removal: unusedOperations(),
-    conversations: reset
-      ? { ...unusedOperations<HttpDependencies["conversations"]>(), reset }
+    conversations: conversations
+      ? {
+          ...unusedOperations<HttpDependencies["conversations"]>(),
+          ...conversations,
+        }
       : unusedOperations(),
     channels: unusedOperations(),
     attachments: unusedOperations(),
