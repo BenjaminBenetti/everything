@@ -115,6 +115,74 @@ function seedMapped(keycloak: FakeKeycloak) {
   });
 }
 
+test("a reset checks the current mapped service account read-only and never follows it to a scoped binding", async () => {
+  const s = setup();
+  const mapped = seedMapped(s.keycloak);
+  await s.capabilities.reconcile(owner, [
+    "everything-api",
+    "teammate-thread-reset",
+  ]);
+  s.keycloak.calls.length = 0;
+  const token = {
+    kind: "mapped",
+    subject: mapped.account,
+    issuedAt: 1,
+  } as const;
+  const check = (subject = token.subject) =>
+    s.capability.currentClient(owner, { ...token, subject });
+  assert.equal(await check(), true);
+  assert.equal(await check("another"), false);
+  assert.equal(
+    await s.capability.currentClient(owner, { ...token, kind: "scoped" }),
+    false,
+  );
+  mapped.representation.enabled = false;
+  assert.equal(await check(), false);
+  mapped.representation.enabled = true;
+  mapped.representation.publicClient = true;
+  assert.equal(await check(), false);
+  mapped.representation.publicClient = false;
+  mapped.accountEnabled = false;
+  assert.equal(await check(), false);
+  mapped.accountEnabled = true;
+  mapped.accountName = "replaced";
+  assert.equal(await check(), false);
+  delete mapped.accountName;
+  const { attributes, protocolMappers } = mapped.representation;
+  mapped.representation.attributes = {
+    [everythingAppClaims.app]: owner.id,
+    [everythingAppClaims.owner]: "another-owner",
+  };
+  assert.equal(await check(), false);
+  mapped.representation.attributes = attributes;
+  mapped.representation.protocolMappers = [];
+  assert.equal(await check(), false);
+  mapped.representation.protocolMappers = protocolMappers;
+  assert.equal(await check(), true);
+  mapped.account = randomUUID();
+  assert.equal(await check(), false);
+  assert.deepEqual(s.keycloak.writes(), []);
+  s.keycloak.clients.clear();
+  assert.equal(await check(), false);
+  s.activation.adopted = true;
+  await s.bindings.reserve(scope, randomUUID());
+  const scoped = { ...token, kind: "scoped", subject: "current" } as const;
+  const active = () => s.capability.currentClient(owner, scoped);
+  await s.bindings.pin(scope, 1, "current");
+  assert.equal(await active(), false);
+  await s.bindings.activate(scope, 1);
+  assert.equal(await active(), true);
+  assert.equal(
+    await s.capability.currentClient(owner, { ...scoped, subject: "old" }),
+    false,
+  );
+  assert.equal(await check("current"), false);
+  await s.bindings.revoke(scope);
+  assert.equal(await active(), false);
+  await s.bindings.markDeleting(scope);
+  assert.equal(await active(), false);
+});
+
 test("a first-time app waits for the activation gate before anything is reserved or created", async () => {
   const s = setup();
   s.activation.waiting = "release";

@@ -10,6 +10,8 @@
 .artifact-card {
   position: relative;
   isolation: isolate;
+  display: flex;
+  flex-direction: column;
   background: var(--surface-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-panel);
@@ -191,8 +193,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 13px;
+  margin-top: auto;
+  padding-top: 13px;
   color: var(--text-secondary);
   font-size: 11px;
 }
@@ -206,6 +210,7 @@
   position: relative;
   z-index: 1;
   flex: none;
+  margin-left: auto;
 }
 .artifact-controls .artifact-delete:hover {
   color: var(--text-danger);
@@ -327,6 +332,61 @@
   }
   .artifact-card {
     padding: 19px;
+  }
+}
+
+/* ===========================================
+   Main thread reset permission
+   =========================================== */
+.artifact-thread-reset {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-default);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.artifact-thread-reset p {
+  font-weight: 550;
+}
+.artifact-thread-reset [role="status"] {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.artifact-thread-reset .permission-allowed {
+  color: var(--text-accent);
+}
+.artifact-thread-reset .button {
+  scroll-margin-block: 16px;
+  min-width: 76px;
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+/* Long app names and short landscape screens must leave the confirmation reachable. */
+.dialog-with-footer.artifact-thread-reset-dialog {
+  overflow-y: auto;
+}
+.artifact-thread-reset-dialog .dialog-copy {
+  white-space: pre-line;
+}
+.artifact-thread-reset-dialog .dialog-body {
+  flex-shrink: 0;
+}
+.artifact-thread-reset-dialog .form-error {
+  margin: 0 0 16px;
+}
+@media (max-width: 650px) {
+  .artifact-thread-reset .button {
+    min-height: 44px;
+  }
+  .artifact-thread-reset-dialog .dialog-head h2 {
+    font-size: 22px;
   }
 }
 

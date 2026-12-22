@@ -24,7 +24,7 @@ import {
 export async function conversationController(
   app: FastifyInstance,
   conversations: ConversationOperations,
-  requireSignedInUser: (request: FastifyRequest) => void,
+  requireResetAccess: (request: FastifyRequest) => void | Promise<void>,
 ): Promise<void> {
   app.get<{ Params: AgentParams; Querystring: MessageHistoryQuery }>(
     "/agents/:agentId/messages",
@@ -76,12 +76,13 @@ export async function conversationController(
       schema: {
         summary: "Reset a teammate's main thread",
         description:
-          "Only the signed-in owner in Everything can clear the main chat and its model context. Pass the last visible message ID, or null for an empty chat. Returns 409 if the history changed or work is still in progress. Settings, files, jobs and private sessions stay in place.",
+          "Clears the teammate’s main chat and model context. Settings, files, jobs, channels and private sessions stay in place. Accepts the signed-in owner from Everything’s own origin or a running app backend with everything-api, teammate-thread-reset and explicit owner approval for this release in Apps. Existing apps must request it too. Approval permits repeated calls until revoked or redeployed. GET the latest messages, ask for explicit confirmation, then pass the last visible message ID as lastMessageId, or null for an empty chat. A denied app gets 403 APP_THREAD_RESET_FORBIDDEN. A busy teammate or changed history returns 409. Review the chat and confirm again instead of retrying automatically.",
+        security: [{ browserSession: [] }, { bearerAuth: [] }],
         params: agentParams,
         body: resetMainThreadBody,
         response: { 204: noContentResponse },
       },
-      onRequest: async (request) => requireSignedInUser(request),
+      onRequest: async (request) => requireResetAccess(request),
     },
     async (request, reply) => {
       await conversations.reset(

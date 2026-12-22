@@ -60,7 +60,7 @@ test("teammates get every app tool, each described for the model", () => {
   }
 });
 
-test("no teammate tool or tool input can make an app public, and the prompt says only the user can", () => {
+test("no teammate tool can make an app public or approve a thread reset request", () => {
   const tools = appTools({} as ArtifactWorkbench, context);
   assert.ok(
     !tools.some((tool) => /public|visibility|share/i.test(tool.name)),
@@ -68,6 +68,11 @@ test("no teammate tool or tool input can make an app public, and the prompt says
   );
   for (const tool of tools) {
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
+    assert.doesNotMatch(
+      JSON.stringify(tool.parameters),
+      /threadResetPermission|threadResetAllowed/,
+      tool.name,
+    );
     assert.doesNotMatch(
       JSON.stringify(tool.parameters),
       /visibility|\bpublic\b/i,
@@ -80,6 +85,10 @@ test("no teammate tool or tool input can make an app public, and the prompt says
     systemPrompt: "Help.",
   });
   assert.match(prompt, /Apps are private/);
+  assert.match(
+    prompt,
+    /teammate-thread-reset.+fresh approval from the owner in Apps/,
+  );
   assert.match(prompt, /Only the user can make an app public/);
   assert.match(prompt, /you can't/);
 });
@@ -108,7 +117,7 @@ test("list_apps returns the shared apps under the name the model uses", async ()
   });
 });
 
-test("deploy_app forwards explicit capability grants and removals, and explains backend credentials", async () => {
+test("deploy_app forwards explicit capability requests and removals, and explains backend credentials", async () => {
   const calls: unknown[] = [];
   const workbench = {
     /** Record the owner-bound deployment settings passed by the teammate tool. */
@@ -120,7 +129,8 @@ test("deploy_app forwards explicit capability grants and removals, and explains 
   const tool = appTools(workbench, context).find(
     (tool) => tool.name === appToolNames.deploy,
   )!;
-  for (const capabilities of [["everything-api"], ["api-key"], []])
+  const requests = ["api-key", "teammate-thread-reset", "everything-api"];
+  for (const capabilities of [["everything-api"], ["api-key"], requests, []])
     await tool.execute(
       "call",
       { app: "app", capabilities } as never,
@@ -131,6 +141,7 @@ test("deploy_app forwards explicit capability grants and removals, and explains 
   assert.deepEqual(calls, [
     ["owner", "app", { capabilities: ["everything-api"] }],
     ["owner", "app", { capabilities: ["api-key"] }],
+    ["owner", "app", { capabilities: requests }],
     ["owner", "app", { capabilities: [] }],
   ]);
   for (const name of [
@@ -145,6 +156,19 @@ test("deploy_app forwards explicit capability grants and removals, and explains 
   assert.match(tool.description, /X-Api-Key/);
   assert.match(tool.description, /APP_API_KEY/);
   assert.match(tool.description, /revokes/);
+  assert.match(tool.description, /teammate-thread-reset/);
+  assert.match(tool.description, /owner must allow Reset teammate threads/);
+  assert.match(tool.description, /Never retry a 409 automatically/);
+  assert.match(JSON.stringify(tool.parameters), /teammate-thread-reset/);
+  for (const capabilities of [
+    null,
+    "everything-api",
+    ["teammate-thread-reset"],
+    ["api-key", "api-key"],
+  ])
+    assert.throws(() => tool.prepareArguments!({ app: "app", capabilities }), {
+      code: "INVALID_APP_CAPABILITIES",
+    });
 });
 
 test("deploy_app forwards named credentials, and list_credentials reports metadata only", async () => {

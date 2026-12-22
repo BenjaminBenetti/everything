@@ -17,6 +17,12 @@ export interface DeploymentRepository extends Repository<
     scope: WithinArtifactScope,
     deployment: NewDeployment,
   ): Promise<Deployment>;
+  /** Change only the specified deployment's approval, even when the same build is deployed again. */
+  setThreadResetAllowed(
+    scope: WithinArtifactScope,
+    release: number,
+    allowed: boolean,
+  ): Promise<boolean>;
   /** Delete all but the newest `keep` deployments, never deleting the protected release. */
   prune(
     scope: WithinArtifactScope,

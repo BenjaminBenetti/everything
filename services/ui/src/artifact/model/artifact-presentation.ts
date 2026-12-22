@@ -1,7 +1,8 @@
-import type {
-  ArtifactStatus,
-  ArtifactSummary,
-  ArtifactVisibility,
+import {
+  requestsThreadReset,
+  type ArtifactStatus,
+  type ArtifactSummary,
+  type ArtifactVisibility,
 } from "@everything/artifact-contracts";
 
 import {
@@ -92,6 +93,24 @@ export const visibilityLabels: Readonly<
   },
 };
 
+/** Only a current request with an explicit server decision has a control in Apps. */
+export function threadResetPermission(
+  app: ArtifactSummary,
+): ArtifactSummary["threadResetPermission"] {
+  if (
+    app.kind !== "dynamic" ||
+    !Number.isSafeInteger(app.release) ||
+    app.release < 1 ||
+    app.status === "unpublished" ||
+    !requestsThreadReset(app.capabilities)
+  )
+    return undefined;
+  const permission = app.threadResetPermission;
+  return permission === "pending" || permission === "allowed"
+    ? permission
+    : undefined;
+}
+
 /** What making this app public would let anyone with its link do, in the order to read it. */
 export function publicConsequences(app: ArtifactSummary): string[] {
   return [
@@ -99,6 +118,11 @@ export function publicConsequences(app: ArtifactSummary): string[] {
     ...(app.capabilities.includes("everything-api")
       ? [
           "This app can use the Everything API as you, so visitors can make it do anything it does for you.",
+        ]
+      : []),
+    ...(threadResetPermission(app) === "allowed"
+      ? [
+          "If this app exposes thread resets, visitors could clear your teammates’ main chats and model context.",
         ]
       : []),
     ...(app.capabilities.includes("api-key")

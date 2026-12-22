@@ -1,5 +1,5 @@
 import { PatchStrategy } from "@kubernetes/client-node";
-import type { ArtifactCapability } from "@everything/artifact-contracts";
+import type { ProvisionedCapability } from "@everything/artifact-contracts";
 import {
   ignoreNotFound,
   isNotFound,
@@ -14,7 +14,7 @@ import type { CapabilitySecrets } from "../interface/artifact-capabilities.js";
 import type { CapabilitySecretReader } from "../interface/capability-secret-reader.js";
 
 /** Name of the app's Secret for one provisioned capability. */
-function secretName(appId: string, capability: ArtifactCapability): string {
+function secretName(appId: string, capability: ProvisionedCapability): string {
   return `${artifactResourceName(appId)}-${capability}`;
 }
 
@@ -39,7 +39,7 @@ export class KubernetesCapabilitySecrets
   /** Apply values as Secret data, keeping secret values out of pod manifests. */
   async write(
     appId: string,
-    capability: ArtifactCapability,
+    capability: ProvisionedCapability,
     values: Readonly<Record<string, string>>,
   ): Promise<string> {
     const name = secretName(appId, capability);
@@ -73,7 +73,10 @@ export class KubernetesCapabilitySecrets
   }
 
   /** Remove the capability's credentials, succeeding when already absent. */
-  async remove(appId: string, capability: ArtifactCapability): Promise<void> {
+  async remove(
+    appId: string,
+    capability: ProvisionedCapability,
+  ): Promise<void> {
     await ignoreNotFound(() =>
       this.clients.core.deleteNamespacedSecret({
         name: secretName(appId, capability),
@@ -84,7 +87,7 @@ export class KubernetesCapabilitySecrets
   /** Read the app's current credentials, distinguishing absence from a failed lookup. */
   async read(
     appId: string,
-    capability: ArtifactCapability,
+    capability: ProvisionedCapability,
   ): Promise<Readonly<Record<string, string>> | undefined> {
     try {
       const secret = await this.clients.core.readNamespacedSecret({

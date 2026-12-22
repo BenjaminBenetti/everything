@@ -27,6 +27,12 @@ export interface ScopedAppApiClientRequest {
  * artifact service's binding, not the token, says which owner they act for.
  */
 export interface AppApiClients {
+  /** Check a mapped client's current service account without repairing it or reading its secret. */
+  matchesMapped(
+    appId: string,
+    ownerId: string,
+    subject: string,
+  ): Promise<boolean>;
   /**
    * Repair the app's mapped client while preserving its secret; undefined when no client has the
    * app's client ID. Any other client with that ID is refused, never adopted.

@@ -15,6 +15,7 @@ const rawBody = Type.String({
 export async function registerApiDocumentation(
   app: FastifyInstance,
   publisher: ApiDocumentationPublisher,
+  sessionCookieName: string,
 ): Promise<void> {
   await app.register(swagger, {
     openapi: {
@@ -23,7 +24,7 @@ export async function registerApiDocumentation(
         title: "Everything API",
         version: "1.0.0",
         description:
-          "Generated from the running service's registered authenticated routes and JSON schemas. Apps request the everything-api capability. Their backend receives EVERYTHING_API_URL, EVERYTHING_TOKEN_URL, EVERYTHING_CLIENT_ID, and EVERYTHING_CLIENT_SECRET. POST grant_type=client_credentials, client_id, and client_secret as application/x-www-form-urlencoded to EVERYTHING_TOKEN_URL, then use the returned access_token as Authorization: Bearer for these routes under EVERYTHING_API_URL. App tokens act as the app owner. Keep credentials and tokens on the backend. An app's APP_API_KEY, from the api-key capability, only lets external callers reach that app on the app origin; these routes never accept it. Browser sessions are also accepted by these routes. Resource ownership is enforced by each endpoint; workspaces and worker settings are installation-wide. Browser sign-in, OAuth callbacks, health probes, and internal service routes are outside this definition. Expected errors return {code, message}.",
+          "Generated from the running service's registered authenticated routes and JSON schemas. Apps request the everything-api capability. Their backend receives EVERYTHING_API_URL, EVERYTHING_TOKEN_URL, EVERYTHING_CLIENT_ID, and EVERYTHING_CLIENT_SECRET. POST grant_type=client_credentials, client_id, and client_secret as application/x-www-form-urlencoded to EVERYTHING_TOKEN_URL, then use the returned access_token as Authorization: Bearer under EVERYTHING_API_URL. Keep credentials and tokens on the backend. App tokens act as the app owner where permitted. Some operations require the signed-in owner's browser. To reset a main thread, deploy with both everything-api and teammate-thread-reset and get the owner's approval in Apps for that release. The owner can revoke permission there. An app's APP_API_KEY only lets external callers reach that app on the app origin. These routes never accept it. Each endpoint enforces ownership. Workspaces and worker settings are installation-wide. Browser sign-in, OAuth callbacks, health probes, and internal service routes are outside this definition. Expected errors return {code, message}.",
       },
       servers: [
         {
@@ -35,6 +36,13 @@ export async function registerApiDocumentation(
       components: {
         securitySchemes: {
           bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+          browserSession: {
+            type: "apiKey",
+            in: "cookie",
+            name: sessionCookieName,
+            description:
+              "A signed-in browser session. Changes require Everything’s exact origin.",
+          },
         },
       },
       security: [{ bearerAuth: [] }],

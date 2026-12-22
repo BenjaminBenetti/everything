@@ -45,6 +45,7 @@ const author = { id: "agent", name: "Ada" };
 function keycloak() {
   const scoped = new Map<string, { appId: string; subject: string }>();
   const clients: AppApiClients = {
+    matchesMapped: async () => false,
     repairMapped: async () => undefined,
     requireAppApiScope: async () => {},
     provisionScoped: async ({ appId, keycloakId, subject }) => {

@@ -1,5 +1,13 @@
 import { ApplicationError } from "@everything/errors";
 
+/** The teammate needs to correct the app's requested capabilities. */
+export class InvalidAppCapabilitiesError extends ApplicationError {
+  /** Explain which part of the list to change. */
+  constructor(problem: string) {
+    super(400, "INVALID_APP_CAPABILITIES", problem);
+  }
+}
+
 /** A teammate supplied invalid memory settings before the app was deployed. */
 export class InvalidAppMemoryError extends ApplicationError {
   /** Tell the teammate which setting to change. */
@@ -69,6 +77,18 @@ export class AppActionConflictError extends ApplicationError {
       409,
       "APP_ACTION_CONFLICT",
       "The app can’t do that in its current state. Refresh its status and try again.",
+    );
+  }
+}
+
+/** The app no longer has the permission request the owner saw. */
+export class ThreadResetRequestChangedError extends ApplicationError {
+  /** A newer deployment always needs its own decision. */
+  constructor() {
+    super(
+      409,
+      "THREAD_RESET_REQUEST_CHANGED",
+      "This app’s request changed. Review the current release in Apps.",
     );
   }
 }

@@ -11,6 +11,7 @@ test("capabilities inject exactly the requested app credentials, detect changes,
     assert.fail("an app with a mapped client never uses scoped clients");
   const capability = new EverythingApiCapability(
     {
+      matchesMapped: unused,
       /** Bind the provisioned client to the app's immutable ID and owner. */
       repairMapped: async (app, owner) => {
         assert.deepEqual([app, owner], ["app", "owner"]);
@@ -70,9 +71,31 @@ test("capabilities inject exactly the requested app credentials, detect changes,
   assert.deepEqual(enabled.secretNames, ["app-api-secret"]);
   assert.doesNotMatch(JSON.stringify(enabled), /app-secret-1/);
   assert.deepEqual(
-    await capabilities.reconcile(owner, ["everything-api"]),
+    await capabilities.reconcile(owner, [
+      "everything-api",
+      "teammate-thread-reset",
+    ]),
     enabled,
   );
+  // A permission request neither gets a Secret nor excuses any missing provider.
+  const before = calls.length;
+  await assert.rejects(
+    capabilities.reconcile(owner, ["teammate-thread-reset"]),
+    /everything-api/,
+  );
+  await assert.rejects(
+    capabilities.reconcile(owner, [
+      "everything-api",
+      "api-key",
+      "teammate-thread-reset",
+    ]),
+    /Unsupported app capability/,
+  );
+  await assert.rejects(
+    capabilities.reconcile(owner, ["everything-api", "everything-api"]),
+    /only once/,
+  );
+  assert.equal(calls.length, before);
   clientSecret = "app-secret-2";
   assert.notEqual(
     (await capabilities.reconcile(owner, ["everything-api"])).fingerprint,

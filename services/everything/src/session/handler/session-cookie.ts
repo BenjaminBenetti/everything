@@ -13,7 +13,8 @@ export class SessionCookie {
   // ===========================================
 
   private readonly secure: boolean;
-  private readonly name: string;
+  /** The public cookie name for the generated API definition. Values stay HttpOnly. */
+  readonly name: string;
 
   /** Derive transport policy only from trusted deployment configuration. */
   constructor(private readonly publicOrigin: string) {

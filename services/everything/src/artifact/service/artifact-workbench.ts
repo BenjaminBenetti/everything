@@ -3,6 +3,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   defaultDeploymentSettings,
+  deploymentCapabilitiesProblem,
   deploymentCpuProblem,
   deploymentMemoryProblem,
 } from "@everything/artifact-contracts";
@@ -25,6 +26,7 @@ import {
   type CredentialGrants,
 } from "../../credential/service/credential-grants.js";
 import {
+  InvalidAppCapabilitiesError,
   InvalidAppCpuError,
   InvalidAppMemoryError,
 } from "../error/artifact-errors.js";
@@ -68,6 +70,13 @@ export type WorkbenchDeployInput = Omit<DeployInput, "credentials"> & {
   /** Omit to keep the app's credentials; an empty list removes them. */
   readonly credentials?: readonly CredentialBindingRequest[];
 };
+
+/** Only an omitted list inherits the current requests. Reject malformed lists before resolving credentials. */
+export function requireValidAppCapabilities(capabilities: unknown): void {
+  if (capabilities === undefined) return;
+  const problem = deploymentCapabilitiesProblem(capabilities);
+  if (problem) throw new InvalidAppCapabilitiesError(problem);
+}
 
 /** Reject malformed tool arguments and, when known, conflicts with inherited settings. */
 export function requireValidAppResources(
@@ -318,6 +327,7 @@ export class ArtifactWorkbench {
     reference: string,
     { credentials, ...input }: WorkbenchDeployInput,
   ): Promise<ArtifactDetails> {
+    requireValidAppCapabilities(input.capabilities);
     const actor = this.actor(context);
     if (!credentials?.length)
       return this.named(

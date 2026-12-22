@@ -73,6 +73,7 @@ import { AppCredentials } from "../../credential/service/app-credentials.js";
 import { CredentialDistribution } from "../../credential/service/credential-distribution.js";
 
 import { ArtifactVisibilityService } from "../../artifact/service/artifact-visibility-service.js";
+import { ThreadResetPermission } from "../../artifact/service/thread-reset-permission.js";
 
 /** Assemble concrete adapters once at the process boundary and own their lifecycle. */
 async function main(): Promise<void> {
@@ -141,6 +142,16 @@ async function main(): Promise<void> {
     new HttpScopedClientReader(config.appApi.backupSupportUrl),
     appApiClients,
   );
+  const everythingApi = new EverythingApiCapability(
+    appApiClients,
+    new PostgresAppApiClientBindingRepository(database),
+    appApiActivation,
+    {
+      apiUrl: config.appApi.apiUrl,
+      tokenUrl: `${config.appApi.protocolUrl}/token`,
+    },
+    new ScopedClientFence(database),
+  );
   const reconciler = new WorkloadReconciler(
     artifactRepository,
     deploymentRepository,
@@ -148,19 +159,7 @@ async function main(): Promise<void> {
     new PostgresArtifactDatabases(dataDatabase, config.artifactData),
     config.registry.pullHost,
     new ProvisionedArtifactCapabilities(
-      [
-        new EverythingApiCapability(
-          appApiClients,
-          new PostgresAppApiClientBindingRepository(database),
-          appApiActivation,
-          {
-            apiUrl: config.appApi.apiUrl,
-            tokenUrl: `${config.appApi.protocolUrl}/token`,
-          },
-          new ScopedClientFence(database),
-        ),
-        new ApiKeyCapability(apiKeyStore),
-      ],
+      [everythingApi, new ApiKeyCapability(apiKeyStore)],
       capabilitySecrets,
     ),
     lock,
@@ -306,6 +305,13 @@ async function main(): Promise<void> {
       reconciler,
     ),
     visibility: new ArtifactVisibilityService(artifactRepository, lookup, lock),
+    threadReset: new ThreadResetPermission(
+      artifactRepository,
+      deploymentRepository,
+      everythingApi,
+      orchestrator,
+      lock,
+    ),
     revisions: new RevisionService(
       artifactRepository,
       revisionRepository,

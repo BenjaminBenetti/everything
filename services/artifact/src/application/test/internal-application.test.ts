@@ -121,6 +121,10 @@ async function application(
       reconcile: async () => {},
     }),
     visibility: new ArtifactVisibilityService(artifacts, lookup, lock),
+    threadReset: {
+      change: async () => assert.fail("unverified service client"),
+      allowed: async () => assert.fail("unverified service client"),
+    },
     revisions: new RevisionService(artifacts, revisions, content, lookup, lock),
     builds,
     deployments: {} as DeploymentService,
@@ -185,6 +189,9 @@ test("deployment requests reject unknown, duplicate, and malformed capabilities 
   for (const capabilities of [
     ["unknown"],
     ["everything-api", "everything-api"],
+    ["teammate-thread-reset"],
+    ["api-key", "teammate-thread-reset"],
+    ["everything-api", "teammate-thread-reset", "teammate-thread-reset"],
     "everything-api",
     [1],
   ]) {

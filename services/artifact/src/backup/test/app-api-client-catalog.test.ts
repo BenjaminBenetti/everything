@@ -16,6 +16,7 @@ import { PostgresDeploymentRepository } from "../../deployment/repository/postgr
 import { DeploymentEntity } from "../../deployment/schema/deployment-entity.js";
 import { DeploymentMemory1797206400000 } from "../../persistence/migration/1797206400000-deployment-memory.js";
 import { DeploymentCpu1797292800000 } from "../../persistence/migration/1797292800000-deployment-cpu.js";
+import { ThreadResetPermission1797379200000 } from "../../persistence/migration/1797379200000-thread-reset-permission.js";
 import {
   records as recordFile,
   writeRecord,
@@ -293,23 +294,31 @@ test(
 async function capturePrevious(
   source: DataSource,
   archive: string,
-  version: "0.22" | "0.23",
+  version: "0.22" | "0.23" | "0.27",
   deferred: boolean,
 ) {
   await source.undoLastMigration();
+  if (version !== "0.27") await source.undoLastMigration();
   if (version === "0.22") await source.undoLastMigration();
   if (deferred) await adopt(source);
+  const { threadResetAllowed: _approval, ...withCpu } =
+    DeploymentEntity.options.columns;
   const {
     cpuRequestMilli: _cpuRequest,
     cpuLimitMilli: _cpuLimit,
     ...withMemory
-  } = DeploymentEntity.options.columns;
+  } = withCpu;
   const {
     memoryRequestMi: _memoryRequest,
     memoryLimitMi: _memoryLimit,
     ...withoutMemory
   } = withMemory;
-  const columns = version === "0.22" ? withoutMemory : withMemory;
+  const columns =
+    version === "0.22"
+      ? withoutMemory
+      : version === "0.23"
+        ? withMemory
+        : withCpu;
   const legacy = new DataSource({
     ...source.options,
     entities: Object.values(source.options.entities!).map((entity) =>
@@ -319,8 +328,9 @@ async function capturePrevious(
     ),
     migrations: Object.values(source.options.migrations!).filter(
       (migration) =>
-        migration !== DeploymentCpu1797292800000 &&
-        (version === "0.23" || migration !== DeploymentMemory1797206400000),
+        migration !== ThreadResetPermission1797379200000 &&
+        (version === "0.27" || migration !== DeploymentCpu1797292800000) &&
+        (version !== "0.22" || migration !== DeploymentMemory1797206400000),
     ),
   });
   await legacy.initialize();
@@ -374,7 +384,7 @@ test(
   },
 );
 
-for (const version of ["0.22", "0.23"] as const)
+for (const version of ["0.22", "0.23", "0.27"] as const)
   for (const deferred of [false, true])
     test(
       `v${version} migration and restore ${deferred ? "with" : "without"} scoped clients preserve resources and reject mixed rows`,
@@ -388,19 +398,25 @@ for (const version of ["0.22", "0.23"] as const)
         const app = await records.app();
         await records.deploy(app, 1, []);
         await records.deploy(app, 2, [], {
-          resources: { memoryRequestMi: 321, memoryLimitMi: 654 },
+          resources: {
+            memoryRequestMi: 321,
+            memoryLimitMi: 654,
+            cpuRequestMilli: 225,
+            cpuLimitMilli: 2400,
+          },
         });
         const old = next();
         await capturePrevious(source, old, version, deferred);
         const oldHeader = await header(old);
         assert.doesNotMatch(
           oldHeader,
-          /cpu_request_milli|cpu_limit_milli|DeploymentCpu/,
+          /thread_reset_allowed|ThreadResetPermission/,
         );
+        assert.equal(oldHeader.includes("DeploymentCpu"), version === "0.27");
         assert.equal(oldHeader.includes("AppApiClientBindings"), deferred);
         assert.equal(
           oldHeader.includes("DeploymentMemory"),
-          version === "0.23",
+          version !== "0.22",
         );
         // Only archive imports can use historical layouts. The live database must be fully migrated.
         await assert.rejects(
@@ -418,9 +434,11 @@ for (const version of ["0.22", "0.23"] as const)
             row.cpuLimitMilli,
           ]);
         const upgraded = [
-          version === "0.23"
-            ? [2, 321, 654, 50, 1000]
-            : [2, 128, 512, 50, 1000],
+          version === "0.27"
+            ? [2, 321, 654, 225, 2400]
+            : version === "0.23"
+              ? [2, 321, 654, 50, 1000]
+              : [2, 128, 512, 50, 1000],
           [1, 128, 512, 50, 1000],
         ];
         await preview(destination.source, old);
@@ -434,10 +452,18 @@ for (const version of ["0.22", "0.23"] as const)
           applied.map((m) => m.name),
           [
             ...(version === "0.22" ? [DeploymentMemory1797206400000.name] : []),
-            DeploymentCpu1797292800000.name,
+            ...(version === "0.27" ? [] : [DeploymentCpu1797292800000.name]),
+            ThreadResetPermission1797379200000.name,
           ],
         );
         assert.deepEqual(await history(source), upgraded);
+        for (const db of [source, destination.source])
+          assert.deepEqual(
+            (await new PostgresDeploymentRepository(db).list(app)).map(
+              (row) => row.threadResetAllowed,
+            ),
+            [false, false],
+          );
 
         await records.deploy(app, 3, [], {
           resources: {
@@ -488,6 +514,73 @@ for (const version of ["0.22", "0.23"] as const)
     );
 
 test(
+  "a deployment's reset request is portable but only its destination owner can approve it",
+  { skip },
+  async (context) => {
+    const next = await workspace(context);
+    const { source, records } = await migratedDatabase(
+      context,
+      operatorName("source"),
+    );
+    const app = await records.app();
+    const deployments = new PostgresDeploymentRepository(source);
+    const capabilities = ["everything-api", "teammate-thread-reset"] as const;
+    await records.deploy(app, 1, ["everything-api"]);
+    await assert.rejects(
+      deployments.setThreadResetAllowed(app, 1, true),
+      /artifact_deployments_thread_reset_check/,
+    );
+    await records.deploy(app, 2, capabilities);
+    assert.equal(
+      await deployments.setThreadResetAllowed(
+        { ...app, ownerId: "other" },
+        2,
+        true,
+      ),
+      false,
+    );
+    assert.equal(
+      (await deployments.findByRelease(app, 2))?.threadResetAllowed,
+      false,
+    );
+    assert.equal(await deployments.setThreadResetAllowed(app, 2, true), true);
+    const archive = next();
+    await releaseCatalog(source, false).capture(archive);
+    assert.equal(
+      (await deployments.findByRelease(app, 2))?.threadResetAllowed,
+      true,
+    );
+    // Even an archive modified to grant itself access must require destination approval.
+    const path = join(archive, "artifact_deployments.rows");
+    const rows: string[] = [];
+    for await (const record of recordFile(path)) {
+      const row = JSON.parse(record) as Record<string, unknown>;
+      assert.equal(row.thread_reset_allowed, false);
+      rows.push(JSON.stringify({ ...row, thread_reset_allowed: true }));
+    }
+    const file = await open(path, "w");
+    try {
+      for (const row of rows) await writeRecord(file, row);
+    } finally {
+      await file.close();
+    }
+    const destination = await migratedDatabase(context, "artifact");
+    await preview(destination.source, archive);
+    await restore(destination.source, archive, true);
+    const restored = await new PostgresDeploymentRepository(
+      destination.source,
+    ).findByRelease(app, 2);
+    assert.deepEqual(restored?.capabilities, capabilities);
+    assert.equal(restored?.threadResetAllowed, false);
+    await records.deploy(app, 3, capabilities);
+    assert.equal(
+      (await deployments.findByRelease(app, 3))?.threadResetAllowed,
+      false,
+    );
+  },
+);
+
+test(
   "PostgreSQL enforces both per-release resource ranges and request ceilings",
   { skip },
   async (context) => {
@@ -526,23 +619,30 @@ test(
     const original = await header(archive);
     const cpu = DeploymentCpu1797292800000.name;
     const memory = DeploymentMemory1797206400000.name;
+    const approval = ThreadResetPermission1797379200000.name;
     // An empty table rules out rejection by row shape. The header must fail on its own.
     for (const [suffix, columns] of [
-      [[cpu], ["memory_request_mi", "memory_limit_mi"]],
-      [[memory], []],
-      [[memory], ["cpu_limit_milli"]],
-      [[memory], ["cpu_request_milli", "memory_limit_mi"]],
+      [[cpu], ["memory_request_mi", "memory_limit_mi", "thread_reset_allowed"]],
+      [[memory], ["thread_reset_allowed"]],
+      [[memory], ["cpu_limit_milli", "thread_reset_allowed"]],
+      [
+        [memory],
+        ["cpu_request_milli", "memory_limit_mi", "thread_reset_allowed"],
+      ],
       [
         [memory, cpu],
-        ["cpu_request_milli", "cpu_limit_milli"],
+        ["cpu_request_milli", "cpu_limit_milli", "thread_reset_allowed"],
       ],
-      [[cpu, memory], []],
+      [[cpu, memory], ["thread_reset_allowed"]],
+      [[memory, cpu], []],
+      [[memory, cpu, approval], ["thread_reset_allowed"]],
+      [[memory, approval, cpu], []],
     ] as const) {
       const changed = JSON.parse(original) as {
         migrations: string[];
         schema: { table: string; columns: string[] }[];
       };
-      changed.migrations.splice(-2, 2, ...suffix);
+      changed.migrations.splice(-3, 3, ...suffix);
       const table = changed.schema.find(
         (t) => t.table === "artifact_deployments",
       )!;

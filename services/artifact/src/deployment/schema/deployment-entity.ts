@@ -40,6 +40,11 @@ export const DeploymentEntity = new EntitySchema<DeploymentRecord>({
     env: { type: "jsonb" },
     database: { type: "boolean" },
     capabilities: { type: "jsonb", default: () => "'[]'::jsonb" },
+    threadResetAllowed: {
+      name: "thread_reset_allowed",
+      type: "boolean",
+      default: false,
+    },
     diskGi: { name: "disk_gi", type: "integer", nullable: true },
     healthPath: { name: "health_path", type: "text", nullable: true },
   },

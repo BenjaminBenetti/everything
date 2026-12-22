@@ -9,6 +9,7 @@ export function ConfirmationDialog({
   confirmLabel,
   pendingLabel,
   pending = false,
+  confirmDisabled = false,
   error,
   onCancel,
   onConfirm,
@@ -19,6 +20,8 @@ export function ConfirmationDialog({
   confirmLabel: string;
   pendingLabel: string;
   pending?: boolean;
+  /** Keep cancellation available when the reviewed action is no longer valid. */
+  confirmDisabled?: boolean;
   error?: string;
   onCancel: () => void;
   onConfirm: () => void;
@@ -41,7 +44,11 @@ export function ConfirmationDialog({
           >
             Cancel
           </Button>
-          <Button variant="danger" disabled={pending} onClick={onConfirm}>
+          <Button
+            variant="danger"
+            disabled={pending || confirmDisabled}
+            onClick={onConfirm}
+          >
             {pending ? pendingLabel : confirmLabel}
           </Button>
         </div>

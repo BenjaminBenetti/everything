@@ -299,6 +299,18 @@ test("deploying resolves named credentials among the owner's own, after reading 
   };
   await assert.rejects(
     workbench.deploy(context, "bot", {
+      capabilities: ["teammate-thread-reset"],
+      credentials: [{ name: "slack", env: "SLACK_BOT_TOKEN" }],
+    }),
+    { code: "INVALID_APP_CAPABILITIES" },
+  );
+  assert.deepEqual(
+    events,
+    [],
+    "invalid requests never reach the credential store",
+  );
+  await assert.rejects(
+    workbench.deploy(context, "bot", {
       memoryLimitMi: 383,
       credentials: [{ name: "slack", env: "SLACK_BOT_TOKEN" }],
     }),

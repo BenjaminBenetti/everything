@@ -1,5 +1,6 @@
 import {
   defaultDeploymentSettings,
+  deploymentCapabilitiesProblem,
   deploymentCpuProblem,
   deploymentMemoryProblem,
   reservedEnvironmentNames,
@@ -23,6 +24,7 @@ import { BuildNotReadyError } from "../../image/error/build-errors.js";
 import type { BuildRepository } from "../../image/interface/build-repository.js";
 import {
   DiskSizeFixedError,
+  InvalidDeploymentCapabilitiesError,
   InvalidDeploymentCpuError,
   InvalidDeploymentMemoryError,
   ReservedVariableError,
@@ -107,6 +109,8 @@ export class DeploymentService {
       const live = await this.live(artifact);
       const settings = mergeSettings(live ?? defaultDeploymentSettings, input);
       requireValidDeploymentResources(settings);
+      const problem = deploymentCapabilitiesProblem(settings.capabilities);
+      if (problem) throw new InvalidDeploymentCapabilitiesError(problem);
       if (
         settings.diskGi !== null &&
         artifact.diskGi !== null &&

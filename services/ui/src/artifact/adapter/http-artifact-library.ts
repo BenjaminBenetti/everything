@@ -4,6 +4,7 @@ import type {
   ArtifactSummary,
   ArtifactView,
   ArtifactVisibility,
+  ThreadResetPermissionInput,
 } from "@everything/artifact-contracts";
 import type {
   AppCredentialList,
@@ -103,6 +104,26 @@ export class HttpArtifactLibrary implements ArtifactLibrary {
       `/v1/artifacts/${encodeURIComponent(id)}/visibility`,
       { method: "PUT", body: JSON.stringify({ visibility }) },
     );
+  }
+
+  /** Send only the reviewed release and the owner's decision, using the same-origin session. */
+  async setThreadResetPermission(
+    id: string,
+    input: ThreadResetPermissionInput,
+  ): Promise<void> {
+    const acknowledgement = await this.transport.request(
+      `/v1/artifacts/${encodeURIComponent(id)}/thread-reset`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          release: input.release,
+          allowed: input.allowed,
+        }),
+      },
+    );
+    // Only the documented empty 204 response confirms the change for the reviewed release.
+    if (acknowledgement !== undefined)
+      throw new Error("Couldn’t confirm the app’s permission.");
   }
 
   /** Permanently remove a stopped or unpublished app. */

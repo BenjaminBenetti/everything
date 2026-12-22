@@ -31,6 +31,12 @@ export interface LogOptions {
   readonly lines: number;
 }
 
+/** Check which code is running when an operation requires a specific release. */
+export interface RunningRelease {
+  /** Whether the requested release is ready and no previous release is still running. */
+  isReleaseRunning(artifactId: string, release: number): Promise<boolean>;
+}
+
 /** Runs dynamic artifacts as Kubernetes workloads. */
 export interface WorkloadOrchestrator {
   /** Create or update the artifact's workload and Service. */

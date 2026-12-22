@@ -6,6 +6,7 @@ import type { ArtifactDetails } from "@everything/artifact-contracts";
 import type { ArtifactGateway } from "../../artifact/interface/artifact-gateway.js";
 import { ArtifactWorkbench } from "../../artifact/service/artifact-workbench.js";
 import { conversationController } from "../../conversation/controller/conversation-controller.js";
+import { requireMainThreadReset } from "../../conversation/handler/main-thread-reset-access.js";
 import type { ConversationOperations } from "../../conversation/interface/conversation-operations.js";
 import { strictRequestValidation } from "../../http/config/request-validation.js";
 import { SessionCookie } from "../../session/handler/session-cookie.js";
@@ -60,7 +61,11 @@ test("an app's own token can't attach credentials directly, but can message the 
         return { messageId: "message", runId: "run" };
       },
     } as unknown as ConversationOperations,
-    (request) => cookie.requireSignedInUser(request),
+    (request) =>
+      requireMainThreadReset(request, cookie, {
+        threadResetAllowed: async () =>
+          assert.fail("an app ID alone is not a verified backend client"),
+      }),
   );
   const reset = await app.inject({
     method: "POST",
@@ -69,7 +74,7 @@ test("an app's own token can't attach credentials directly, but can message the 
     payload: { lastMessageId: null },
   });
   assert.equal(reset.statusCode, 403);
-  assert.equal(reset.json().code, "SIGNED_IN_USER_REQUIRED");
+  assert.equal(reset.json().code, "APP_THREAD_RESET_FORBIDDEN");
   const attached = await app.inject({
     method: "POST",
     url: `/artifacts/${appId}/credentials`,

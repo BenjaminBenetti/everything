@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { subject } from "@everything/security/fastify";
+import { SignedInUserRequired } from "../../session/error/session-errors.js";
 import type { ArtifactLibrary } from "../interface/artifact-library.js";
 import {
   artifactApiKeyResponse,
@@ -12,9 +13,11 @@ import {
   appVisibilityBody,
   artifactViewBody,
   appParams,
+  threadResetPermissionBody,
   type AppParams,
   type AppVisibilityBody,
   type ArtifactViewBody,
+  type ThreadResetPermissionBody,
 } from "../schema/artifact-request.js";
 
 /** Refuses a request unless a person signed in to the application in their browser made it. */
@@ -114,6 +117,34 @@ export async function artifactController(
         request.params.appId,
         request.body.visibility,
       ),
+  );
+
+  app.put<{ Params: AppParams; Body: ThreadResetPermissionBody }>(
+    "/artifacts/:appId/thread-reset",
+    {
+      schema: {
+        summary:
+          "Allow or revoke an app’s permission to reset teammate threads",
+        description:
+          "Only the signed-in owner can make this choice in Apps from Everything’s own origin. Bearer tokens cannot change it. The current release must request both everything-api and teammate-thread-reset. Approval lets the running app repeatedly clear any of your teammates’ main chats and model context. Revoke at any time, including while stopped. Each deployment needs new approval. A changed release or missing request returns 409.",
+        security: [{ browserSession: [] }],
+        params: appParams,
+        body: threadResetPermissionBody,
+        response: { 204: noContentResponse },
+      },
+      onRequest: async (request) => {
+        requireSignedInUser(request);
+        if (request.identity?.app) throw new SignedInUserRequired();
+      },
+    },
+    async (request, reply) => {
+      await artifacts.setThreadResetPermission(
+        subject(request),
+        request.params.appId,
+        request.body,
+      );
+      return reply.code(204).send();
+    },
   );
 
   app.delete<{ Params: AppParams }>(

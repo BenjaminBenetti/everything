@@ -4,7 +4,9 @@ import type {
   ArtifactView,
   ArtifactViewInput,
   ArtifactVisibility,
+  ThreadResetPermissionInput,
 } from "@everything/artifact-contracts";
+import type { AppBackendClient } from "@everything/artifact-contracts/everything-api";
 
 /** The owner's app library and manual lifecycle controls. */
 export interface ArtifactLibrary {
@@ -26,4 +28,16 @@ export interface ArtifactLibrary {
     id: string,
     visibility: ArtifactVisibility,
   ): Promise<ArtifactSummary>;
+  /** Record the signed-in owner's choice about this specific deployment. */
+  setThreadResetPermission(
+    ownerId: string,
+    id: string,
+    input: ThreadResetPermissionInput,
+  ): Promise<void>;
+  /** Check a verified app's permission before touching a teammate's conversation. */
+  threadResetAllowed(
+    ownerId: string,
+    id: string,
+    client: AppBackendClient,
+  ): Promise<boolean>;
 }

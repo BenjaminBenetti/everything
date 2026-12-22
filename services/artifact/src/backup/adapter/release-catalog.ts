@@ -4,6 +4,14 @@ import type { ReleaseCommitment } from "../../capability/interface/app-api-readi
 import { appApiClientLayout } from "../../capability/schema/app-api-client-layout.js";
 import { DeploymentMemory1797206400000 } from "../../persistence/migration/1797206400000-deployment-memory.js";
 import { DeploymentCpu1797292800000 } from "../../persistence/migration/1797292800000-deployment-cpu.js";
+import { ThreadResetPermission1797379200000 } from "../../persistence/migration/1797379200000-thread-reset-permission.js";
+
+/** Both capture and import keep the request but clear approval. Leave older row shapes intact. */
+async function withoutThreadResetApproval(document: string): Promise<string> {
+  const row = JSON.parse(document) as Record<string, unknown>;
+  if (!Object.hasOwn(row, "thread_reset_allowed")) return document;
+  return JSON.stringify({ ...row, thread_reset_allowed: false });
+}
 
 /**
  * Trusted app catalog policy. Only the destination supplies migrations and derived secrets. The app
@@ -24,7 +32,7 @@ export function releaseCatalog(
         { name: "artifacts" },
         { name: "artifact_revisions" },
         { name: "artifact_builds", regenerateHash: "source_token_hash" },
-        { name: "artifact_deployments" },
+        { name: "artifact_deployments", transform: withoutThreadResetApproval },
         { name: "app_api_keys" },
         { name: "credential_records" },
         { name: "app_credential_generations" },
@@ -32,6 +40,11 @@ export function releaseCatalog(
       ],
       deferred: appApiClientLayout(commitment),
       columnAdditions: [
+        {
+          migration: ThreadResetPermission1797379200000.name,
+          table: "artifact_deployments",
+          columns: ["thread_reset_allowed"],
+        },
         {
           migration: DeploymentCpu1797292800000.name,
           table: "artifact_deployments",

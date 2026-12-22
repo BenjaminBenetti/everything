@@ -83,6 +83,8 @@ test("summaries expose only public capability flags from the owner's current dep
   assert.equal(summary.status, "stopped");
   assert.equal(summary.database, true);
   assert.deepEqual(summary.capabilities, ["everything-api"]);
+  assert.equal("threadResetPermission" in summary, false);
+  assert.equal("threadResetAllowed" in summary, false);
   assert.deepEqual(summary.createdBy, ada);
   assert.deepEqual(summary.updatedBy, grace);
   assert.ok(!JSON.stringify(list).includes("not-public"));
@@ -92,6 +94,7 @@ test("summaries expose only public capability flags from the owner's current dep
   for (const item of list.filter((item) => item.id !== app.id)) {
     assert.equal(item.database, false);
     assert.deepEqual(item.capabilities, []);
+    assert.equal("threadResetPermission" in item, false);
   }
   const details = await service.details(owner, app.id);
   assert.equal(details.deployment?.cpuRequestMilli, 175);

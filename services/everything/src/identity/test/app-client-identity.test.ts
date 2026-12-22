@@ -11,6 +11,7 @@ import {
   type AppClientResolution,
 } from "@everything/artifact-contracts/everything-api";
 import { createKeycloakTokenVerifier } from "@everything/security/keycloak";
+import type { Identity } from "@everything/security/identity";
 import { HttpArtifactGateway } from "../../artifact/adapter/http-artifact-gateway.js";
 import { appClientIdentity, appIdentity } from "../service/app-identity.js";
 
@@ -66,6 +67,7 @@ async function token(
 /** A scoped app client's token, shaped as Keycloak issues them: the app audience alone, no claims. */
 const scoped = {
   sub: account,
+  iat: Math.floor(Date.now() / 1000),
   aud: everythingAppAudience,
   azp: everythingAppClientId(appId),
   client_id: everythingAppClientId(appId),
@@ -122,6 +124,7 @@ test("a scoped app client's token acts for the owner its current binding names, 
   assert.deepEqual(await apiVerifier(resolver).verify(await token(scoped)), {
     subject: "owner",
     app: appId,
+    appClient: { kind: "scoped", subject: account, issuedAt: scoped.iat },
   });
   // Only the verified issuer, client, and subject are looked up; nothing else from the token.
   assert.deepEqual(resolver.asked, [
@@ -132,7 +135,7 @@ test("a scoped app client's token acts for the owner its current binding names, 
 test("tokens for the API's own audience resolve exactly as before, without a lookup", async () => {
   const resolver = lookup();
   const verifier = apiVerifier(resolver);
-  const cases: [string, Record<string, unknown>, unknown][] = [
+  const cases: [string, Record<string, unknown>, Identity][] = [
     [
       "a person",
       { sub: "person", aud: "everything-api", azp: "everything-web" },
@@ -147,6 +150,7 @@ test("tokens for the API's own audience resolve exactly as before, without a loo
       "a mapped app client",
       {
         sub: "legacy-account",
+        iat: scoped.iat,
         aud: "everything-api",
         azp: everythingAppClientId(appId),
         [everythingAppClaims.owner]: "owner",
@@ -157,7 +161,21 @@ test("tokens for the API's own audience resolve exactly as before, without a loo
   ];
   for (const [label, claims, expected] of cases) {
     const signed = await token(claims);
-    assert.deepEqual(await verifier.verify(signed), expected, label);
+    const resolved = await verifier.verify(signed);
+    assert.deepEqual(
+      resolved,
+      expected.app
+        ? {
+            ...expected,
+            appClient: {
+              kind: "mapped",
+              subject: claims.sub,
+              issuedAt: claims.iat,
+            },
+          }
+        : expected,
+      label,
+    );
     assert.deepEqual(await legacy.verify(signed), expected, label);
   }
   // What the single-audience verifier refused is still refused, and never reaches the lookup.

@@ -20,6 +20,7 @@ import { AppCredentials1792627200000 } from "../migration/1792627200000-app-cred
 import { CredentialValues1792713600000 } from "../migration/1792713600000-credential-values.js";
 import { DeploymentMemory1797206400000 } from "../migration/1797206400000-deployment-memory.js";
 import { DeploymentCpu1797292800000 } from "../migration/1797292800000-deployment-cpu.js";
+import { ThreadResetPermission1797379200000 } from "../migration/1797379200000-thread-reset-permission.js";
 import {
   CredentialBindingEntity,
   CredentialGenerationEntity,
@@ -83,6 +84,7 @@ export function createArtifactDatabase(
       CredentialValues1792713600000,
       DeploymentMemory1797206400000,
       DeploymentCpu1797292800000,
+      ThreadResetPermission1797379200000,
     ],
     migrationsTableName: "artifact_migrations",
     migrationsTransactionMode: "all",

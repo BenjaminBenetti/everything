@@ -16,6 +16,18 @@ export class EmptyMessageError extends ApplicationError {
   }
 }
 
+/** An app cannot reset any thread without the current deployment's explicit approval. */
+export class AppThreadResetForbiddenError extends ApplicationError {
+  /** Explain how to request access without revealing whether the target exists. */
+  constructor() {
+    super(
+      403,
+      "APP_THREAD_RESET_FORBIDDEN",
+      "Deploy the app with everything-api and teammate-thread-reset. Ask the owner to allow Reset teammate threads for this release in Apps. Use the running app’s current backend credentials.",
+    );
+  }
+}
+
 /** Reset never stops a turn, discards queued work, or interrupts a monitor. */
 export class ConversationBusyError extends ApplicationError {
   /** Ask the owner to retry when the teammate is idle. */

@@ -145,6 +145,21 @@ test("the production API reflects valid complete schemas, protects the document,
     full.paths["/v1/artifacts"]!.get!.responses[200] as OpenAPIV3.ResponseObject
   ).content!["application/json"]!.schema as OpenAPIV3.SchemaObject;
   assert.match(JSON.stringify(listed), /"api-key"/);
+  assert.match(JSON.stringify(listed), /"teammate-thread-reset"/);
+  assert.match(JSON.stringify(listed), /threadResetPermission/);
+  const decision = full.paths["/v1/artifacts/{appId}/thread-reset"]!.put!;
+  assert.deepEqual(decision.security, [{ browserSession: [] }]);
+  assert.match(decision.description!, /Bearer tokens cannot/);
+  assert.match(decision.description!, /revoke/i);
+  assert.deepEqual(Object.keys(decision.responses).sort(), ["204", "default"]);
+  const reset = full.paths["/v1/agents/{agentId}/messages/reset"]!.post!;
+  assert.deepEqual(reset.security, [
+    { browserSession: [] },
+    { bearerAuth: [] },
+  ]);
+  assert.match(reset.description!, /teammate-thread-reset.*owner approval/);
+  assert.match(reset.description!, /lastMessageId.*409/);
+  assert.match(reset.description!, /APP_THREAD_RESET_FORBIDDEN/);
   assert.doesNotMatch(JSON.stringify(listed), /apiKey/);
   for (const path of Object.values(full.paths)) {
     for (const method of ["get", "post", "put", "patch", "delete"] as const) {
@@ -167,7 +182,7 @@ test("new routes and changed constraints appear automatically without editing a 
     app.get("/health", async () => ({ ready: true }));
     await app.register(
       async (scope) => {
-        await registerApiDocumentation(scope, documentation);
+        await registerApiDocumentation(scope, documentation, "test-session");
         scope.post(
           "/future/:id",
           {

@@ -1,5 +1,13 @@
 import { ApplicationError } from "@everything/errors";
 
+/** The requested backend capabilities cannot form a deployment. */
+export class InvalidDeploymentCapabilitiesError extends ApplicationError {
+  /** Tell the teammate how to fix the request. */
+  constructor(problem: string) {
+    super(400, "INVALID_DEPLOYMENT_CAPABILITIES", problem);
+  }
+}
+
 /** The supplied memory settings cannot be used together or with the app's current settings. */
 export class InvalidDeploymentMemoryError extends ApplicationError {
   /** Explain which memory setting needs to change. */
