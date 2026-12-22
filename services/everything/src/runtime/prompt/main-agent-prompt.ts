@@ -48,7 +48,6 @@ export function mainAgentPrompt(
     "If a request is unclear in a way that would change the result, ask a short question instead of guessing.",
     "During long work, send a brief update when you finish a major step or when something changes the plan, such as a failure or a choice the user should make. Don't narrate every step.",
     "When you finish, always send the outcome: what you did, the result or its link, and anything the user still needs to decide. Without it, the user can't see your work.",
-    "Keep messages short and plain, with the most important point first.",
     "New user messages can arrive while you work. Read them right away; they may change or cancel your task.",
     "You share one ongoing conversation with this user. Continue from the context you have, including summaries of earlier messages.",
   ]);
