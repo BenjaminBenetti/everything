@@ -33,18 +33,28 @@ function product(source: string, start: number, end: number): boolean {
 
 /** Merge ordinary nodes before neutralizing decoded, escaped or reassembled markup. */
 function plain(text: string): string {
-  return text
-    .replace(/<\/?[a-z][^<>]*>/gi, " ")
-    .replace(/\b(?:[a-z][\w+.-]{0,31}:\/\/|www\.|data:image\/)[^\s<>]+/gi, " ")
-    .replace(
-      /(^|\s)[^\s/\\]*[/\\][^\s]*\.(?:avif|bmp|gif|heic|jpe?g|png|svg|webp)(?:[?#][^\s]*)?(?=$|[\s,.;!?])/gi,
-      " ",
-    )
-    .replace(
-      /<(?=[^\s\d])|[[\]\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-      " ",
-    )
-    .replace(/\s+/g, " ");
+  return (
+    text
+      .replace(/<\/?[a-z][^<>]*>/gi, " ")
+      // A second decode downstream must not revive a double-encoded tag or bracket.
+      .replace(
+        /&(?:amp;)*(?:lt|gt|lbrack|rbrack|lsqb|rsqb|#0*(?:38|60|62|91|93)|#x0*(?:26|3c|3e|5b|5d));/gi,
+        " ",
+      )
+      .replace(
+        /\b(?:[a-z][\w+.-]{0,31}:\/\/|www\.|data:image\/)[^\s<>]+/gi,
+        " ",
+      )
+      .replace(
+        /(^|\s)[^\s/\\]*[/\\][^\s]*\.(?:avif|bmp|gif|heic|jpe?g|png|svg|webp)(?:[?#][^\s]*)?(?=$|[\s,.;!?])/gi,
+        " ",
+      )
+      .replace(
+        /<(?=[^\s\d])|[[\]\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+        " ",
+      )
+      .replace(/\s+/g, " ")
+  );
 }
 
 /** Never infer directives from rendered strings. Only recognized nodes can add a typed cue. */
@@ -227,10 +237,13 @@ function boundary(
   let space = start;
   let end = start;
   let heard = false;
+  let last: Unit | undefined;
   for (let index = start; index < units.length; index++) {
     const unit = units[index]!;
     used += cost(unit);
     if (used > readbackLimits.partLength) break;
+    // Keep the punctuation and any closing tags together. Their cost was already reserved.
+    if (typeof unit === "string" || unit.kind !== "close") last = unit;
     if (typeof unit === "string" && word.test(unit)) heard = true;
     if (heard && index === units.length - 1) return units.length;
     if (
@@ -244,8 +257,8 @@ function boundary(
     if (used < readbackLimits.partLength / 2) continue;
     if (units[end] === " ") space = end;
     if (
-      typeof unit === "string" &&
-      (/[。！？]/.test(unit) || (space === end && /[.!?]/.test(unit)))
+      typeof last === "string" &&
+      (/[。！？]/.test(last) || (space === end && /[.!?]/.test(last)))
     )
       sentence = end;
   }
@@ -264,18 +277,23 @@ export function speechParts(source: string, skipActions: boolean): string[] {
   for (let start = 0; start < units.length;) {
     const used = styles.reduce((sum, style) => sum + cost(style), 0);
     const end = boundary(units, start, used, lastWord);
-    let text = styles.map(render).join("");
+    const part: Unit[] = [...styles];
     for (let index = start; index < end; index++) {
       const unit = units[index]!;
       if (typeof unit !== "string") {
         if (unit.kind === "open") styles.push(unit);
         if (unit.kind === "close") styles.pop();
       }
-      text += render(unit);
+      part.push(unit);
     }
-    for (let i = styles.length - 1; i >= 0; i--)
-      text += "</" + styles[i]!.name + ">";
-    parts.push(text);
+    for (let i = styles.length - 1; i >= 0; i--) {
+      const style = styles[i]!;
+      part.push({ ...style, kind: "close", text: "</" + style.name + ">" });
+    }
+    // A split can leave a pause just inside a style whose words are all in the other part.
+    // Keep the cue with speech and drop the empty style on this request only.
+    const clipped = start !== 0 || end !== units.length;
+    parts.push((clipped ? audible(part) : part).map(render).join(""));
     if (parts.length > readbackLimits.parts) throw new ReadbackTextError();
     start = end;
     if (units[start] === " ") start++;

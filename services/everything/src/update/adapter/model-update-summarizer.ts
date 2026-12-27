@@ -29,6 +29,8 @@ export class ModelUpdateSummarizer implements UpdateSummarizer {
   ): Promise<string> {
     if (!update.inference) throw new Error("No summary model is configured");
     signal.throwIfAborted();
+    const text = visibleReply(update.text);
+    if (!text.trim()) throw new Error("No visible message to summarize");
     // Background summaries don't explicitly request the teammate's Fast mode.
     const { speed: _speed, ...selection } = update.inference;
     const { models, model } = await this.inference.create(
@@ -43,7 +45,7 @@ export class ModelUpdateSummarizer implements UpdateSummarizer {
         messages: [
           {
             role: "user",
-            content: visibleReply(update.text),
+            content: text,
             timestamp: Date.now(),
           },
         ],

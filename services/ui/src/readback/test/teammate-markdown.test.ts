@@ -73,6 +73,32 @@ test("literal examples, labels, unsafe markup and original URLs survive next to 
   );
 });
 
+test("adjacent markers and standalone styles preserve action boundaries, URL targets and paragraph breaks", () => {
+  for (const [tagged, plain] of [
+    [
+      "<slow>\n**Goodnight.** [chuckle] [Map](#map).\n</slow>\n\nExamples.",
+      "**Goodnight.** [Map](#map).\n\nExamples.",
+    ],
+    ["  <slow>\n  <soft>\nGoodnight!\n  </soft>\n  </slow>", "Goodnight!"],
+    [
+      "<soft>Visit https://example.test/path</soft>",
+      "Visit https://example.test/path",
+    ],
+    [
+      "<soft>\n| A | B |\n| --- | --- |\n| X | [chuckle] Y |\n</soft>",
+      "| A | B |\n| --- | --- |\n| X | Y |",
+    ],
+    [
+      "<slow>\n<soft>\n    [pause] LOCAL_CODE\n</soft>\n</slow>",
+      "    [pause] LOCAL_CODE",
+    ],
+    ["* [pause] **Bold** and *[sigh] smiles*", "* **Bold** and *smiles*"],
+    ["[pause] [pause] One [pause][pause] two [pause] !", "One two!"],
+  ] as const) {
+    assert.equal(render(tagged), render(plain, false), tagged);
+  }
+});
+
 test("removing markers cannot create an image, link, emphasis, raw HTML or change a real destination", () => {
   const html = render(
     "![pause][word](ok) [x]<soft></soft>(untrusted) <[pause]script> *[pause]*. <x><x>",

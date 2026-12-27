@@ -6,6 +6,7 @@ import {
 } from "@everything/conversation-contracts/readback";
 import { ConversationSearchService } from "../../conversation/service/conversation-search-service.js";
 import { sendMessageTool } from "../../runtime/tool/send-message-tool.js";
+import { ModelUpdateSummarizer } from "../../update/adapter/model-update-summarizer.js";
 import { representUpdate } from "../../update/presenter/update-presenter.js";
 import { speechParts, speechText } from "../model/speech-text.js";
 import { visibleReply } from "../model/teammate-text.js";
@@ -102,6 +103,44 @@ test("standalone styles do not swallow Markdown, fenced code or following paragr
   );
 });
 
+test("indented code, link definitions and malformed HTML blocks never donate speech or suppress other cues", () => {
+  const hidden = "<whisper>\n[cry] SECRET\n</soft>";
+  const mixed = "Wait [pause] here.\n\n" + hidden;
+  assert.equal(visibleReply(mixed), "Wait here.\n\n" + hidden);
+  assert.equal(speechText(mixed, true), "Wait [pause] here.");
+  const code = "    [cry] LOCAL_CODE";
+  const wrapped = "<slow>\n<soft>\n" + code + "\n</soft>\n</slow>";
+  assert.equal(visibleReply(wrapped), code);
+  assert.deepEqual(speechParts(wrapped, true), []);
+  assert.equal(visibleReply("[pause]\n[id]: SECRET"), "");
+  assert.deepEqual(speechParts("[pause] [sigh]\n[id]: SECRET", true), []);
+  const label = "<soft>\nRead [this][id].\n\n[id]: SECRET\n</soft>";
+  assert.equal(speechText(label, true), "<soft>Read this.</soft>");
+});
+
+test("spacing survives runs of controls, inline action edges, standalone tags and adjacent links", () => {
+  for (const [source, visible] of [
+    ["[pause] [sigh] One [pause][pause] two [pause] !", "One two!"],
+    [
+      "Still [pause] **bold** *[sigh] smiles* [pause] now.",
+      "Still **bold** *smiles* now.",
+    ],
+    ["One <slow> two</slow> <soft>three </soft> four", "One two three four"],
+    ["A  [pause] B   C\nD", "A  B   C\nD"],
+    ["  <slow>\n  <soft>\nGoodnight!\n  </soft>\n  </slow>", "Goodnight!"],
+    [
+      "<whisper>\r\nGoodnight!\r\n</whisper>\r\n\r\nBye.",
+      "Goodnight!\r\n\r\nBye.",
+    ],
+    ["See [pause]https://example.test/path", "See https://example.test/path"],
+  ] as const) {
+    assert.equal(visibleReply(source), visible, source);
+  }
+  const url = "<soft>Read https://example.test/private</soft>";
+  assert.equal(visibleReply(url), "Read https://example.test/private");
+  assert.equal(speechText(url, true), "<soft>Read</soft>");
+});
+
 test("GFM-protected examples, filenames, escapes, unsupported tags and unbalanced styles stay literal", () => {
   for (const literal of [
     "`[pause] <soft>LOCAL_CODE</soft>`",
@@ -114,6 +153,7 @@ test("GFM-protected examples, filenames, escapes, unsupported tags and unbalance
     "[pause]\n\n[pause]: private",
     "![pause][id]\n\n[id]: hidden.png",
     "folder/[pause].md [pause].png test[pause].txt [pause]-notes.md",
+    "Open “chapter[pause].txt” and 'file[sigh].md'.",
     "\\[pause] and \\<whisper>words\\</whisper>",
     "[pause\\] [Pause] [pauses] [long pause] [[pause]]",
     "&#91;pause&#93; &lt;soft&gt;words&lt;/soft&gt;",
@@ -137,6 +177,13 @@ test("GFM-protected examples, filenames, escapes, unsupported tags and unbalance
 });
 
 test("decoding, dropping nodes and joining labels can never manufacture a provider control", () => {
+  assert.equal(
+    speechText(
+      "A &amp; B &amp;#x05b;pause&amp;#93; &amp;lt;soft&amp;gt; end",
+      true,
+    ),
+    "A & B pause soft end",
+  );
   for (const source of [
     "[pa**us**e] [pa*action*use] [pau<!-- -->se]",
     "&#x5b;pause&#93; &lbrack;pause&rbrack; \\[pause\\]",
@@ -188,6 +235,20 @@ test("each long part closes and reopens its own nested styles, counts code point
       ),
     );
   }
+});
+
+test("a split after sentence punctuation takes the closing tags and leaves no empty style on the next part", () => {
+  for (const mark of ["。", "！", "？", ".", "!", "?"]) {
+    const first = "<slow><soft>" + "字".repeat(960) + mark + "</soft></slow>";
+    const second = "[pause] " + "界".repeat(1100);
+    assert.deepEqual(speechParts(first + " " + second, true), [first, second]);
+  }
+  const first = "字".repeat(960) + "。";
+  const second = "界".repeat(1100);
+  assert.deepEqual(
+    speechParts("<soft>" + first + " [pause]</soft> " + second, true),
+    ["<soft>" + first + "</soft>", "[pause] " + second],
+  );
 });
 
 test("public delivery rejects cue-only messages, keeps raw Markdown once and leaves private messages alone", async () => {
@@ -269,4 +330,43 @@ test("updates and search clean teammate prose before truncation while historical
   assert.doesNotMatch(hit.message.excerpt, /whisper|pause/);
   assert.equal(hit.after!.excerpt, "Done `[pause]`");
   assert.equal(source.text, text);
+});
+
+test("historical cue-only updates do not start summary inference or leave a blank preview", async () => {
+  const update = {
+    id: "update",
+    ownerId: "owner",
+    createdAt: "",
+    kind: "message" as const,
+    text: "<soft>[pause]</soft>",
+    inference: {
+      provider: "chatgpt" as const,
+      model: "synthetic",
+      effort: "off" as const,
+    },
+  };
+  const summaries = new ModelUpdateSummarizer({
+    async create() {
+      return assert.fail("An empty update must not open a model");
+    },
+  });
+  await assert.rejects(
+    summaries.summarize(update, new AbortController().signal),
+    /No visible message/,
+  );
+  const preview = representUpdate(
+    {
+      ...update,
+      agentId: "teammate",
+      messageId: "message",
+      sourceText: update.text,
+      summary: null,
+      summaryStartedAt: null,
+      summaryStatus: "failed",
+      readAt: null,
+    },
+    0,
+    true,
+  );
+  assert.equal(preview.summary, "This reply has no text.");
 });
