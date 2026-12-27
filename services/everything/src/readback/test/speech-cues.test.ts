@@ -23,16 +23,13 @@ test("the verified vocabulary is exact and case sensitive in display and speech"
   for (const name of speechCues.inline) {
     const tagged = "Wait… [" + name + "] Ready?";
     assert.equal(visibleReply(tagged), "Wait… Ready?");
-    assert.equal(speechText(tagged, true), tagged);
-    assert.deepEqual(speechParts("[" + name + "]", true), []);
+    assert.equal(speechText(tagged), tagged);
+    assert.deepEqual(speechParts("[" + name + "]"), []);
   }
   for (const name of speechCues.paired) {
     const tagged = "<" + name + ">Words 🌍</" + name + ">";
     assert.equal(visibleReply(tagged), "Words 🌍");
-    assert.equal(
-      speechText(tagged, true),
-      "<" + name + ">Words</" + name + ">",
-    );
+    assert.equal(speechText(tagged), "<" + name + ">Words</" + name + ">");
   }
 });
 
@@ -41,34 +38,25 @@ test("actions dominate their cues, clipped styles are dropped and complete neste
     "Wait… [pause] <whisper>Did you hear that?</whisper> *leans in*";
   assert.equal(visibleReply(reply), "Wait… Did you hear that? *leans in*");
   assert.equal(
-    speechText(reply, true),
+    speechText(reply),
     "Wait… [pause] <whisper>Did you hear that?</whisper>",
   );
   assert.equal(
-    speechText(reply, false),
-    "Wait… [pause] <whisper>Did you hear that?</whisper> leans in",
+    speechText(reply, ["I lean in."]),
+    "Wait… [pause] <whisper>Did you hear that?</whisper> I lean in.",
   );
   const nested = "<slow><soft>**Goodnight.** *[sigh] leans in*</soft></slow>";
+  assert.equal(speechText(nested), "<slow><soft>Goodnight.</soft></slow>");
   assert.equal(
-    speechText(nested, true),
-    "<slow><soft>Goodnight.</soft></slow>",
+    speechText(nested, ["I lean in."]),
+    "<slow><soft>Goodnight. I lean in.</soft></slow>",
   );
   assert.equal(
-    speechText(nested, false),
-    "<slow><soft>Goodnight. [sigh] leans in</soft></slow>",
-  );
-  assert.equal(
-    speechText("<slow>*<soft>hidden*</soft> outside</slow>", true),
+    speechText("<slow>*<soft>hidden*</soft> outside</slow>"),
     "<slow>outside</slow>",
   );
-  assert.equal(
-    speechText("<soft>hello *leans</soft>* later", true),
-    "hello later",
-  );
-  assert.equal(
-    speechText("Hello <soft>*waves*</soft> there", true),
-    "Hello there",
-  );
+  assert.equal(speechText("<soft>hello *leans</soft>* later"), "hello later");
+  assert.equal(speechText("Hello <soft>*waves*</soft> there"), "Hello there");
   for (const text of [
     "[pause] [chuckle]",
     "<slow><soft>… [pause]</soft></slow>",
@@ -77,7 +65,7 @@ test("actions dominate their cues, clipped styles are dropped and complete neste
     "<whisper>![x](secret.png)</whisper>",
     "[pause] `LOCAL_CODE`",
   ]) {
-    assert.deepEqual(speechParts(text, true), []);
+    assert.deepEqual(speechParts(text), []);
   }
 });
 
@@ -101,7 +89,7 @@ test("standalone styles do not swallow Markdown, fenced code or following paragr
   assert.match(visible, /<soft>\[laugh\] LOCAL_CODE<\/soft>/);
   assert.doesNotMatch(visible, /whisper|pause/);
   assert.equal(
-    speechText(text, true),
+    speechText(text),
     "<whisper>Olá [pause] friend.</whisper> Next.",
   );
 });
@@ -110,15 +98,15 @@ test("indented code, link definitions and malformed HTML blocks never donate spe
   const hidden = "<whisper>\n[cry] SECRET\n</soft>";
   const mixed = "Wait [pause] here.\n\n" + hidden;
   assert.equal(visibleReply(mixed), "Wait here.\n\n" + hidden);
-  assert.equal(speechText(mixed, true), "Wait [pause] here.");
+  assert.equal(speechText(mixed), "Wait [pause] here.");
   const code = "    [cry] LOCAL_CODE";
   const wrapped = "<slow>\n<soft>\n" + code + "\n</soft>\n</slow>";
   assert.equal(visibleReply(wrapped), code);
-  assert.deepEqual(speechParts(wrapped, true), []);
+  assert.deepEqual(speechParts(wrapped), []);
   assert.equal(visibleReply("[pause]\n[id]: SECRET"), "");
-  assert.deepEqual(speechParts("[pause] [sigh]\n[id]: SECRET", true), []);
+  assert.deepEqual(speechParts("[pause] [sigh]\n[id]: SECRET"), []);
   const label = "<soft>\nRead [this][id].\n\n[id]: SECRET\n</soft>";
-  assert.equal(speechText(label, true), "<soft>Read this.</soft>");
+  assert.equal(speechText(label), "<soft>Read this.</soft>");
 });
 
 test("spacing survives runs of controls, inline action edges, standalone tags and adjacent links", () => {
@@ -141,7 +129,7 @@ test("spacing survives runs of controls, inline action edges, standalone tags an
   }
   const url = "<soft>Read https://example.test/private</soft>";
   assert.equal(visibleReply(url), "Read https://example.test/private");
-  assert.equal(speechText(url, true), "<soft>Read</soft>");
+  assert.equal(speechText(url), "<soft>Read</soft>");
 });
 
 test("GFM-protected examples, filenames, escapes, unsupported tags and unbalanced styles stay literal", () => {
@@ -172,7 +160,7 @@ test("GFM-protected examples, filenames, escapes, unsupported tags and unbalance
   ]) {
     assert.equal(visibleReply(literal), literal, literal);
     assert.doesNotMatch(
-      speechText(literal, true),
+      speechText(literal),
       /\[|\]|<\/?[a-z-]+>|LOCAL_CODE|SECRET/i,
       literal,
     );
@@ -181,10 +169,7 @@ test("GFM-protected examples, filenames, escapes, unsupported tags and unbalance
 
 test("decoding, dropping nodes and joining labels can never manufacture a provider control", () => {
   assert.equal(
-    speechText(
-      "A &amp; B &amp;#x05b;pause&amp;#93; &amp;lt;soft&amp;gt; end",
-      true,
-    ),
+    speechText("A &amp; B &amp;#x05b;pause&amp;#93; &amp;lt;soft&amp;gt; end"),
     "A & B pause soft end",
   );
   for (const source of [
@@ -198,7 +183,7 @@ test("decoding, dropping nodes and joining labels can never manufacture a provid
     "[pa\u200fuse] <s\u0007oft>words</soft>",
     "\\[pause] [pause](url) [[pause]](hidden) ![pause](private.png)",
   ]) {
-    const text = speechText("Hi " + source + " [laugh] done", true);
+    const text = speechText("Hi " + source + " [laugh] done");
     assert.equal(
       text.match(/\[[^\]]*\]|<\/?[A-Za-z-]+>/g)?.join(" "),
       "[laugh]",
@@ -214,13 +199,13 @@ test("each long part closes and reopens its own nested styles, counts code point
   const body =
     "𐐀".repeat(1450) + " [pause] " + "世界".repeat(14500) + " [long-pause]";
   const source = start + body + end;
-  const parts = speechParts(source, true);
+  const parts = speechParts(source);
   assert.ok(parts.length > 10 && parts.length <= readbackLimits.parts);
   for (const part of parts) {
     assert.ok(Array.from(part).length <= readbackLimits.partLength);
     assert.ok(part.startsWith(start) && part.endsWith(end));
     assert.match(part, /𐐀|世界|世|界/);
-    assert.equal(speechText(part, true), part);
+    assert.equal(speechText(part), part);
   }
   assert.equal(
     parts
@@ -231,7 +216,7 @@ test("each long part closes and reopens its own nested styles, counts code point
   );
   for (const size of [1488, 1493, 1498, 1499, 1500, 1501, 2999, 3000]) {
     const source = "a".repeat(size) + " [pause]";
-    const parts = speechParts(source, true);
+    const parts = speechParts(source);
     assert.equal(parts.join(""), source);
     assert.ok(
       parts.every(
@@ -245,12 +230,12 @@ test("a split after sentence punctuation takes the closing tags and leaves no em
   for (const mark of ["。", "！", "？", ".", "!", "?"]) {
     const first = "<slow><soft>" + "字".repeat(960) + mark + "</soft></slow>";
     const second = "[pause] " + "界".repeat(1100);
-    assert.deepEqual(speechParts(first + " " + second, true), [first, second]);
+    assert.deepEqual(speechParts(first + " " + second), [first, second]);
   }
   const first = "字".repeat(960) + "。";
   const second = "界".repeat(1100);
   assert.deepEqual(
-    speechParts("<soft>" + first + " [pause]</soft> " + second, true),
+    speechParts("<soft>" + first + " [pause]</soft> " + second),
     ["<soft>" + first + "</soft>", "[pause] " + second],
   );
 });

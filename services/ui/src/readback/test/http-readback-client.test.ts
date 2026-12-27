@@ -23,7 +23,13 @@ test("settings and catalog stay same-origin and only explicit audio actions retu
       assert.equal(options?.cache, "no-store");
       const headers = new Headers(options?.headers);
       assert.equal(headers.has("authorization"), false);
-      if (options?.method === "PUT") return new Response(null, { status: 204 });
+      if (options?.method === "PUT") {
+        assert.deepEqual(JSON.parse(String(options.body)), {
+          revision: null,
+          voice: { provider: "xai", voiceId: "sample", rewriteActions: false },
+        });
+        return new Response(null, { status: 204 });
+      }
       if (!options?.method) return Response.json({ settings: [], voices: [] });
       assert.equal(headers.get("accept"), "audio/mpeg");
       assert.equal(headers.get("content-type"), "application/json");
@@ -41,7 +47,7 @@ test("settings and catalog stay same-origin and only explicit audio actions retu
   await api.save("teammate", null, {
     provider: "xai",
     voiceId: "sample",
-    skipActions: true,
+    rewriteActions: false,
   });
   assert.deepEqual(paths, [
     "/v1/readback/settings",

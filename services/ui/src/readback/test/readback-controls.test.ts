@@ -52,7 +52,7 @@ function render(content: ReactNode): string {
         voiceId: "fixture",
         voiceName: "Harbor",
         revision: "r",
-        skipActions: true,
+        rewriteActions: false,
       },
     ],
   );

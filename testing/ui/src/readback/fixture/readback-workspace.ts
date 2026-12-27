@@ -34,7 +34,7 @@ export function setting(agentId: string, provider: Provider, index = 0) {
     voiceId: voice.id,
     voiceName: voice.name,
     revision: randomUUID(),
-    skipActions: true,
+    rewriteActions: false,
   };
 }
 

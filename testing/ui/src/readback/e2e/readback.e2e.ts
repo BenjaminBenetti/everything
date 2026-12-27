@@ -23,6 +23,11 @@ const draftFor = (page: Page, name = "Avery") =>
   page.getByRole("textbox", { name: "Message " + name, exact: true });
 const voiceDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Voice", exact: true });
+const rewriteActions = (dialog: Locator) =>
+  dialog.getByRole("switch", {
+    name: "Rewrite actions in first person",
+    exact: true,
+  });
 
 /** A single selected connection is a readable status, with no disabled picker or chevron. */
 async function expectConnection(dialog: Locator, label: string) {
@@ -224,8 +229,8 @@ test("@desktop @phone configure Voice inside a Claude teammate's Model settings 
   const dialog = voiceDialog(page);
   await expect(dialog).toContainText("API charges");
   await expect(dialog).toContainText("even if a different provider wrote it");
-  const skip = dialog.getByRole("switch", { name: "Skip actions" });
-  await expect(skip).toBeChecked();
+  const rewrite = rewriteActions(dialog);
+  await expect(rewrite).not.toBeChecked();
   const connection = dialog.getByRole("combobox", { name: "Grok connection" });
   await expect(connection).toContainText("Choose a connection");
   expect(state.catalog).toEqual([]);
@@ -241,9 +246,10 @@ test("@desktop @phone configure Voice inside a Claude teammate's Model settings 
   await expect(button(dialog, "Save voice")).toBeDisabled();
   expect(state.played).toEqual([]);
   expect(state.previews).toEqual([]);
-  await skip.focus();
+  await rewrite.focus();
   await page.keyboard.press("Space");
-  await expect(skip).not.toBeChecked();
+  await expect(rewrite).toBeChecked();
+  await expect(button(dialog, "Save voice")).toBeDisabled();
   await fits(page);
   await page.screenshot({ path: info.outputPath("voice-setup.png") });
   await button(dialog, "Preview").click();
@@ -264,7 +270,7 @@ test("@desktop @phone configure Voice inside a Claude teammate's Model settings 
     agentId: "avery",
     provider: "grok",
     voiceId: "demo.custom-1",
-    skipActions: false,
+    rewriteActions: true,
   });
   await row.click();
   await button(dialog, "Cancel").click();
@@ -281,6 +287,62 @@ test("@desktop @phone configure Voice inside a Claude teammate's Model settings 
   expect(state.reservations).toEqual([]);
   expect(state.external).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("@desktop @phone save only Rewrite actions in first person without a preview or a billing change", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { state } = await readbackWorkspace(context);
+  const saved = setting("avery", "xai");
+  state.settings.push(saved);
+  await page.goto("/team/avery");
+  const { row } = await openModels(page, isMobile);
+  await row.click();
+  const dialog = voiceDialog(page);
+  const rewrite = rewriteActions(dialog);
+  await expect(dialog.getByRole("switch")).toHaveCount(1);
+  await expect(dialog).not.toContainText("Skip actions");
+  await expect(rewrite).not.toBeChecked();
+  await expect(rewrite).toHaveAccessibleDescription(
+    /When off, playback skips.*\*waves\*.*I wave.*separate request.*saved model.*usage/,
+  );
+  await expect(dialog).toContainText("API usage is billed separately");
+  const save = button(dialog, "Save voice");
+  await expect(save).toBeDisabled();
+  await rewrite.focus();
+  await page.keyboard.press("Space");
+  await expect(rewrite).toBeChecked();
+  await expect(save).toBeEnabled();
+  await fits(page);
+  await save.click();
+  await expect(row).toBeFocused();
+  const enabled = state.settings[0]!;
+  expect(enabled).toEqual({
+    ...saved,
+    revision: expect.any(String),
+    rewriteActions: true,
+  });
+  expect(enabled.revision).not.toBe(saved.revision);
+  await row.click();
+  await expect(rewrite).toBeChecked();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Voice", exact: true }).click();
+  await page.getByRole("option", { name: /Willow/ }).click();
+  await expect(save).toBeDisabled();
+  await button(dialog, "Cancel").click();
+  await row.click();
+  await rewrite.focus();
+  await page.keyboard.press("Space");
+  await save.click();
+  await expect(row).toBeFocused();
+  expect(state.settings[0]).toEqual({ ...saved, revision: expect.any(String) });
+  expect(state.previews).toEqual([]);
+  expect(state.reservations).toEqual([]);
+  expect(state.played).toEqual([]);
+  expect(state.sent).toEqual([]);
+  expect(state.profileWrites).toBe(0);
 });
 
 test("@desktop @phone listen only after a fresh baseline, pause, resume and stop for dictation, reset and reload", async ({
