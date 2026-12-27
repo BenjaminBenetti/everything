@@ -17,7 +17,7 @@ function fixture(context: TestContext, count = 2) {
     provider: "grok",
     voiceId: "fixture",
     voiceName: "Test",
-    skipActions: true,
+    rewriteActions: false,
   }));
   const first = settings[0]!;
   const members: string[] = [...settings.map((v) => v.id), randomUUID()];

@@ -2,11 +2,16 @@ import { randomUUID } from "node:crypto";
 import {
   listeningHeartbeatMs,
   type ListeningTarget,
+  type ReadbackMessage,
 } from "@everything/conversation-contracts/readback";
 import type { ChannelRepository } from "../../channel/interface/channel-repository.js";
-import { ReadbackChangedError } from "../error/readback-errors.js";
+import {
+  ReadbackChangedError,
+  ReadbackLimitError,
+} from "../error/readback-errors.js";
 import type {
   ListeningOperations,
+  ListeningPlayback,
   ListeningReader,
 } from "../interface/listening.js";
 import type { ReadbackStore } from "../interface/readback-repository.js";
@@ -18,6 +23,8 @@ const turnCheckMs = 1_000;
 interface Reservation {
   readonly id: string;
   readonly speakers: ReadonlyMap<string, string>;
+  readonly lifetime: AbortController;
+  readonly claimed: Set<string>;
   readonly channel?: { readonly id: string; readonly revision: string };
   active: boolean;
   expires: number;
@@ -49,6 +56,8 @@ export class ListeningService implements ListeningOperations, ListeningReader {
     const entry: Reservation = {
       id: randomUUID(),
       speakers,
+      lifetime: new AbortController(),
+      claimed: new Set(),
       ...(channel
         ? {
             channel: {
@@ -88,23 +97,68 @@ export class ListeningService implements ListeningOperations, ListeningReader {
   revoke(ownerId: string, id: string): void {
     const held = this.owners.get(ownerId);
     if (!held) return;
-    clearTimeout(held.get(id)?.timer);
+    const entry = held.get(id);
+    clearTimeout(entry?.timer);
     held.delete(id);
     if (!held.size) this.owners.delete(ownerId);
+    entry?.lifetime.abort();
+  }
+
+  /** Stop both direct and channel work pinned to a replaced or removed voice. */
+  voiceChanged(ownerId: string, agentId: string): void {
+    for (const entry of this.owners.get(ownerId)?.values() ?? [])
+      if (entry.speakers.has(agentId.toLowerCase()))
+        this.revoke(ownerId, entry.id);
   }
 
   /** Reset invalidates pending activations as well as listening on the old direct history. */
   reset(ownerId: string, agentId: string): void {
     for (const entry of this.owners.get(ownerId)?.values() ?? [])
-      if (!entry.channel && entry.speakers.has(agentId))
+      if (!entry.channel && entry.speakers.has(agentId.toLowerCase()))
         this.revoke(ownerId, entry.id);
   }
 
   /** Storage replacement invalidates all pinned revisions, including lookups in flight. */
   clear(): void {
-    for (const held of this.owners.values())
-      for (const entry of held.values()) clearTimeout(entry.timer);
-    this.owners.clear();
+    for (const [ownerId, held] of this.owners)
+      for (const id of held.keys()) this.revoke(ownerId, id);
+  }
+
+  // ===========================================
+  // Playback admission
+  // ===========================================
+
+  /** Capture the exact activation. A later renewal can extend it, a new activation cannot replace it. */
+  playback(
+    ownerId: string,
+    request: ReadbackMessage,
+  ): ListeningPlayback | undefined {
+    const channelId =
+      "channelId" in request ? request.channelId.toLowerCase() : undefined;
+    for (const entry of this.owners.get(ownerId)?.values() ?? []) {
+      if (!entry.active || entry.channel?.id !== channelId) continue;
+      if (
+        "agentId" in request &&
+        !entry.speakers.has(request.agentId.toLowerCase())
+      )
+        continue;
+      return {
+        signal: entry.lifetime.signal,
+        verify: async (agentId) => {
+          if (entry.speakers.get(agentId.toLowerCase()) !== request.revision)
+            throw new ReadbackChangedError();
+          await this.verify(ownerId, entry);
+        },
+        claim() {
+          const id = request.messageId.toLowerCase();
+          // Stop at the bound. Evicting an earlier ID would allow a duplicate paid request.
+          if (entry.claimed.has(id) || entry.claimed.size >= 1_024)
+            throw new ReadbackLimitError();
+          entry.claimed.add(id);
+        },
+      };
+    }
+    return;
   }
 
   // ===========================================

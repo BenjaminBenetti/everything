@@ -139,7 +139,8 @@ function VoiceForm({
   // A saved or explicitly chosen connection wins. Two active options always require a choice.
   const provider = choice ?? (available.length > 1 ? undefined : sole);
   const [voiceId, setVoiceId] = useState(initial?.voiceId ?? "");
-  const [skipActions, setSkipActions] = useState(initial?.skipActions ?? true);
+  const optedIn = initial?.rewriteActions === true;
+  const [rewriteActions, setRewriteActions] = useState(optedIn);
   const [previewed, setPreviewed] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const { client, player } = useReadback();
@@ -217,10 +218,9 @@ function VoiceForm({
   const canSave =
     !busy &&
     !changed &&
-    connected &&
-    !!selected &&
-    !voices.isError &&
-    (same ? skipActions !== initial.skipActions : previewed);
+    (same
+      ? rewriteActions !== optedIn
+      : connected && !!selected && !voices.isError && previewed);
   const connections =
     provider && !connected ? [provider, ...available] : available;
   const problem = save.error ? readbackNotice(save.error) : playback.notice;
@@ -252,7 +252,7 @@ function VoiceForm({
           <Button
             disabled={!canSave}
             onClick={() =>
-              provider && persist({ provider, voiceId, skipActions })
+              provider && persist({ provider, voiceId, rewriteActions })
             }
           >
             {busy ? "Saving…" : "Save voice"}
@@ -402,11 +402,11 @@ function VoiceForm({
             </div>
           ))}
         <Switch
-          label="Skip actions"
-          checked={skipActions}
-          onChange={setSkipActions}
-          disabled={busy}
-          description="Skip words between single asterisks, like *waves* or *really*. Bold text is still read."
+          label="Rewrite actions in first person"
+          checked={rewriteActions}
+          onChange={setRewriteActions}
+          disabled={busy || changed}
+          description="When off, playback skips text between single asterisks. When on, *waves* becomes “I wave.” A separate request to this teammate’s saved model may count toward usage."
         />
         {changed && !busy && (
           <p role="alert" className="form-error">

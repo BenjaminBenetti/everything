@@ -6,7 +6,11 @@ Open **Edit teammate**, expand **Model settings** and select **Voice**. The voic
 
 1. In **Model providers**, connect **Grok** with your plan or **Grok API** with an xAI API key. **Voice** shows your selected connection, for example **Grok plan · Connected**. If both are available, choose **Grok plan** or **Grok API · xAI key**. Everything uses only that choice until you change it.
 2. **Connected** confirms that the connection was verified. Pick a voice and select **Preview** to check speech access and hear a short fixed sample. After a successful preview, select **Save voice**. If the preview expires, play it again. A failed speech request leaves the chat connection and model alone.
-3. **Skip actions** starts on. It skips single-asterisk emphasis such as `*waves*`, including ordinary emphasis such as `*really*` and any speech cues inside it. Turn it off to hear both. Bold text, underscores, list items and visible link labels remain readable. Playback omits emoji, inline and fenced code, images, raw URLs and HTML. Emoji stay visible in chat. Everything skips replies with only emoji, actions to skip, punctuation or speech cues without contacting Grok.
+3. **Rewrite actions in first person** starts off. Playback skips text between single asterisks, including `*waves*`, `*really*` and any speech cues inside them. To hear actions, turn the switch on and select **Save voice**. Changing just this switch on a saved voice needs no preview.
+
+With rewriting on, `*gives you a little wave* Ready to go?` can sound like “I give you a little wave. Ready to go?” The teammate’s saved model is asked to keep the original language and omit ordinary emphasis. Only the spoken action changes. Chat, search, notifications and history keep the original words.
+
+Bold text, underscores, list items and visible link labels remain readable. Playback omits emoji, inline and fenced code, images, raw URLs and HTML. Replies with only emoji, punctuation or speech cues stay silent.
 
 **Remove voice** clears this teammate’s selection. Saving a preference, browsing voices and polling for new replies never synthesize speech.
 
@@ -28,7 +32,7 @@ While the speaker is on, the teammate gets a short system instruction at the sta
 
 Choosing or previewing a voice leaves listening off. Switching listening on or off never starts a model turn or contacts Grok.
 
-For example, a teammate can send `Wait… [pause] <whisper>Did you hear that?</whisper> *leans in*`. The chat shows “Wait… Did you hear that? *leans in*”. With **Skip actions** on, Grok receives `Wait… [pause] <whisper>Did you hear that?</whisper>`.
+For example, a teammate can send `Wait… [pause] <whisper>Did you hear that?</whisper> *leans in*`. The chat shows “Wait… Did you hear that? *leans in*”. With rewriting off, Grok receives `Wait… [pause] <whisper>Did you hear that?</whisper>`.
 
 Everything recognizes only the following [Grok speech tags](https://docs.grok.com/developers/model-capabilities/audio/text-to-speech#speech-tags) from the [voice API](https://docs.grok.com/developers/rest-api-reference/inference/voice).
 
@@ -41,7 +45,11 @@ Chat history, notifications, Updates and search excerpts hide recognized markers
 
 **Previews and playback may use plan allowances or incur API charges.** API usage is billed separately from a Grok plan. Playing a reply sends its speech text to Grok, including when another provider wrote it. A long reply is split into parts of up to 1,500 Unicode characters, including any cues. Styles close and reopen across parts. Each part contains readable content and is requested only when it is time to play it. Stopping cancels pending requests, but a request that reached Grok may already count toward usage. There is no automatic synthesis retry or switch to another connection.
 
-Everything stores the chosen connection type, voice ID, display name and Skip actions setting per owner and teammate. Messages keep their original Markdown in the existing history. Audio is held in memory for playback and is never saved in Everything. Requests identify the saved reply. The browser never needs a provider key, a remote audio URL or an extra copy of the chat log.
+**Rewriting may count separately toward model usage or API charges.** While listening, Everything sends the prepared action words in one separate request to the speaker’s saved model, even for a multipart reply. It sends no surrounding dialogue, history, profile instructions or attachments. The model choice is independent of the Grok speech connection. Saving, previewing, polling and replies without eligible actions never request a rewrite.
+
+If the batch is too large, the model is unavailable, the eight-second deadline expires or the response is invalid, playback skips the actions and reads the remaining dialogue. An action-only reply plays only after a successful rewrite. There’s no automatic retry or switch to another model. A request already sent may still count if you stop listening.
+
+Everything stores the chosen connection type, voice ID, display name and rewrite preference per owner and teammate. Messages keep their original Markdown. Audio and rewrites are never saved. The server holds a multipart decision in memory until completion, cancellation, invalidation or seven minutes between parts. The browser requests a saved reply by ID and receives only audio and the part count.
 
 The browser signals which chat is listening to the single Everything runtime. The runtime keeps this in memory for up to 30 seconds after the last successful signal. The open page renews it every 10 seconds and asks to clear it on stop. If the page disappears or loses its connection, a turn may still get the instruction until expiry. The server never starts playback on its own. A restart, a change to the channel or voice settings, or a failed renewal ends listening. Turn it on again to resume.
 
@@ -54,25 +62,27 @@ These routes require the signed-in owner’s browser session. Writes and synthes
 | Method and route | Contract |
 | --- | --- |
 | `GET /v1/readback/settings` | Owner’s saved settings with teammate ID and revision |
-| `PUT /v1/readback/settings/{agentId}` | Send the displayed revision or null for a first choice, with `voice` containing provider, voiceId and skipActions, or null to clear. Returns 204 |
+| `PUT /v1/readback/settings/{agentId}` | Send the displayed revision or null for a first choice, with `voice` containing `provider`, `voiceId` and boolean `rewriteActions`, or null to clear. Returns 204 |
 | `GET /v1/readback/voices/{provider}` | The chosen connection’s voice IDs, names and optional language labels |
 | `POST /v1/readback/preview` | Supply provider and voiceId to hear the fixed MP3 sample |
-| `POST /v1/readback/messages` | Supply messageId, revision, zero-based part and either agentId or channelId. Returns MP3 with `X-Readback-Parts`, or 204 for an empty reading |
+| `POST /v1/readback/messages` | Supply messageId, revision, consecutive parts starting at zero and either agentId or channelId. Returns MP3 with `X-Readback-Parts`, or 204 for an empty reading |
 | `POST /v1/readback/listening` | Reserve a fresh ID. Supply `{ agentId, revision }` for a direct voice or `{ channelId, revision, voices: [{ agentId, revision }, …] }` for a channel. Returns 201 with `{ id }` |
 | `PUT /v1/readback/listening/{id}` | Activate or renew this reservation. No body. Returns 204, or 409 for a lost or stale reservation |
 | `DELETE /v1/readback/listening/{id}` | End just this reservation. No body. Returns 204 even if it already ended |
 
 The reservation alone does nothing. Activation follows the fresh message check and browser lock. It supersedes earlier reservations for this owner. In a channel the outer revision belongs to the channel and each inner revision belongs to a saved voice. Supply all configured current members exactly once. The runtime checks ownership, membership and revisions again on renewal and before adding guidance. An expired or revoked ID cannot be renewed.
 
-Only saved direct assistant replies and published channel teammate posts are eligible. The server checks ownership, sender and voice revision before sending text. It reads no attachments, workspace files, tools, forks or private runtime history. Changing a voice requires the owner’s latest successful preview of that connection and voice within ten minutes. A process restart can expire this proof.
+Only saved direct assistant replies and published channel teammate posts are eligible. Rewriting requires a matching active reservation. The server rechecks ownership, publication, speaker and voice revision before dispatch. An interrupted or expired multipart reading cannot restart inference from a later part. Changing a voice requires the owner’s latest successful preview of that connection and voice within ten minutes. A process restart can expire this proof.
+
+One activation can admit up to 1,024 distinct replies for rewriting, each at most once. A batch can contain up to 12 actions of 240 UTF-16 code units each and 1,024 total. The request uses minimal reasoning, omits the saved speed override and caps output at the lower of 768 tokens and the model’s limit.
 
 Both `grok` and `xai` use the existing owner connection and trusted `https://api.x.ai/v1` address with redirects refused. The server uses `GET /tts/voices` to validate the selected voice, then `POST /tts` with text, `language` set to `auto` and `voice_id`. It uses the default MP3 response. Speech has a 45-second provider deadline, one concurrent synthesis per owner, a short duplicate guard and a limit of 30 requests per minute per owner on each limited route. Audio is bounded by bytes and duration. Errors expose only safe categories.
 
 ## Upgrade and recovery
 
-Take a backup before upgrading. Startup migration `AgentReadback1794009600000` adds `agent_readback`. Existing teammates start without a voice. Deleting a teammate removes its selection. Resetting chat history keeps the selection.
+Take a backup before upgrading. Migration `ReadbackRewrite1794096000000` adds `agent_readback_rewrite` for explicit opt-ins tied to the owner, teammate and voice revision. Existing voices start with rewriting off, regardless of the old `skip_actions` value. Removing a voice or deleting a teammate removes the opt-in. Resetting chat history keeps the voice and preference. Rolling back this migration clears opt-ins and keeps voices.
 
-The Everything catalog accepts current backups and the exact pre-readback (v0.29.0) and pre-Channels (v0.25.0) layouts. The migration list, schema and files must agree. Restoring either older layout clears voice settings. Restoring a pre-Channels layout also clears channel records. A restored Grok sign-in needs reconnection. Older binaries cannot restore a new catalog. Rolling back the migration drops voice settings. See [Backup and restore](../../../deployment/documentation/backup.md).
+Current backups preserve explicit opt-ins. Restoring a v0.30.x backup restores voices with rewriting off. The exact pre-readback (v0.29.0) and pre-Channels (v0.25.0) layouts clear voice settings. A pre-Channels restore also clears channel records. The migration list, schema and files must agree. A restored Grok sign-in needs reconnection. Older binaries cannot restore a new catalog. See [Backup and restore](../../../deployment/documentation/backup.md).
 
 ## Focused checks
 

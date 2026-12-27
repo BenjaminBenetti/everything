@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { copyFile, cp, mkdtemp, open, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +9,11 @@ import { records, writeRecord } from "@everything/persistence/backup-records";
 import { PostgresAgentRepository } from "../../agent/repository/postgres-agent-repository.js";
 import { releaseCatalog } from "../../backup/adapter/release-catalog.js";
 import { PostgresMessageRepository } from "../../conversation/repository/postgres-message-repository.js";
+import { Channels1793923200000 } from "../../persistence/migration/1793923200000-channels.js";
 import { AgentReadback1794009600000 } from "../../persistence/migration/1794009600000-agent-readback.js";
+import { ReadbackRewrite1794096000000 } from "../../persistence/migration/1794096000000-readback-rewrite.js";
 import { PostgresReadbackRepository } from "../../readback/repository/postgres-readback-repository.js";
+import { ReadbackEntity } from "../../readback/schema/readback-entity.js";
 import { PostgresChannelRepository } from "../repository/postgres-channel-repository.js";
 import { PostgresChannelMessageRepository } from "../repository/postgres-channel-message-repository.js";
 import { channelDatabase, skipDatabase } from "./channel-database.js";
@@ -33,14 +36,35 @@ const preceding = {
   ],
 };
 
+/** Preserve actual v0.29 and v0.30 table order when capturing the historical schemas. */
+const beforeReadback = {
+  ...preceding,
+  tables: [
+    ...preceding.tables.slice(0, -2),
+    { name: "channels" },
+    { name: "channel_members" },
+    { name: "channel_messages", sequence: "sequence" },
+    ...preceding.tables.slice(-2),
+  ],
+};
+const beforeRewrite = {
+  ...preceding,
+  tables: [
+    ...beforeReadback.tables.slice(0, -2),
+    { name: "agent_readback" },
+    ...beforeReadback.tables.slice(-2),
+  ],
+};
+
 test(
-  "restore exact pre-channel, channel and readback catalogs with sequences, never a mixed layout",
+  "restore pre-channel, channel, legacy voice and opt-in catalogs with sequences, never a mixed layout",
   { skip: skipDatabase },
   async (context) => {
     const root = await mkdtemp(join(tmpdir(), "channel-catalog-"));
     context.after(() => rm(root, { recursive: true, force: true }));
     const previous = join(root, "previous");
     const beforeVoice = join(root, "before-voice");
+    const legacy = join(root, "legacy-voice");
     const current = join(root, "current");
     const mixed = join(root, "mixed");
     const key = randomBytes(32).toString("base64url");
@@ -79,8 +103,6 @@ test(
     await assert.rejects(restore.stage(previous), /empty shadow/);
 
     // Migrate the same saved owner and direct chat forward before adding channel data.
-    const { Channels1793923200000 } =
-      await import("../../persistence/migration/1793923200000-channels.js");
     source.migrations.push(new Channels1793923200000());
     const applied = await source.runMigrations();
     assert.deepEqual(
@@ -98,23 +120,12 @@ test(
     await messages.post({ ...owner, channelId: dropped.id }, "Deleted");
     await channels.delete(owner, dropped.id);
     // The v0.29.0 archive has every channel table and no voice table.
-    await new PostgresCatalog(source, {
-      ...preceding,
-      tables: [
-        ...preceding.tables.slice(0, -2),
-        { name: "channels" },
-        { name: "channel_members" },
-        { name: "channel_messages", sequence: "sequence" },
-        ...preceding.tables.slice(-2),
-      ],
-    }).capture(beforeVoice);
+    await new PostgresCatalog(source, beforeReadback).capture(beforeVoice);
     source.migrations.push(new AgentReadback1794009600000());
     assert.deepEqual(
       (await source.runMigrations()).map((migration) => migration.name),
       ["AgentReadback1794009600000"],
     );
-    const voices = new PostgresReadbackRepository(source);
-    assert.deepEqual(await voices.list(owner), []);
     const prior = await channelDatabase(context, "stage");
     await releaseCatalog(prior, false, "stage", key, local).stage(beforeVoice);
     assert.deepEqual(
@@ -125,12 +136,51 @@ test(
       await new PostgresChannelMessageRepository(prior).page(scope),
       await messages.page(scope),
     );
-    await voices.set(owner, agent.id, null, {
-      provider: "grok",
+    // Capture both old choices on the genuine pre-rewrite schema, before applying the new migration.
+    const second = await accounts.create(owner, {
+      name: "Kai",
+      systemPrompt: "B",
+    });
+    const voice = {
+      provider: "grok" as const,
       voiceId: "fixture.01",
       voiceName: "Test",
-      skipActions: false,
+    };
+    const revision = randomUUID();
+    await source.getRepository(ReadbackEntity).insert([
+      { ...owner, ...voice, id: agent.id, revision, legacySkipActions: false },
+      {
+        ...owner,
+        ...voice,
+        id: second.id,
+        revision: randomUUID(),
+        legacySkipActions: true,
+      },
+    ]);
+    await new PostgresCatalog(source, beforeRewrite).capture(legacy);
+    source.migrations.push(new ReadbackRewrite1794096000000());
+    assert.deepEqual(
+      (await source.runMigrations()).map((migration) => migration.name),
+      ["ReadbackRewrite1794096000000"],
+    );
+    const voices = new PostgresReadbackRepository(source);
+    const upgraded = await voices.list(owner);
+    assert.deepEqual(
+      upgraded.map((saved) => saved.rewriteActions),
+      [false, false],
+    );
+    const fromLegacy = await channelDatabase(context, "stage");
+    await releaseCatalog(fromLegacy, false, "stage", key, local).stage(legacy);
+    assert.deepEqual(
+      await new PostgresReadbackRepository(fromLegacy).list(owner),
+      upgraded,
+    );
+
+    await voices.set(owner, agent.id, revision, {
+      ...voice,
+      rewriteActions: true,
     });
+    assert.equal((await voices.getById(owner, agent.id))?.rewriteActions, true);
     await releaseCatalog(source, false, "capture", key, local).capture(current);
     const restored = await channelDatabase(context, "stage");
     const stage = releaseCatalog(restored, false, "stage", key, local);
@@ -148,6 +198,12 @@ test(
       );
     }
     await assert.rejects(stage.stage(mixed), /Incompatible database catalog/);
+    // A marker file alone must never turn a v0.30 choice into consent.
+    await copyFile(
+      join(current, "agent_readback_rewrite.rows"),
+      join(legacy, "agent_readback_rewrite.rows"),
+    );
+    await assert.rejects(stage.stage(legacy), /Incompatible database catalog/);
     // Adding a voice file to a genuine v0.29.0 header must not upgrade the archive.
     await copyFile(
       join(current, "agent_readback.rows"),
@@ -187,6 +243,22 @@ test(
     // Each explicit down step removes only the features it added.
     await source.undoLastMigration();
     assert.deepEqual(
+      await source.query(
+        "SELECT to_regclass('agent_readback_rewrite') AS name",
+      ),
+      [{ name: null }],
+    );
+    assert.equal(
+      (
+        await source.getRepository(ReadbackEntity).find({
+          where: owner,
+          loadEagerRelations: false,
+        })
+      ).length,
+      2,
+    );
+    await source.undoLastMigration();
+    assert.deepEqual(
       await source.query("SELECT to_regclass('agent_readback') AS name"),
       [{ name: null }],
     );
@@ -217,11 +289,27 @@ test(
     const owner = { ownerId: "fixture-owner" };
 
     const old = await channelDatabase(context, "source", true);
-    await new PostgresAgentRepository(old).create(owner, {
+    const priorAgent = await new PostgresAgentRepository(old).create(owner, {
       name: "Old roster",
       systemPrompt: "Prior release",
     });
     await new PostgresCatalog(old, preceding).capture(previous);
+    const legacy = join(root, "legacy");
+    old.migrations.push(
+      new Channels1793923200000(),
+      new AgentReadback1794009600000(),
+    );
+    await old.runMigrations();
+    await old.getRepository(ReadbackEntity).insert({
+      ...owner,
+      id: priorAgent.id,
+      revision: randomUUID(),
+      provider: "grok",
+      voiceId: "fixture.01",
+      voiceName: "Legacy",
+      legacySkipActions: false,
+    });
+    await new PostgresCatalog(old, beforeRewrite).capture(legacy);
     const source = await channelDatabase(context);
     const agent = await new PostgresAgentRepository(source).create(owner, {
       name: "Maya",
@@ -240,7 +328,7 @@ test(
       provider: "xai",
       voiceId: "fixture.02",
       voiceName: "Test",
-      skipActions: true,
+      rewriteActions: true,
     });
     await releaseCatalog(source, false, "capture", key, local).capture(current);
 
@@ -260,11 +348,16 @@ test(
     const preview = releaseCatalog(destination, true, "validate", key, local);
     const original = await catalog.inspect();
     await preview.stage(previous, { validate: true });
+    await preview.stage(legacy, { validate: true });
     await preview.stage(current, { validate: true });
 
     // The preview must check the same composite owner constraints as the durable tables.
     await cp(current, corrupt, { recursive: true });
-    for (const file of ["channel_members.rows", "agent_readback.rows"]) {
+    for (const file of [
+      "channel_members.rows",
+      "agent_readback.rows",
+      "agent_readback_rewrite.rows",
+    ]) {
       const output = await open(join(corrupt, file), "w");
       try {
         for await (const row of records(join(current, file))) {
@@ -310,8 +403,15 @@ test(
     // Restoring an archive from before channels clears all new tables in the same transaction.
     await replace(previous, false);
     const voices = new PostgresReadbackRepository(destination);
-    assert.equal((await voices.list(owner)).length, 1);
+    assert.equal((await voices.getById(owner, agent.id))?.rewriteActions, true);
     assert.deepEqual(await channels.list(owner), [channel]);
+    await replace(legacy, true);
+    assert.equal(
+      (await voices.getById(owner, priorAgent.id))?.rewriteActions,
+      false,
+    );
+    await replace(current, true);
+    assert.equal((await voices.getById(owner, agent.id))?.rewriteActions, true);
     await replace(previous, true);
     assert.deepEqual(await voices.list(owner), []);
     assert.deepEqual(await channels.list(owner), []);

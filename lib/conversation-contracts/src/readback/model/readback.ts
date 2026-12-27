@@ -16,7 +16,8 @@ export interface VoiceSelection {
 
 /** A voice belongs to a teammate, while listening is an explicit, local gesture. */
 export interface ReadbackVoice extends VoiceSelection {
-  readonly skipActions: boolean;
+  /** Only an explicit opt-in permits a separate model request during playback. */
+  readonly rewriteActions: boolean;
 }
 
 /** Pin playback to the settings the owner saw, including the billing connection. */

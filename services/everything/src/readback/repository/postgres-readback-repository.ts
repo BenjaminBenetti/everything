@@ -8,12 +8,19 @@ import { AgentEntity } from "../../agent/schema/agent-entity.js";
 import { AgentNotFoundError } from "../../agent/error/agent-errors.js";
 import { ReadbackChangedError } from "../error/readback-errors.js";
 import type { ReadbackRepository } from "../interface/readback-repository.js";
-import type { NamedVoice, StoredReadback } from "../model/readback.js";
-import { ReadbackEntity } from "../schema/readback-entity.js";
+import type {
+  NamedVoice,
+  ReadbackRecord,
+  StoredReadback,
+} from "../model/readback.js";
+import {
+  ReadbackEntity,
+  ReadbackRewriteEntity,
+} from "../schema/readback-entity.js";
 
 /** Persist only playback preferences. Editing a voice never saves the teammate profile. */
 export class PostgresReadbackRepository
-  extends BaseRepository<StoredReadback, OwnerScope>
+  extends BaseRepository<StoredReadback, OwnerScope, ReadbackRecord>
   implements ReadbackRepository
 {
   /** Bind the owner-scoped preference mapping. */
@@ -44,29 +51,41 @@ export class PostgresReadbackRepository
         await records.delete(where);
         return;
       }
-      const { provider, voiceId, voiceName, skipActions } = voice;
+      const rewrites = manager.getRepository(ReadbackRewriteEntity);
+      if (current?.rewrite) await rewrites.delete(where);
+      const { provider, voiceId, voiceName } = voice;
       const fields = {
         provider,
         voiceId,
         voiceName,
-        skipActions,
+        legacySkipActions: true,
         revision: randomUUID(),
       };
       if (current) await records.update(where, fields);
       else await records.insert({ ...fields, id, ownerId: scope.ownerId });
+      if (voice.rewriteActions === true)
+        await rewrites.insert({
+          id,
+          ownerId: scope.ownerId,
+          revision: fields.revision,
+        });
     });
   }
 
   /** Refuse an absent owner even on a list. */
   protected scopeWhere({
     ownerId,
-  }: OwnerScope): FindOptionsWhere<StoredReadback> {
+  }: OwnerScope): FindOptionsWhere<ReadbackRecord> {
     if (!ownerId) throw new Error("Readback requires an owner");
     return { ownerId };
   }
 
-  /** The persisted selection contains no relations or credentials. */
-  protected toEntity(record: StoredReadback): StoredReadback {
-    return record;
+  /** Project only the marker, never the old verbatim playback preference. */
+  protected toEntity({
+    legacySkipActions: _legacy,
+    rewrite,
+    ...voice
+  }: ReadbackRecord): StoredReadback {
+    return { ...voice, rewriteActions: !!rewrite };
   }
 }

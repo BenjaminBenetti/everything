@@ -32,6 +32,7 @@ import { ConversationService } from "../../conversation/service/conversation-ser
 import { PostgresChannelRepository } from "../../channel/repository/postgres-channel-repository.js";
 import { PostgresChannelMessageRepository } from "../../channel/repository/postgres-channel-message-repository.js";
 import { HttpGrokSpeech } from "../../readback/adapter/http-grok-speech.js";
+import { ModelActionRewriter } from "../../readback/adapter/model-action-rewriter.js";
 import { PostgresReadbackRepository } from "../../readback/repository/postgres-readback-repository.js";
 import { ReadbackService } from "../../readback/service/readback-service.js";
 import { ListeningService } from "../../readback/service/listening-service.js";
@@ -407,6 +408,7 @@ async function main(): Promise<void> {
       channelMessages,
       new HttpGrokSpeech(providers),
       listening,
+      new ModelActionRewriter(agentRepository, inference),
     ),
     modelInfo: new AgentModelInfoService(
       agents,

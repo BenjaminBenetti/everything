@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   ReadbackMessage,
   ReadbackProvider,
@@ -15,12 +16,14 @@ import {
   ReadbackTextError,
   SpeechUnavailableError,
 } from "../error/readback-errors.js";
+import type { ActionRewriter } from "../interface/action-rewriter.js";
 import type { GrokSpeech } from "../interface/grok-speech.js";
 import type { ListeningOperations } from "../interface/listening.js";
 import type { ReadbackOperations } from "../interface/readback-operations.js";
 import type { ReadbackStore } from "../interface/readback-repository.js";
 import type { ReadbackAudio } from "../model/readback.js";
-import { speechParts } from "../model/speech-text.js";
+import { prepareSpeech, speechParts } from "../model/speech-text.js";
+import { ReadbackParts } from "./readback-parts.js";
 
 /** A short-lived proof of a working voice. No credential, audio, or chat content is retained. */
 interface Preview extends VoiceSelection {
@@ -33,6 +36,7 @@ export class ReadbackService implements ReadbackOperations {
   private readonly previews = new Map<string, Preview>();
   private readonly active = new Set<string>();
   private readonly recent = new Map<string, number>();
+  private readonly parts = new ReadbackParts();
   private listing = 0;
 
   /** Read only the two published message logs, never runtime sessions or attachments. */
@@ -42,6 +46,7 @@ export class ReadbackService implements ReadbackOperations {
     private readonly channels: Pick<ChannelMessageRepository, "getById">,
     private readonly speech: GrokSpeech,
     readonly listening: ListeningOperations,
+    private readonly rewriter: ActionRewriter,
   ) {}
 
   // ===========================================
@@ -51,49 +56,53 @@ export class ReadbackService implements ReadbackOperations {
   /** A preview must never authorize a different connection restored from a backup. */
   async drain(): Promise<void> {
     this.listening.clear();
+    this.parts.clear();
     this.previews.clear();
     this.recent.clear();
-    await this.speech.drain();
+    await Promise.all([this.speech.drain(), this.rewriter.drain()]);
   }
 
   /** Loading settings never contacts Grok. */
   async settings(ownerId: string): Promise<ReadbackSetting[]> {
     return (await this.store.list({ ownerId })).map(
-      ({ id, provider, voiceId, voiceName, skipActions, revision }) => ({
+      ({ id, provider, voiceId, voiceName, rewriteActions, revision }) => ({
         agentId: id,
         provider,
         voiceId,
         voiceName,
-        skipActions,
+        rewriteActions: rewriteActions === true,
         revision,
       }),
     );
   }
 
-  /** Saving a new voice requires a successful preview. Editing Skip actions never incurs another charge. */
+  /** Only changing the voice or connection requires a new preview. */
   async save(
     ownerId: string,
     agentId: string,
     revision: string | null,
     voice: ReadbackVoice | null,
   ): Promise<void> {
-    if (!voice) return this.store.set({ ownerId }, agentId, revision, null);
-    const saved = await this.store.getById({ ownerId }, agentId);
-    const preview = this.previews.get(ownerId);
-    const name =
-      saved?.provider === voice.provider && saved.voiceId === voice.voiceId
-        ? saved.voiceName
-        : preview &&
-            preview.expires > Date.now() &&
-            preview.provider === voice.provider &&
-            preview.voiceId === voice.voiceId
-          ? preview.voiceName
-          : undefined;
-    if (!name) throw new PreviewRequiredError();
-    await this.store.set({ ownerId }, agentId, revision, {
-      ...voice,
-      voiceName: name,
-    });
+    if (voice) {
+      const saved = await this.store.getById({ ownerId }, agentId);
+      const preview = this.previews.get(ownerId);
+      const name =
+        saved?.provider === voice.provider && saved.voiceId === voice.voiceId
+          ? saved.voiceName
+          : preview &&
+              preview.expires > Date.now() &&
+              preview.provider === voice.provider &&
+              preview.voiceId === voice.voiceId
+            ? preview.voiceName
+            : undefined;
+      if (!name) throw new PreviewRequiredError();
+      await this.store.set({ ownerId }, agentId, revision, {
+        ...voice,
+        voiceName: name,
+      });
+    } else await this.store.set({ ownerId }, agentId, revision, null);
+    this.listening.voiceChanged(ownerId, agentId);
+    this.parts.changed(ownerId, agentId);
   }
 
   /** Read only the catalog explicitly chosen in the editor. */
@@ -149,32 +158,94 @@ export class ReadbackService implements ReadbackOperations {
     signal: AbortSignal,
   ): Promise<ReadbackAudio | null> {
     return this.admit(ownerId, signal, async () => {
+      const playback = this.listening.playback(ownerId, request);
+      const lifetime = playback
+        ? AbortSignal.any([signal, playback.signal])
+        : signal;
+      const previous = this.parts.take(ownerId, request, playback?.signal);
       const { agentId, text } = await this.reply(ownerId, request);
       const setting = await this.store.getById({ ownerId }, agentId);
       if (!setting || setting.revision !== request.revision)
         throw new ReadbackChangedError();
-      const parts = speechParts(text, setting.skipActions);
+      const fingerprint = createHash("sha256").update(text).digest("base64url");
+      if (
+        previous &&
+        (previous.agentId !== agentId || previous.fingerprint !== fingerprint)
+      )
+        throw new ReadbackMissingError();
+
+      // A reset, changed roster or replaced voice can race both model and speech discovery.
+      const verify = async () => {
+        if (lifetime.aborted) throw new ReadbackChangedError();
+        const current = await this.reply(ownerId, request);
+        if (current.agentId !== agentId || current.text !== text)
+          throw new ReadbackMissingError();
+        if (playback) await playback.verify(agentId);
+        else if (
+          (await this.store.getById({ ownerId }, agentId))?.revision !==
+          request.revision
+        )
+          throw new ReadbackChangedError();
+        if (lifetime.aborted) throw new ReadbackChangedError();
+      };
+
+      const plan = prepareSpeech(text);
+      let rewrite = previous?.rewrite;
+      const startRewrite =
+        !previous && setting.rewriteActions === true && plan.actions.length > 0;
+      if (
+        (startRewrite && !playback) ||
+        (rewrite && setting.rewriteActions !== true)
+      )
+        throw new ReadbackChangedError();
+      if (playback) await playback.verify(agentId);
+      if (lifetime.aborted) throw new ReadbackChangedError();
+      this.reserve([ownerId, request.messageId.toLowerCase(), request.part]);
+      if (startRewrite && playback) {
+        playback.claim();
+        rewrite = await this.rewriter.rewrite(
+          ownerId,
+          agentId,
+          plan.actions,
+          lifetime,
+          verify,
+        );
+      }
+
+      const beforeSpeech = async () => {
+        await rewrite?.verify(lifetime);
+        await verify();
+      };
+      if (startRewrite || rewrite) await beforeSpeech();
+      let parts: string[];
+      try {
+        parts = speechParts(plan, rewrite?.actions);
+      } catch (error) {
+        // Inserting words can activate a stack of otherwise empty styles too large for one part.
+        if (previous || !rewrite || !(error instanceof ReadbackTextError))
+          throw error;
+        rewrite = undefined;
+        parts = speechParts(plan);
+      }
       if (!parts.length) return null;
       const part = parts[request.part];
       if (!part) throw new ReadbackTextError();
-      this.reserve([ownerId, request.messageId.toLowerCase(), request.part]);
       const { audio } = await this.speech.speak(
         ownerId,
         setting,
         part,
-        signal,
-        async () => {
-          // A reset, deletion or change of connection can race a slow provider catalog.
-          const current = await this.reply(ownerId, request);
-          if (current.agentId !== agentId || current.text !== text)
-            throw new ReadbackMissingError();
-          if (
-            (await this.store.getById({ ownerId }, agentId))?.revision !==
-            request.revision
-          )
-            throw new ReadbackChangedError();
-        },
+        lifetime,
+        beforeSpeech,
       );
+      if (playback) await beforeSpeech();
+      if (lifetime.aborted) throw new ReadbackChangedError();
+      if (request.part + 1 < parts.length)
+        this.parts.keep(
+          ownerId,
+          request,
+          { agentId, fingerprint, rewrite },
+          playback?.signal,
+        );
       return { audio, parts: parts.length };
     });
   }

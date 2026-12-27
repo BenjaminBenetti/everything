@@ -48,6 +48,10 @@ export function releaseCatalog(
       exclude: ["browser_sessions"],
       tableAdditions: [
         {
+          migration: "ReadbackRewrite1794096000000",
+          tables: ["agent_readback_rewrite"],
+        },
+        {
           migration: "AgentReadback1794009600000",
           tables: ["agent_readback"],
         },
@@ -85,6 +89,7 @@ export function releaseCatalog(
         { name: "channel_members" },
         { name: "channel_messages", sequence: "sequence" },
         { name: "agent_readback" },
+        { name: "agent_readback_rewrite" },
         {
           name: "keys",
           transform: async (doc) =>

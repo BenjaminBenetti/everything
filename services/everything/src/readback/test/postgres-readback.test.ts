@@ -8,6 +8,7 @@ import {
   skipDatabase,
 } from "../../channel/test/channel-database.js";
 import { PostgresMessageRepository } from "../../conversation/repository/postgres-message-repository.js";
+import { ModelActionRewriter } from "../adapter/model-action-rewriter.js";
 import { PostgresReadbackRepository } from "../repository/postgres-readback-repository.js";
 import { ReadbackService } from "../service/readback-service.js";
 import { ListeningService } from "../service/listening-service.js";
@@ -34,7 +35,7 @@ test(
       provider: "xai",
       voiceName: "Test",
       voiceId: "custom.123",
-      skipActions: true,
+      rewriteActions: false,
     } as const;
     await assert.rejects(voices.set(other, agentId, null, voice), {
       code: "AGENT_NOT_FOUND",
@@ -50,6 +51,7 @@ test(
     const saved = (await voices.getById(owner, agentId))!;
     const revision = saved.revision;
     assert.equal(saved.voiceId, voice.voiceId);
+    assert.equal(saved.rewriteActions, false);
     assert.deepEqual(await voices.list(other), []);
     assert.equal(await voices.getById(other, agentId), undefined);
     assert.deepEqual(await agents.getById(owner, agentId), agent);
@@ -84,6 +86,11 @@ test(
         },
       },
       listening,
+      new ModelActionRewriter(agents, {
+        async create() {
+          return assert.fail("No model is configured");
+        },
+      }),
     );
     const reservation = await listening.reserve(owner.ownerId, {
       channelId,
@@ -116,14 +123,39 @@ test(
     assert.deepEqual(await voices.getById(owner, agentId), saved);
     await voices.set(owner, agentId, revision, {
       ...voice,
-      skipActions: false,
+      rewriteActions: true,
     });
+    const enabled = (await voices.getById(owner, agentId))!;
+    assert.equal(enabled.rewriteActions, true);
+    assert.notEqual(enabled.revision, revision);
+    assert.deepEqual(await voices.list(other), []);
     assert.equal(
       await listening.active(owner.ownerId, agentId, channelId),
       false,
     );
     await assert.rejects(voices.set(owner, agentId, revision, null), {
       code: "READBACK_CHANGED",
+    });
+    assert.deepEqual(await voices.getById(owner, agentId), enabled);
+    await voices.set(owner, agentId, enabled.revision, voice);
+    const disabled = (await voices.getById(owner, agentId))!;
+    assert.equal(disabled.rewriteActions, false);
+    await voices.set(owner, agentId, disabled.revision, {
+      ...voice,
+      rewriteActions: true,
+    });
+    await voices.set(
+      owner,
+      agentId,
+      (await voices.getById(owner, agentId))!.revision,
+      null,
+    );
+    await voices.set(owner, agentId, null, voice);
+    const recreated = (await voices.getById(owner, agentId))!;
+    assert.equal(recreated.rewriteActions, false);
+    await voices.set(owner, agentId, recreated.revision, {
+      ...voice,
+      rewriteActions: true,
     });
     await assert.rejects(
       service.message(owner.ownerId, publicRequest, signal),

@@ -16,6 +16,7 @@ import {
   startInMemoryTelemetry,
 } from "../../telemetry/test/telemetry-fixtures.js";
 import { HttpGrokSpeech } from "../adapter/http-grok-speech.js";
+import { ModelActionRewriter } from "../adapter/model-action-rewriter.js";
 import { ReadbackChangedError } from "../error/readback-errors.js";
 import type { ReadbackStore } from "../interface/readback-repository.js";
 import type { StoredReadback } from "../model/readback.js";
@@ -23,6 +24,7 @@ import { barrier } from "./listening-fixture.js";
 import { ListeningService } from "../service/listening-service.js";
 import { ReadbackService } from "../service/readback-service.js";
 import { silence } from "./audio-fixture.js";
+import { syntheticModel } from "./action-fixture.js";
 
 const origin = "https://everything.test";
 const cookie = "__Host-everything-session=owner";
@@ -38,7 +40,7 @@ const actionId = randomUUID();
 const longId = randomUUID();
 const channelPost = randomUUID();
 const voice = { provider: "grok", voiceId: "voice:1" } as const;
-const choice = { ...voice, skipActions: true };
+const choice = { ...voice, rewriteActions: false };
 const createdAt = "2026-01-01T00:00:00.000Z";
 
 /** Any access to text inference, tools, profiles or unrelated capabilities is a failure. */
@@ -59,7 +61,7 @@ async function fixture(context: TestContext, rejectSpeech = false) {
     [messageId, "Hello *waves* **there**."],
     [userId, "USER PRIVATE"],
     [actionId, "*waves*"],
-    [longId, "a".repeat(32000)],
+    [longId, "a".repeat(2000)],
   ]);
   const accesses: string[] = [];
   const posts: { text: string; voice_id: string }[] = [];
@@ -144,6 +146,8 @@ async function fixture(context: TestContext, rejectSpeech = false) {
     },
   });
   context.after(() => listening.clear());
+  const model = syntheticModel();
+  const lookups: string[] = [];
   const readback = new ReadbackService(
     store,
     {
@@ -185,6 +189,22 @@ async function fixture(context: TestContext, rejectSpeech = false) {
     },
     speech,
     listening,
+    new ModelActionRewriter(
+      {
+        async getById({ ownerId }, id) {
+          lookups.push(id);
+          if (ownerId !== "owner") return;
+          return {
+            inference: {
+              provider: "anthropic",
+              model: "fixture",
+              effort: "off",
+            },
+          };
+        },
+      },
+      model,
+    ),
   );
   const gate = new RuntimeAdmission();
   const documentation = new ApiDocumentationService();
@@ -261,6 +281,8 @@ async function fixture(context: TestContext, rejectSpeech = false) {
   return {
     app,
     listening,
+    model: model.state,
+    lookups,
     published,
     preview,
     save,
@@ -347,6 +369,7 @@ test("no delegated identity, bearer fallback, foreign origin, unknown query or e
       { baseUrl: "https://untrusted.test" },
       { model: "arbitrary" },
       { skipActions: true },
+      { rewriteActions: true },
     ]) {
       assert.equal(
         (
@@ -500,10 +523,23 @@ test("browser reservations require the actual saved voices, grant no speech acce
 });
 
 test("a preview is explicit, owner-specific and pinned to one connection, settings reads, saves and clearing never synthesize", async (context) => {
-  const { app, preview, save, accesses, posts, settings } =
+  const { app, preview, save, accesses, posts, settings, lookups } =
     await fixture(context);
   const get = { url: base + "/settings", headers: { cookie } };
   assert.deepEqual((await app.inject(get)).json(), { settings: [] });
+  for (const old of [
+    voice,
+    { ...voice, skipActions: true },
+    { ...voice, skipActions: false },
+    { ...choice, skipActions: false },
+    { ...choice, rewriteActions: "true" },
+  ]) {
+    assert.equal(
+      (await app.inject({ ...save, payload: { voice: old, revision: null } }))
+        .statusCode,
+      400,
+    );
+  }
   assert.equal(
     (await app.inject(save)).json().code,
     "READBACK_PREVIEW_REQUIRED",
@@ -564,11 +600,13 @@ test("a preview is explicit, owner-specific and pinned to one connection, settin
     (
       await app.inject({
         ...save,
-        payload: { voice: { ...choice, skipActions: false }, revision },
+        payload: { voice: { ...choice, rewriteActions: true }, revision },
       })
     ).statusCode,
     204,
   );
+  assert.equal((await app.inject(get)).json().settings[0].rewriteActions, true);
+  assert.notEqual(settings.get(agentId)!.revision, revision);
   assert.equal(
     (
       await app.inject({
@@ -580,6 +618,53 @@ test("a preview is explicit, owner-specific and pinned to one connection, settin
   );
   assert.deepEqual((await app.inject(get)).json(), { settings: [] });
   assert.deepEqual(accesses, ["grok", "grok"]);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(lookups, []);
+});
+
+test("only an active opted-in publication can rewrite, with no generated text or model error in the response", async (context) => {
+  const {
+    app,
+    message,
+    settings,
+    listening,
+    model,
+    posts,
+    published,
+    lookups,
+  } = await fixture(context);
+  const { revision } = message.payload;
+  settings.set(agentId, {
+    ...choice,
+    voiceName: "One",
+    id: agentId,
+    ownerId: "owner",
+    revision,
+    createdAt,
+    rewriteActions: true,
+  });
+  assert.equal((await app.inject(message)).statusCode, 409);
+  const id = await listening.reserve("owner", { agentId, revision });
+  await listening.renew("owner", id);
+  assert.deepEqual(lookups, []);
+  const spoken = await app.inject(message);
+  assert.equal(spoken.statusCode, 200);
+  assert.deepEqual(spoken.rawPayload, silence());
+  assert.equal(spoken.headers["cache-control"], "private, no-store");
+  assert.equal(posts[0]?.text, "Hello — I wave — there.");
+  assert.equal((await app.inject(message)).statusCode, 429);
+  assert.equal(model.calls.length, 1);
+  assert.equal(published.get(messageId), "Hello *waves* **there**.");
+  model.finish = async () => {
+    throw new Error("PRIVATE_MODEL_FAILURE");
+  };
+  const skipped = await app.inject({
+    ...message,
+    payload: { ...message.payload, messageId: actionId },
+  });
+  assert.equal(skipped.statusCode, 204);
+  assert.equal(skipped.body, "");
+  assert.equal(model.calls.length, 2);
   assert.equal(posts.length, 1);
 });
 
@@ -599,7 +684,7 @@ test("resolve saved DM assistant and public channel sender only, skip empty spee
     provider: "xai",
     voiceId: "two",
     voiceName: "Two",
-    skipActions: false,
+    rewriteActions: false,
     revision: randomUUID(),
   };
   settings.set(otherId, {
@@ -672,14 +757,16 @@ test("resolve saved DM assistant and public channel sender only, skip empty spee
   );
   assert.deepEqual(posts, [
     { voice_id: voice.voiceId, text: "Hello there.", language: "auto" },
-    { voice_id: "two", text: "Published smiles answer", language: "auto" },
+    { voice_id: "two", text: "Published answer", language: "auto" },
   ]);
   assert.deepEqual(accesses, ["grok", "xai"]);
-  const long = await app.inject({
-    ...message,
-    payload: { ...message.payload, messageId: longId, part: 21 },
-  });
-  assert.equal(long.headers["x-readback-parts"], "22");
+  for (let part = 0; part < 2; part++) {
+    const long = await app.inject({
+      ...message,
+      payload: { ...message.payload, messageId: longId, part },
+    });
+    assert.equal(long.headers["x-readback-parts"], "2");
+  }
   assert.equal(posts.at(-1)?.text, "a".repeat(500));
 });
 
@@ -862,10 +949,8 @@ test("request diagnostics omit query, speech text, credentials and provider erro
     includeContent: true,
   });
   context.after(() => telemetry.runtime.shutdown());
-  const { app, message, settings, onList, posts } = await fixture(
-    context,
-    true,
-  );
+  const { app, message, settings, onList, posts, model, listening } =
+    await fixture(context, true);
   settings.set(agentId, {
     ...choice,
     voiceName: "One",
@@ -873,7 +958,18 @@ test("request diagnostics omit query, speech text, credentials and provider erro
     ownerId: "owner",
     revision: message.payload.revision,
     createdAt,
+    rewriteActions: true,
   });
+  const id = await listening.reserve("owner", {
+    agentId,
+    revision: message.payload.revision,
+  });
+  await listening.renew("owner", id);
+  let modelSuppressed = false;
+  model.finish = async () => {
+    modelSuppressed = isTracingSuppressed(telemetryContext.active());
+    throw new Error("PRIVATE_MODEL_RESPONSE");
+  };
   let suppressed = false;
   onList(() => {
     suppressed = isTracingSuppressed(telemetryContext.active());
@@ -902,6 +998,7 @@ test("request diagnostics omit query, speech text, credentials and provider erro
   }
   assert.equal(posts[0]?.text, "Hello there.");
   assert.ok(suppressed);
+  assert.ok(modelSuppressed);
   const text = exportedText(await telemetry.collect());
   assert.match(text, /READBACK_UNAVAILABLE/);
   assert.doesNotMatch(

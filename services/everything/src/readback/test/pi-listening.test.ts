@@ -82,7 +82,7 @@ test(
       provider: "grok" as const,
       voiceId: "test",
       voiceName: "UNTRUSTED_VOICE",
-      skipActions: true,
+      rewriteActions: false,
     }));
     const listening = new ListeningService(
       {

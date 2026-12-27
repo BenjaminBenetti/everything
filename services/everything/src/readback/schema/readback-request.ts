@@ -12,7 +12,7 @@ const selection = {
     maxLength: readbackLimits.voiceId,
   }),
 };
-const setting = { ...selection, skipActions: Type.Boolean() };
+const setting = { ...selection, rewriteActions: Type.Boolean() };
 const message = {
   messageId: id,
   revision: id,

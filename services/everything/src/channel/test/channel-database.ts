@@ -48,16 +48,17 @@ export async function channelDatabase(
     const { migrations } = database.options;
     const names = Array.isArray(migrations)
       ? migrations
-          .slice(-2)
+          .slice(-3)
           .map((item) => (typeof item === "function" ? item.name : undefined))
       : [];
     if (
       !Array.isArray(migrations) ||
       names[0] !== "Channels1793923200000" ||
-      names[1] !== "AgentReadback1794009600000"
+      names[1] !== "AgentReadback1794009600000" ||
+      names[2] !== "ReadbackRewrite1794096000000"
     )
       throw new Error("Unexpected migration history");
-    database.setOptions({ migrations: migrations.slice(0, -2) });
+    database.setOptions({ migrations: migrations.slice(0, -3) });
   }
   await database.initialize();
   await database.runMigrations();
