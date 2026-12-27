@@ -21,7 +21,7 @@ function silentMp3(seconds: number) {
 }
 
 /** The same saved timestamp across the entire batch exercises ID-based ordering. */
-export function reply(text: string, role = "assistant") {
+export function reply(text: string, role: "assistant" | "user" = "assistant") {
   return { id: randomUUID(), createdAt, role, text, attachments: [] };
 }
 
@@ -62,6 +62,8 @@ export async function readbackWorkspace(context: BrowserContext) {
     }[],
     profileWrites: 0,
     latestReads: 0,
+    settingsFailed: false,
+    settingsHold: null as Promise<void> | null,
     failure: "",
     hold: null as Promise<void> | null,
     seconds: 4,
@@ -110,6 +112,35 @@ export async function readbackWorkspace(context: BrowserContext) {
   );
   await context.route("**/v1/agents/*/jobs", (route) =>
     route.fulfill({ json: { jobs: [] } }),
+  );
+  await context.route("**/v1/agents/*/attachments", (route) =>
+    route.fulfill({ json: { attachments: [] } }),
+  );
+  const model = {
+    id: "fixture-claude",
+    name: "Claude",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    effortSource: "catalog",
+    speeds: ["standard"],
+    contextWindow: 200000,
+    contextSource: "provider",
+  };
+  await context.route("**/v1/agents/*/model-info", (route) =>
+    route.fulfill({
+      json: {
+        selected: {
+          provider: "anthropic",
+          model: model.id,
+          contextWindow: model.contextWindow,
+          contextSource: model.contextSource,
+          imageInput: true,
+          imageSource: "provider",
+        },
+        applied: null,
+        selectionError: false,
+      },
+    }),
   );
   await context.route("**/v1/voice/capabilities", (route) =>
     route.fulfill({
@@ -160,7 +191,7 @@ export async function readbackWorkspace(context: BrowserContext) {
     }),
   );
   await context.route("**/v1/providers/anthropic/models", (route) =>
-    route.fulfill({ json: { models: [] } }),
+    route.fulfill({ json: { models: [model] } }),
   );
   await context.route("**/v1/readback/**", async (route) => {
     const request = route.request();
@@ -193,8 +224,12 @@ export async function readbackWorkspace(context: BrowserContext) {
       return route.fulfill({ status: 204 });
     }
     if (path[0] === "settings") {
-      if (request.method() === "GET")
+      if (request.method() === "GET") {
+        if (state.settingsHold) await state.settingsHold;
+        if (state.settingsFailed)
+          return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
         return route.fulfill({ json: { settings: state.settings } });
+      }
       const { voice, revision } = request.postDataJSON();
       const agentId = path[1]!;
       if (

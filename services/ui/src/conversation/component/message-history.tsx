@@ -4,7 +4,6 @@ import { MessageLog } from "./message-log.js";
 import { MessageMarkdown } from "./message-markdown.js";
 import { MessageAttachments } from "./message-attachments.js";
 import { useMessageReads } from "../hook/use-message-reads.js";
-import { ReadReply } from "../../readback/component/chat-readback.js";
 
 /**
  * Render saved Markdown messages, with typing bubbles while the teammate writes a message, and
@@ -76,9 +75,6 @@ export function MessageHistory({
                 minute: "2-digit",
               })}
             </time>
-            {message.role === "assistant" && !!message.text.trim() && (
-              <ReadReply agentId={agentId} messageId={message.id} />
-            )}
           </div>
           {message.text && (
             <MessageMarkdown

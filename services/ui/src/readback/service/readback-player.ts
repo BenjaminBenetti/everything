@@ -110,7 +110,7 @@ export class ReadbackPlayer {
       if (index >= 0) session.queue.splice(index, 1);
       if (session.queue.length >= maxBacklog) {
         this.stop(
-          "Too many replies to read in order. Play individual replies or turn listening on again.",
+          "Too many replies to read in order. Turn listening on again for new replies.",
         );
         return;
       }
@@ -132,7 +132,7 @@ export class ReadbackPlayer {
     if (this.state.mode !== "automatic" || !session || !items.length) return;
     if (session.queue.length + items.length > maxBacklog) {
       this.stop(
-        "Too many replies to read in order. Play individual replies or turn listening on again.",
+        "Too many replies to read in order. Turn listening on again for new replies.",
       );
       return;
     }

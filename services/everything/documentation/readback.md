@@ -2,7 +2,7 @@
 
 ## Choose a voice
 
-Open **Edit teammate → Voice**, or use the speaker in a chat. The voice works with any chat provider. A teammate using Claude, for example, can speak with a Grok AI voice. Voice changes save separately from the teammate’s name, avatar, model and instructions.
+Open **Edit teammate**, expand **Model settings** and select **Voice**. The voice works with any chat provider. A teammate using Claude, for example, can speak with a Grok AI voice. Voice changes save separately from the teammate’s name, avatar, model and instructions. Saving or canceling returns you to **Voice** in the expanded settings with your other edits intact.
 
 1. In **Model providers**, connect **Grok** (sign-in) or **Grok API** (xAI API key). Some plans or keys may lack speech access. If both connections are available, choose one in **Voice**. Everything uses only that choice until you change it.
 2. Pick a voice from that connection’s current list. **Preview** plays a short fixed sample. After a successful preview, select **Save voice**. If the preview expires, play it again. A failed speech request leaves the chat connection and model alone.
@@ -12,17 +12,19 @@ Open **Edit teammate → Voice**, or use the speaker in a chat. The voice works 
 
 ## Listen in a chat
 
-Use the speaker next to a saved teammate message for one play, including earlier messages. To listen automatically, turn on **Read new replies** in the open chat. A channel first shows each teammate’s voice and connection. Set up any missing voices there or leave those teammates silent. Each new post uses its actual sender’s voice.
+Select the speaker next to **Attach files** in a direct chat or beside **Send** in a channel to read new replies aloud. Select it again to stop playback, cancel pending audio and turn listening off for this chat. During playback, use **Pause playback** or **Resume playback** beside the speaker to keep your place.
 
-Listening starts after a fresh check of the latest saved messages. Earlier pages, your own messages and replies already present at that check stay silent. Playback follows publication order, one reply at a time. Pause and resume keep your place. Skip discards the rest of the current reply. Stop turns listening off. A gap in the latest page or more than 20 waiting replies stops listening. You can play individual replies from history.
+In a channel, each new post uses the sender’s saved voice and connection. Teammates without a voice stay silent. If no one has a voice, the speaker points you to **Edit teammate → Model settings → Voice**. If a saved connection is unavailable, reconnect it in **Model providers** or explicitly choose and preview a different connection in **Voice**.
+
+Listening starts after a fresh check of the latest saved messages. Earlier pages, your own messages and replies already present at that check stay silent. Playback follows publication order, one reply at a time. A gap in the latest page or more than 20 waiting replies stops listening. Turn the speaker on again to listen for new replies.
 
 Listening is off by default, including after reload. Changing chats, hiding the page, signing out, resetting the chat or starting dictation stops playback. The browser needs Web Audio and Web Locks in a secure context. Only one tab on the same origin can listen at once. If the browser interrupts audio, use **Tap to resume**.
 
 ## Expressive replies
 
-While **Read new replies** is on, the teammate gets a short system instruction at the start of each new turn, including reminders and follow-ups. It asks the teammate to use optional Grok speech cues sparingly in natural replies. In a channel, only teammates with a voice in that channel get the instruction. It stays out of other chats, private work, saved instructions and message history. Pausing keeps listening on. Stopping removes the instruction from the next turn. A turn already in progress keeps its original instructions.
+While the speaker is on, the teammate gets a short system instruction at the start of each new turn, including reminders and follow-ups. It asks the teammate to use optional Grok speech cues sparingly in natural replies. In a channel, only teammates with a voice in that channel get the instruction. It stays out of other chats, private work, saved instructions and message history. Pausing keeps listening on. Stopping removes the instruction from the next turn. A turn already in progress keeps its original instructions.
 
-Choosing a voice, previewing it and playing an older message do not turn listening on. Switching listening on or off never starts a model turn or contacts Grok. Playing a saved reply later uses the original cues even when automatic listening is off.
+Choosing or previewing a voice leaves listening off. Switching listening on or off never starts a model turn or contacts Grok.
 
 For example, a teammate can send `Wait… [pause] <whisper>Did you hear that?</whisper> *leans in*`. The chat shows “Wait… Did you hear that? *leans in*”. With **Skip actions** on, Grok receives `Wait… [pause] <whisper>Did you hear that?</whisper>`.
 

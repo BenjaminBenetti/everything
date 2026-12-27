@@ -6,7 +6,6 @@ import {
 } from "@everything/agent-contracts/avatar";
 import { TeammateAvatar } from "../../agent/component/teammate-avatar.js";
 import { MessageMarkdown } from "../../conversation/component/message-markdown.js";
-import { ReadReply } from "../../readback/component/chat-readback.js";
 
 const time = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
@@ -48,7 +47,6 @@ const ChannelPost = memo(function ChannelPost({
           <time dateTime={createdAt} title={date.toLocaleString()}>
             {time.format(date)}
           </time>
-          {sender && <ReadReply agentId={sender.id} messageId={message.id} />}
         </div>
         <MessageMarkdown text={message.text} agentId={sender?.id} />
       </div>

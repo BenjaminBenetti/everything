@@ -7,7 +7,6 @@ import { effortLabels } from "../../agent/model/inference-options.js";
 import { providerOptions } from "../../provider/model/provider-options.js";
 import { ContextRow } from "../../agent/component/context-row.js";
 import { useContextBudget } from "../../agent/hook/use-context-budget.js";
-import { ReadbackToggle } from "../../readback/component/chat-readback.js";
 
 /**
  * Show teammate details with an animated background indicator only while its count is positive; the
@@ -58,7 +57,6 @@ export function ConversationTeammateCard({
           Choose a model to start messaging.
         </p>
       )}
-      <ReadbackToggle />
       {backgroundCount > 0 && (
         <p
           className="chat-teammate-background"

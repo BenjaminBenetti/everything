@@ -12,6 +12,10 @@ import {
 import { ArrowUp, Paperclip } from "lucide-react";
 import { Button, IconButton } from "@everything/ui/button";
 import { InputSurface } from "@everything/ui/input-surface";
+import {
+  ChatReadback,
+  type ChatReadbackProps,
+} from "../../readback/component/chat-readback.js";
 import { messageTextMaxLength } from "@everything/conversation-contracts";
 import { useComposerSize } from "../hook/use-composer-size.js";
 import { useEmojiAutocomplete } from "../hook/use-emoji-autocomplete.js";
@@ -47,12 +51,14 @@ function carriesFiles(event: DragEvent): boolean {
 export function MessageComposer({
   agentId,
   name,
+  readback,
   disabled,
   sending,
   onSend,
 }: {
   agentId: string;
   name: string;
+  readback: ChatReadbackProps;
   disabled: boolean;
   sending: boolean;
   onSend: (input: MessageInput) => Promise<unknown>;
@@ -258,7 +264,6 @@ export function MessageComposer({
             ? "↑↓ to choose · Enter or Tab to insert · Esc to dismiss"
             : "Enter to send · Shift+Enter for a new line"}
           {dictation.holdEnabled && (
-            // The microphone button is the only visible voice control.
             <span className="sr-only">
               {" "}
               · Hold Space for 1 second to record
@@ -286,6 +291,7 @@ export function MessageComposer({
         >
           <Paperclip aria-hidden="true" />
         </IconButton>
+        <ChatReadback {...readback} />
         {dictation.offered && (
           <VoiceButton
             voice={voice}

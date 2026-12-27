@@ -55,6 +55,9 @@ export async function voiceWorkspace(
   await context.route("**/v1/providers", (route) =>
     route.fulfill({ json: { providers: [] } }),
   );
+  await context.route("**/v1/readback/settings", (route) =>
+    route.fulfill({ json: { settings: [] } }),
+  );
   const avery = {
     id: "avery",
     name: "Avery",

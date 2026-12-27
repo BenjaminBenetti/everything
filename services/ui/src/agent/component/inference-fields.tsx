@@ -1,4 +1,4 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { ProviderId } from "@everything/provider-contracts";
@@ -48,6 +48,8 @@ export function InferenceFields({
   saved,
   required = false,
   disabled,
+  initiallyOpen = false,
+  children,
   onChange,
   onValidityChange,
 }: {
@@ -55,6 +57,8 @@ export function InferenceFields({
   saved: InferenceSelection | null;
   required?: boolean;
   disabled: boolean;
+  initiallyOpen?: boolean;
+  children?: ReactNode;
   onChange: (value: InferenceDraft) => void;
   onValidityChange: (valid: boolean) => void;
 }) {
@@ -128,7 +132,7 @@ export function InferenceFields({
   }
 
   return (
-    <details className="teammate-inference">
+    <details className="teammate-inference" open={initiallyOpen}>
       <summary className="teammate-inference-summary">
         <span className="teammate-inference-title">Model settings</span>
         <span className="teammate-inference-selection" title={selectionSummary}>
@@ -172,6 +176,7 @@ export function InferenceFields({
         aria-label="Model settings"
         disabled={disabled}
       >
+        {children}
         <div className="field">
           <label htmlFor={`${fieldId}-provider`}>Provider</label>
           <Select

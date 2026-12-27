@@ -1,24 +1,12 @@
 import {
-  createContext,
-  useContext,
+  useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
-import {
-  ChevronRight,
-  Pause,
-  Play,
-  Settings2,
-  SkipForward,
-  Square,
-  Volume2,
-  VolumeX,
-  X,
-} from "lucide-react";
-import { Button, IconButton } from "@everything/ui/button";
-import { Dialog } from "@everything/ui/dialog";
+import { Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { IconButton } from "@everything/ui/button";
 import type { ChatMessage } from "@everything/conversation-contracts";
 import type { ChannelMessage } from "@everything/conversation-contracts/channel";
 import type { ReadbackSetting } from "@everything/conversation-contracts/readback";
@@ -32,36 +20,21 @@ import {
   useReadback,
   useReadbackSettings,
 } from "./readback-provider.js";
-import { VoiceDialog } from "./voice-dialog.js";
 
 type Page = readonly (ChatMessage | ChannelMessage)[];
 type Scope =
   | { agentId: string }
   | { channelId: string; revision: string; memberIds: readonly string[] };
-interface Controls {
-  ready: boolean;
-  connection: string;
-  starting: boolean;
-  listening: boolean;
-  currentId: string | undefined;
-  toggle(): void;
-  replay(reply: Reply): void;
-  setup(): void;
-}
-const ChatContext = createContext<Controls | null>(null);
 
-/** Keep the settings and baseline captured at opt-in independent of the paginated chat log. */
-export function ChatReadback({
-  scope,
-  page,
-  refresh,
-  children,
-}: {
+/** Only the latest page and a fresh read can establish a listening baseline. */
+export interface ChatReadbackProps {
   scope: Scope;
   page: Page | undefined;
   refresh: () => Promise<Page | undefined>;
-  children: ReactNode;
-}) {
+}
+
+/** Keep the settings and baseline captured at opt-in independent of the paginated chat log. */
+export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
   const { player } = useReadback();
   const playback = usePlayback();
   const settings = useReadbackSettings();
@@ -73,25 +46,22 @@ export function ChatReadback({
   const direct = "agentId" in scope ? scope.agentId : undefined;
   const members = "memberIds" in scope ? scope.memberIds : [scope.agentId];
   const voices = new Map(
-    settings.data?.map((setting) => [setting.agentId, setting]),
+    settings.data
+      ?.filter((setting) => members.includes(setting.agentId))
+      .map((setting) => [setting.agentId, setting]),
   );
   const team = new Map(agents.data?.map((agent) => [agent.id, agent]));
-  const [dialog, setDialog] = useState<string | null>(null);
-  const [rosterChoice, setRosterChoice] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
   const [starting, setStarting] = useState(false);
-  const listening = playback.mode === "automatic";
-  const current = playback.current?.request;
-  const currentId =
-    current && "messageId" in current ? current.messageId : undefined;
+  const speaker = useRef<HTMLButtonElement>(null);
+  const { mode, phase, current, queued } = playback;
+  const listening = mode === "automatic";
   const tracker = useRef<ReplyTracker | null>(null);
   const pinned = useRef<Map<string, ReadbackSetting> | null>(null);
   const roster = members.join(",");
   const channelRevision = "channelId" in scope ? scope.revision : undefined;
-  const usable = (voice: ReadbackSetting | undefined) =>
-    !!voice &&
-    active.has(voice.provider) &&
-    !providers.isError &&
-    !settings.isError;
+  const usable = (voice: ReadbackSetting) =>
+    active.has(voice.provider) && !providers.isError && !settings.isError;
 
   /** Requests contain no text and a channel request has no caller-selected sender. */
   function item({ agentId, messageId }: Reply, setting: ReadbackSetting) {
@@ -104,6 +74,23 @@ export function ChatReadback({
       request: { ...target, messageId, revision: setting.revision, part: 0 },
     };
   }
+
+  // Only restore focus if the disappearing playback control still owns it.
+  const playbackButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button)
+        speaker.current?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // Keep guidance out of the layout and leave the player's error available to the voice editor.
+  useEffect(() => {
+    setNotice(playback.notice);
+    if (!playback.notice) return;
+    const timeout = window.setTimeout(() => setNotice(""), 7000);
+    return () => window.clearTimeout(timeout);
+  }, [playback]);
 
   // A route or roster change always requires another opt-in.
   useLayoutEffect(
@@ -134,17 +121,7 @@ export function ChatReadback({
         ))
     ) {
       player.stop(
-        "A voice or connection changed. Check Voice settings before listening again.",
-      );
-    } else if (
-      current &&
-      "messageId" in current &&
-      !settings.data?.some(
-        (voice) => voice.revision === current.revision && usable(voice),
-      )
-    ) {
-      player.stop(
-        "This voice changed. Check Voice settings before playing this reply again.",
+        "A voice or connection changed. Check Edit teammate → Model settings → Voice.",
       );
     }
   }, [
@@ -153,10 +130,9 @@ export function ChatReadback({
     settings.isError,
     providers.data,
     providers.isError,
-    current,
   ]);
 
-  // Only latest-page publications can advance the cursor. Empty/disjoint replacement stops replay too.
+  // Only latest-page publications can advance the cursor.
   useLayoutEffect(() => {
     if (!page) {
       tracker.current = null;
@@ -184,37 +160,49 @@ export function ChatReadback({
     );
   }, [page, player, direct]);
 
+  const loading = !page || settings.isPending || providers.isPending;
+  const voice = direct ? voices.get(direct) : undefined;
+  const connection = voice ? readbackConnections[voice.provider] : "Grok";
+
+  /** A missing channel voice is silent. A disconnected saved voice must never switch providers. */
+  function guidance(): string {
+    if (!page) return "Waiting for the chat to load…";
+    if (settings.isPending || providers.isPending)
+      return "Loading voice settings…";
+    if (settings.isError || providers.isError)
+      return "Couldn’t load voice settings. Try again in Edit teammate → Model settings → Voice.";
+    if (!members.length) return "Add a teammate in Channel settings first.";
+    if (!voices.size)
+      return "Choose a voice in Edit teammate → Model settings → Voice.";
+    if (Array.from(voices.values()).some((setting) => !usable(setting)))
+      return "A saved Grok connection is unavailable. Reconnect it in Model providers.";
+    return "";
+  }
+  const hint = guidance();
+
   /** A fresh read after the gesture excludes already-saved replies missing from a stale poll. */
-  function listen(): void {
-    setDialog(null);
-    const enabled = new Map(voices);
-    for (const id of enabled.keys())
-      if (!members.includes(id)) enabled.delete(id);
-    if (
-      !page ||
-      !enabled.size ||
-      Array.from(enabled.values()).some((voice) => !usable(voice))
-    )
-      return;
+  function toggle(): void {
+    if (listening) return player.stop();
+    if (hint) return player.stop(hint);
     const target =
       "channelId" in scope
         ? {
             channelId: scope.channelId,
             revision: scope.revision,
-            voices: Array.from(enabled, ([agentId, { revision }]) => ({
+            voices: Array.from(voices, ([agentId, { revision }]) => ({
               agentId,
               revision,
             })),
           }
         : {
             agentId: scope.agentId,
-            revision: enabled.get(scope.agentId)!.revision,
+            revision: voices.get(scope.agentId)!.revision,
           };
-    pinned.current = enabled;
+    pinned.current = voices;
     setStarting(true);
     player.listen(target, async (signal) => {
       const latest = await refresh().catch(() => undefined);
-      if (signal.aborted || pinned.current !== enabled) return;
+      if (signal.aborted || pinned.current !== voices) return;
       if (!latest) {
         player.stop("Couldn’t refresh the chat. Try again.");
         return;
@@ -228,264 +216,81 @@ export function ChatReadback({
     }
   }
 
-  /** Remember the actual opener across a roster and its nested choices. */
-  function open(id = direct ?? "roster"): void {
-    player.stop();
-    setRosterChoice(null);
-    document
-      .querySelector("[data-dialog-return]")
-      ?.removeAttribute("data-dialog-return");
-    const opener = document.activeElement;
-    // Opening settings closes the playback bar. Return to the visible speaker in that case.
-    const target = opener?.closest(".readback-bar")
-      ? Array.from(
-          document.querySelectorAll<HTMLElement>(".readback-toggle"),
-        ).find((el) => el.getClientRects().length)
-      : opener;
-    if (target instanceof HTMLElement)
-      target.setAttribute("data-dialog-return", "");
-    setDialog(id);
-  }
-
-  function toggle(): void {
-    if (listening) player.stop();
-    else if (!direct || !usable(voices.get(direct))) open();
-    else listen();
-  }
-
-  function replay(reply: Reply): void {
-    if (currentId === reply.messageId) {
-      if (listening) player.skip();
-      else player.stop();
-      return;
-    }
-    const voice = voices.get(reply.agentId);
-    if (!voice || !usable(voice)) {
-      if (team.has(reply.agentId)) open(reply.agentId);
-      else player.stop("This teammate no longer has a voice.");
-      return;
-    }
-    player.play(item(reply, voice));
-  }
-
-  const editing = dialog ? team.get(dialog) : undefined;
-  const voice = direct && voices.get(direct);
-  const ready = !!page && !settings.isPending && !providers.isPending;
-  const count = members.filter((id) => voices.has(id)).length;
-  const unavailable = members.some(
-    (id) => voices.has(id) && !usable(voices.get(id)),
-  );
-  return (
-    <ChatContext.Provider
-      value={{
-        ready,
-        connection: voice ? readbackConnections[voice.provider] : "Grok",
-        starting,
-        listening,
-        currentId,
-        toggle,
-        replay,
-        setup: () => open(),
-      }}
-    >
-      {children}
-      {dialog === "roster" && (
-        <Dialog
-          title="Channel voices"
-          description="Grok reads new replies in order using each teammate’s AI voice. Teammates without a voice are skipped."
-          className="readback-dialog"
-          onClose={() => setDialog(null)}
-          footer={
-            <div className="dialog-actions">
-              <Button variant="light" onClick={() => setDialog(null)}>
-                Cancel
-              </Button>
-              <Button
-                disabled={!ready || !count || unavailable}
-                onClick={listen}
-              >
-                <Volume2 aria-hidden="true" />
-                Read new replies
-              </Button>
-            </div>
-          }
-        >
-          <div className="readback-setup">
-            <p className="readback-usage">
-              Reply text goes to Grok. Each voice uses the connection shown and
-              may use your plan or incur API charges.
-            </p>
-            {settings.isError || providers.isError ? (
-              <div role="alert">
-                <p>Couldn’t load voice settings.</p>
-                <Button
-                  variant="light"
-                  onClick={() => {
-                    void settings.refetch();
-                    void providers.refetch();
-                  }}
-                >
-                  Try again
-                </Button>
-              </div>
-            ) : (
-              members.map((id) => {
-                const agent = team.get(id);
-                const voice = voices.get(id);
-                return (
-                  <button
-                    className="readback-member"
-                    type="button"
-                    key={id}
-                    disabled={!agent}
-                    autoFocus={id === rosterChoice}
-                    onClick={() => {
-                      setRosterChoice(id);
-                      setDialog(id);
-                    }}
-                  >
-                    <strong>{agent?.name ?? "Teammate unavailable"}</strong>
-                    <span>
-                      {voice
-                        ? voice.voiceName +
-                          " · " +
-                          readbackConnections[voice.provider] +
-                          (usable(voice) ? "" : " · unavailable")
-                        : "Set up voice"}
-                    </span>
-                    <ChevronRight aria-hidden="true" />
-                  </button>
-                );
-              })
-            )}
-            {!members.length && (
-              <p>Add teammates to the channel to set up voices.</p>
-            )}
-          </div>
-        </Dialog>
-      )}
-      {editing && (
-        <VoiceDialog
-          key={editing.id}
-          agent={editing}
-          onClose={() => setDialog(rosterChoice ? "roster" : null)}
-        />
-      )}
-    </ChatContext.Provider>
-  );
-}
-
-/** The same control appears in the visible desktop or mobile header. */
-export function ReadbackToggle() {
-  const controls = useContext(ChatContext);
-  if (!controls) return null;
-  return (
-    <IconButton
-      label={
-        controls.listening
-          ? "Stop reading new replies"
-          : "Read new replies aloud with Grok"
-      }
-      className="readback-toggle"
-      aria-description={
-        "Uses " +
-        controls.connection +
-        ". Playback may use your plan or incur API charges."
-      }
-      disabled={!controls.ready && !controls.listening}
-      aria-pressed={controls.listening}
-      onClick={controls.toggle}
-    >
-      {controls.listening ? (
-        <Volume2 aria-hidden="true" />
-      ) : (
-        <VolumeX aria-hidden="true" />
-      )}
-      <span>
-        {controls.listening ? "Reading new replies" : "Read new replies"}
-      </span>
-    </IconButton>
-  );
-}
-
-/** Only saved teammate messages expose manual playback, including older pages. */
-export function ReadReply({ agentId, messageId }: Reply) {
-  const controls = useContext(ChatContext);
-  if (!controls) return null;
-  const active = controls.currentId === messageId;
-  return (
-    <IconButton
-      className="readback-reply"
-      label={
-        active ? "Stop reading this reply" : "Read this reply aloud with Grok"
-      }
-      aria-pressed={active}
-      disabled={!controls.ready && !active}
-      onClick={() => controls.replay({ agentId, messageId })}
-    >
-      {active ? <Square aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
-    </IconButton>
-  );
-}
-
-/** The composer and its keyboard handlers stay mounted while audio controls appear or disappear. */
-export function ReadbackBar() {
-  const controls = useContext(ChatContext);
-  const { player } = useReadback();
-  const { mode, phase, notice, current, queued } = usePlayback();
-  if (!controls || mode === "preview" || (!mode && !notice)) return null;
+  // Announce progress without moving the draft or adding a visible player.
   const name = current && "name" in current ? current.name : undefined;
+  const blocked = phase === "blocked";
   const paused = phase === "paused";
-  let status = "Reading new replies with " + controls.connection;
-  if (notice) status = notice;
-  else if (phase === "blocked") status = "Playback paused";
-  else if (name) {
-    const action =
-      phase === "loading" ? "Preparing " : paused ? "Paused · " : "Reading · ";
-    status = action + name + (queued ? " · " + queued + " queued" : "");
-  } else if (controls.starting) status = "Checking for the latest replies…";
-  else if (phase === "loading") status = "Starting audio…";
+  let status = "";
+  if (listening) {
+    if (blocked) status = "Playback paused. Tap to resume.";
+    else if (name) {
+      const action =
+        phase === "loading"
+          ? "Preparing "
+          : paused
+            ? "Paused · "
+            : "Reading · ";
+      status = action + name + (queued ? " · " + queued + " queued" : "");
+    } else if (starting) status = "Checking for the latest replies…";
+    else if (phase === "loading") status = "Starting audio…";
+    else status = "Reading new replies with " + connection;
+  }
+
+  const label = listening
+    ? "Stop reading new replies"
+    : "Read new replies aloud with Grok";
   return (
-    <div
-      className="readback-bar"
-      data-notice={!!notice}
-      role="group"
-      aria-label="Reply playback"
-    >
-      <p role="status" title={status}>
-        {status}
-      </p>
-      {phase === "blocked" && (
-        <button className="text-link" onClick={() => player.resume()}>
-          Tap to resume
-        </button>
-      )}
-      {(phase === "playing" || paused) && (
+    <>
+      <IconButton
+        ref={speaker}
+        className="readback-toggle"
+        label={label}
+        title={hint || label}
+        aria-description={
+          hint ||
+          (direct
+            ? "Uses " +
+              connection +
+              ". Playback may use your plan or incur API charges."
+            : "Only teammates with a voice are read aloud. Playback may use your plan or incur API charges.")
+        }
+        disabled={loading && !listening}
+        aria-pressed={listening}
+        onClick={toggle}
+      >
+        {listening ? (
+          <Volume2 aria-hidden="true" />
+        ) : (
+          <VolumeX aria-hidden="true" />
+        )}
+      </IconButton>
+      {listening && (phase === "playing" || paused || blocked) && (
         <IconButton
-          label={paused ? "Resume playback" : "Pause playback"}
-          onClick={() => (paused ? player.resume() : player.pause())}
+          ref={playbackButton}
+          label={
+            blocked
+              ? "Tap to resume"
+              : paused
+                ? "Resume playback"
+                : "Pause playback"
+          }
+          onClick={() => (paused || blocked ? player.resume() : player.pause())}
         >
-          {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+          {paused || blocked ? (
+            <Play aria-hidden="true" />
+          ) : (
+            <Pause aria-hidden="true" />
+          )}
         </IconButton>
       )}
-      {name && mode === "automatic" && (
-        <IconButton label="Skip reply" onClick={() => player.skip()}>
-          <SkipForward aria-hidden="true" />
-        </IconButton>
+      <span className="sr-only readback-status" role="status">
+        {status}
+      </span>
+      {notice && (
+        <span className="readback-notice" role="alert">
+          {notice}
+        </span>
       )}
-      <IconButton
-        label="Voice settings"
-        aria-haspopup="dialog"
-        onClick={controls.setup}
-      >
-        <Settings2 aria-hidden="true" />
-      </IconButton>
-      <IconButton
-        label={notice ? "Dismiss playback notice" : "Stop playback"}
-        onClick={() => player.stop()}
-      >
-        {notice ? <X aria-hidden="true" /> : <Square aria-hidden="true" />}
-      </IconButton>
-    </div>
+    </>
   );
 }

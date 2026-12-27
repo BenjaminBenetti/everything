@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { message } from "../../channel/fixture/channel-workspace.js";
 import { settled } from "../../conversation/fixture/teammate-activity.js";
 import {
@@ -7,14 +7,120 @@ import {
   setting,
 } from "../fixture/readback-workspace.js";
 
+const button = (root: Page | Locator, name: string) =>
+  root.getByRole("button", { name, exact: true });
+const actions = (page: Page) => page.locator(".chat-composer-actions");
 const speaker = (page: Page) =>
-  page.getByRole("button", { name: "Read new replies aloud with Grok" });
+  button(actions(page), "Read new replies aloud with Grok");
 const stopListening = (page: Page) =>
-  page.getByRole("button", { name: "Stop reading new replies" });
+  button(actions(page), "Stop reading new replies");
+const pause = (page: Page) => button(actions(page), "Pause playback");
 const playback = (page: Page) =>
-  page.getByRole("group", { name: "Reply playback" });
-const button = (page: Page, name: string) =>
-  page.getByRole("button", { name, exact: true });
+  actions(page).locator('.readback-status[role="status"]');
+const notice = (page: Page) =>
+  actions(page).locator('.readback-notice[role="alert"]');
+const draftFor = (page: Page, name = "Avery") =>
+  page.getByRole("textbox", { name: "Message " + name, exact: true });
+const voiceDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Voice", exact: true });
+
+/** Use the same model disclosure for every voice change, including on a phone. */
+async function openModels(page: Page, isMobile: boolean) {
+  if (isMobile) await button(page, "Details").click();
+  const card = page.locator(".chat-teammate-card");
+  await expect(card).toContainText("Claude");
+  await button(card, "Edit Avery").click();
+  const editor = page.getByRole("dialog", {
+    name: "Edit teammate",
+    exact: true,
+  });
+  const details = editor.locator("details.teammate-inference");
+  await expect(editor.locator(".readback-row")).toBeHidden();
+  const summary = details
+    .locator("summary")
+    .filter({ hasText: "Model settings" });
+  await summary.click();
+  const models = details.getByRole("group", {
+    name: "Model settings",
+    exact: true,
+  });
+  const row = models.getByRole("button", { name: /^Voice\b/ });
+  await expect(row).toBeVisible();
+  return { editor, details, summary, models, row };
+}
+
+/** Open the preview through Edit teammate without a chat shortcut. */
+async function openVoice(page: Page, isMobile: boolean) {
+  const { row } = await openModels(page, isMobile);
+  await row.click();
+  const dialog = voiceDialog(page);
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Wait for both the fresh baseline and the listening reservation before publishing anything. */
+async function listen(page: Page) {
+  await speaker(page).click();
+  await expect(stopListening(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(playback(page)).toContainText("Reading new replies with Grok");
+  await expect(pause(page)).toHaveCount(0);
+}
+
+/** Check one real action row, including button order, touch targets and the absence of extra surfaces. */
+async function checkControls(page: Page, channel: boolean, playing = false) {
+  await expect(page.locator(".readback-toggle")).toHaveCount(1);
+  await expect(
+    page.locator(".readback-bar,.readback-reply,.readback-member"),
+  ).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const labels = [
+    ...(!channel ? ["Attach files"] : []),
+    playing ? "Stop reading new replies" : "Read new replies aloud with Grok",
+    ...(playing ? ["Pause playback"] : []),
+    ...(!channel ? ["Hold to record a message"] : []),
+    "Send message",
+  ];
+  const buttons = actions(page).getByRole("button");
+  await expect(buttons).toHaveCount(labels.length);
+  expect(
+    await buttons.evaluateAll((items) =>
+      items.map((item) => item.getAttribute("aria-label")),
+    ),
+  ).toEqual(labels);
+  await expect(actions(page).locator('button[type="submit"]')).toHaveCount(1);
+  await expect(button(actions(page), "Send message")).toHaveAttribute(
+    "type",
+    "submit",
+  );
+  await expect(playback(page)).toHaveClass(/sr-only/);
+  const layout = await actions(page).evaluate((row) => {
+    const buttons = Array.from(row.querySelectorAll("button"), (button) =>
+      button.getBoundingClientRect(),
+    );
+    const field = row
+      .closest("form")!
+      .querySelector("textarea")!
+      .getBoundingClientRect();
+    const help = row.querySelector("p")!.getBoundingClientRect();
+    return {
+      fieldWidth: field.width,
+      fits: buttons.every(
+        (box, index) =>
+          box.width >= (innerWidth <= 650 ? 40 : 38) &&
+          box.height >= 38 &&
+          box.right <= innerWidth &&
+          box.bottom <= innerHeight &&
+          box.left >= (buttons[index - 1]?.right ?? help.right) &&
+          (box.top >= field.bottom || box.left >= field.right) &&
+          Math.abs(
+            box.top + box.height / 2 - buttons[0]!.top - buttons[0]!.height / 2,
+          ) < 1,
+      ),
+    };
+  });
+  expect(layout.fits).toBe(true);
+  expect(layout.fieldWidth).toBeGreaterThanOrEqual(70);
+}
 
 /** Check actual sizing, including the scrollable dialog viewport and narrow identity rows. */
 async function fits(page: Page) {
@@ -24,7 +130,7 @@ async function fits(page: Page) {
       [
         document.documentElement,
         ...document.querySelectorAll<HTMLElement>(
-          ".chat-mobile-header,.channel-head,.chat-footer,.dialog-body,.readback-dialog,.readback-bar,.chat-page,.channel-chat",
+          ".chat-mobile-header,.channel-head,.chat-footer,.chat-composer,.chat-composer-actions,.dialog-body,.readback-dialog,.readback-notice,.chat-page,.channel-chat,.chat-emoji-suggestions",
         ),
       ]
         .filter(
@@ -37,7 +143,7 @@ async function fits(page: Page) {
   ).toEqual([]);
 }
 
-test("@desktop @phone edit a Claude teammate's Grok voice, preview, preserve drafts and replay", async ({
+test("@desktop @phone configure Voice inside a Claude teammate's Model settings and preserve unsaved drafts", async ({
   page,
   context,
   isMobile,
@@ -46,30 +152,66 @@ test("@desktop @phone edit a Claude teammate's Grok voice, preview, preserve dra
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/team/avery");
-  const draft = page.getByRole("textbox", {
-    name: "Message Avery",
-    exact: true,
-  });
+  const draft = draftFor(page);
   await expect(speaker(page)).toBeEnabled();
   await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
-  await expect(
-    page.getByRole("article", { name: "You said" }).getByRole("button"),
-  ).toHaveCount(0);
-  const original = page.getByRole("article", { name: "Avery said" });
+  const mine = page.getByRole("article", { name: "You said", exact: true });
+  await expect(mine.locator(".chat-message-meta strong")).toHaveText("You");
+  await expect(mine.locator(".chat-message-meta time")).toHaveAttribute(
+    "datetime",
+    state.messages[0]!.createdAt,
+  );
+  const original = page.getByRole("article", {
+    name: "Avery said",
+    exact: true,
+  });
   await expect(original.locator("em")).toHaveText("waves");
+  await expect(page.locator(".chat-message-meta button")).toHaveCount(0);
   await fits(page);
-  await page.screenshot({ path: info.outputPath("chat-controls.png") });
+  await checkControls(page, false);
+  await page.screenshot({ path: info.outputPath("composer-idle.png") });
+
   await draft.fill("Keep this draft");
-  if (isMobile) await button(page, "Details").click();
-  await expect(page.locator(".chat-teammate-card")).toContainText("Claude");
-  await button(page, "Edit Avery").click();
-  const name = page.getByRole("textbox", { name: "Teammate name" });
+  const before = await actions(page).boundingBox();
+  await speaker(page).click();
+  await expect(notice(page)).toContainText(
+    "Edit teammate → Model settings → Voice",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  expect(await actions(page).boundingBox()).toEqual(before);
+  expect(state.sent).toEqual([]);
+  expect(state.catalog).toEqual([]);
+  const { editor, details, summary, models, row } = await openModels(
+    page,
+    isMobile,
+  );
+  await expect(row).toContainText("Choose a Grok voice");
+  const model = models.getByRole("combobox", { name: "Model", exact: true });
+  await expect(model).toContainText("Claude");
+  await summary.evaluate((element) =>
+    element.scrollIntoView({ block: "start" }),
+  );
+  await expect(row).toBeInViewport();
+  await fits(page);
+  await page.screenshot({ path: info.outputPath("model-settings.png") });
+
+  const name = editor.getByRole("textbox", {
+    name: "Teammate name",
+    exact: true,
+  });
   await name.fill("Unsaved name");
-  const row = page.getByRole("button", { name: /^Voice/ });
+  const effort = models.getByRole("combobox", {
+    name: "Effort level",
+    exact: true,
+  });
+  await effort.click();
+  await page.getByRole("option", { name: "Medium", exact: true }).click();
   await row.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Voice", exact: true });
+  const dialog = voiceDialog(page);
   await expect(dialog).toContainText("API charges");
+  await expect(dialog).toContainText("even if a different provider wrote it");
   const skip = dialog.getByRole("switch", { name: "Skip actions" });
   await expect(skip).toBeChecked();
   const connection = dialog.getByRole("combobox", { name: "Grok connection" });
@@ -80,7 +222,7 @@ test("@desktop @phone edit a Claude teammate's Grok voice, preview, preserve dra
   const voice = dialog.getByRole("combobox", { name: "Voice", exact: true });
   await voice.click();
   await page.getByRole("option", { name: /Harbor/ }).click();
-  await expect(button(page, "Save voice")).toBeDisabled();
+  await expect(button(dialog, "Save voice")).toBeDisabled();
   expect(state.played).toEqual([]);
   expect(state.previews).toEqual([]);
   await skip.focus();
@@ -88,15 +230,19 @@ test("@desktop @phone edit a Claude teammate's Grok voice, preview, preserve dra
   await expect(skip).not.toBeChecked();
   await fits(page);
   await page.screenshot({ path: info.outputPath("voice-setup.png") });
-  await button(page, "Preview").click();
-  await expect(button(page, "Save voice")).toBeEnabled();
+  await button(dialog, "Preview").click();
+  await expect(button(dialog, "Save voice")).toBeEnabled();
   expect(state.previews).toEqual([
     { provider: "grok", voiceId: "demo.custom-1" },
   ]);
-  await button(page, "Stop preview").click();
-  await button(page, "Save voice").click();
+  await button(dialog, "Stop preview").click();
+  await button(dialog, "Save voice").click();
+  await expect(details).toHaveJSProperty("open", true);
+  await expect(row).toBeFocused();
   await expect(name).toHaveValue("Unsaved name");
-  await expect(row).toContainText("Harbor");
+  await expect(model).toContainText("Claude");
+  await expect(effort).toContainText("Medium");
+  await expect(row).toContainText("Harbor · Grok sign-in");
   expect(state.profileWrites).toBe(0);
   expect(state.settings[0]).toMatchObject({
     agentId: "avery",
@@ -104,62 +250,55 @@ test("@desktop @phone edit a Claude teammate's Grok voice, preview, preserve dra
     voiceId: "demo.custom-1",
     skipActions: false,
   });
-  await button(page, "Cancel").click();
+  await row.click();
+  await button(dialog, "Cancel").click();
+  await expect(row).toBeFocused();
+  await expect(effort).toContainText("Medium");
+  await button(editor, "Cancel").click();
   if (isMobile) await button(page, "Details").click();
   await expect(draft).toHaveValue("Keep this draft");
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  expect(state.profileWrites).toBe(0);
+  expect(state.sent).toEqual([]);
   expect(state.played).toEqual([]);
   expect(state.previews).toHaveLength(1);
-  await button(page, "Load earlier messages").click();
-  const earlier = page
-    .getByRole("article")
-    .filter({ hasText: "An earlier reply." });
-  await earlier
-    .getByRole("button", { name: "Read this reply aloud with Grok" })
-    .click();
-  await button(page, "Pause playback").focus();
-  await page.keyboard.press("Enter");
-  await expect(button(page, "Resume playback")).toBeFocused();
-  await fits(page);
-  await page.screenshot({ path: info.outputPath("manual-playback.png") });
-  await button(page, "Resume playback").click();
-  await button(page, "Stop playback").click();
-  expect(state.played).toEqual([
-    {
-      agentId: "avery",
-      messageId: state.older[0]!.id,
-      part: 0,
-      revision: state.settings[0]!.revision,
-    },
-  ]);
-  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
   expect(state.reservations).toEqual([]);
   expect(state.external).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-test("@desktop @phone listen after a fresh baseline, skip, stop for dictation, reset and reload", async ({
+test("@desktop @phone listen only after a fresh baseline, pause, resume and stop for dictation, reset and reload", async ({
   page,
   context,
 }, info) => {
   const { state } = await readbackWorkspace(context);
   state.settings.push(setting("avery", "grok"));
-  state.seconds = 8;
   await page.goto("/team/avery");
   await expect(speaker(page)).toBeEnabled();
   expect(state.catalog).toEqual([]);
   expect(state.played).toEqual([]);
   state.messages.push(reply("Already saved before listening"));
-  await speaker(page).click();
-  await expect(stopListening(page)).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("Already saved before listening")).toBeVisible();
+  const reads = state.latestReads;
+  await listen(page);
+  expect(state.latestReads).toBeGreaterThan(reads);
+  await expect(
+    page.getByText("Already saved before listening", { exact: true }),
+  ).toBeVisible();
   await button(page, "Load earlier messages").click();
-  await expect(page.getByText("An earlier reply.")).toBeVisible();
+  const earlier = page
+    .getByRole("article", { name: "Avery said", exact: true })
+    .filter({ hasText: "An earlier reply." });
+  await expect(earlier).toBeVisible();
+  await expect(earlier.locator(".chat-message-meta button")).toHaveCount(0);
   expect(state.played).toEqual([]);
-  const one = reply("First reply"),
-    two = reply("Second reply");
+  const draft = draftFor(page);
+  await draft.fill("Which trail?");
+  const one = reply("The ridge trail is open."),
+    two = reply("The overlook is a short walk from there.");
   state.messages.push(reply("A user post", "user"), one, two);
-  await expect(button(page, "Pause playback")).toBeVisible();
-  await expect(playback(page)).toContainText("1 queued");
+  await expect(pause(page)).toBeVisible();
+  await expect(playback(page)).toHaveText("Reading · Avery · 1 queued");
+  await expect(draft).toBeFocused();
   expect(state.reservations).toEqual([
     {
       id: state.active,
@@ -167,30 +306,51 @@ test("@desktop @phone listen after a fresh baseline, skip, stop for dictation, r
     },
   ]);
   await fits(page);
-  await page.screenshot({ path: info.outputPath("automatic-playback.png") });
-  expect(state.played.map((item) => item.messageId)).toEqual([one.id]);
-  await button(page, "Skip reply").click();
+  await checkControls(page, false, true);
+  await page.screenshot({ path: info.outputPath("composer-active.png") });
+  expect(state.played).toEqual([
+    {
+      agentId: "avery",
+      messageId: one.id,
+      revision: state.settings[0]!.revision,
+      part: 0,
+    },
+  ]);
+  await pause(page).focus();
+  await page.keyboard.press("Enter");
+  const resume = button(actions(page), "Resume playback");
+  await expect(resume).toBeFocused();
+  await expect(playback(page)).toHaveText("Paused · Avery · 1 queued");
+  await expect(draft).toHaveValue("Which trail?");
+  await page.keyboard.press("Space");
+  await expect(pause(page)).toBeFocused();
   await expect
-    .poll(() => state.played.map((item) => item.messageId))
+    .poll(() => state.played.map((item) => item.messageId), { timeout: 10000 })
     .toEqual([one.id, two.id]);
-  await expect(button(page, "Pause playback")).toBeVisible();
-  const mic = button(page, "Hold to record a message");
+  await expect(pause(page)).toBeVisible();
+  expect(state.sent).toEqual([]);
+  const mic = button(actions(page), "Hold to record a message");
   await mic.focus();
   await page.keyboard.down("Space");
-  await expect(playback(page)).toHaveCount(0);
+  await expect(page.locator("#voice-status")).toContainText(
+    "Starting the microphone",
+  );
+  await expect(playback(page)).toBeEmpty();
+  await expect(pause(page)).toHaveCount(0);
   await page.keyboard.up("Space");
   await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(draft).toHaveValue("Which trail?");
   await expect.poll(() => state.active).toBeNull();
   await page.reload();
   await expect(speaker(page)).toBeEnabled();
   expect(state.played).toHaveLength(2);
-  await speaker(page).click();
-  await expect(playback(page)).toContainText("Reading new replies with Grok");
+  await listen(page);
   state.messages.length = 0;
   await expect(
     page.getByRole("heading", { name: "Talk with Avery" }),
   ).toBeVisible();
-  await expect(playback(page)).toHaveCount(0);
+  await expect(playback(page)).toBeEmpty();
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
   await expect
     .poll(() => state.revoked)
     .toEqual(state.reservations.map(({ id }) => id));
@@ -201,31 +361,26 @@ test("@desktop @phone listen after a fresh baseline, skip, stop for dictation, r
 test("@desktop @phone channel voices use actual senders in order, with no implicit voice for others", async ({
   page,
   context,
+  isMobile,
 }, info) => {
   const { state, channels } = await readbackWorkspace(context);
   state.settings.push(setting("avery", "grok"), setting("blake", "xai", 1));
   const room = channels.create("Trail plans");
   room.messages.push(message("Old public reply", "Avery"));
   await page.goto("/channels/" + room.channel.id);
-  await speaker(page).click();
-  const roster = page.getByRole("dialog", { name: "Channel voices" });
-  expect(state.reservations).toEqual([]);
-  await expect(roster).toContainText("Harbor · Grok sign-in");
-  await expect(roster).toContainText("Willow · Grok API");
+  await expect(speaker(page)).toBeEnabled();
   await fits(page);
-  await page.screenshot({ path: info.outputPath("channel-voices.png") });
-  const baseline = page.waitForResponse((response) =>
-    response.url().endsWith("/channels/" + room.channel.id + "/messages"),
-  );
-  await button(page, "Read new replies").click();
-  await baseline;
-  await expect(stopListening(page)).toBeVisible();
-  expect(state.played).toEqual([]);
-  const draft = page.getByRole("textbox", { name: "Message Trail plans" });
+  await checkControls(page, true);
+  const draft = draftFor(page, "Trail plans");
   await draft.fill("Plan the walk");
+  await listen(page);
+  await expect(draft).toHaveValue("Plan the walk");
+  expect(channels.state.sends).toBe(0);
+  expect(state.played).toEqual([]);
   await draft.press("Enter");
-  await expect(button(page, "Pause playback")).toBeVisible();
-  await expect(playback(page)).toContainText("Avery");
+  await expect(pause(page)).toBeVisible();
+  await expect(playback(page)).toHaveText("Reading · Avery · 1 queued");
+  await expect(page.locator(".chat-message-meta button")).toHaveCount(0);
   expect(state.reservations).toEqual([
     {
       id: state.active,
@@ -241,9 +396,12 @@ test("@desktop @phone channel voices use actual senders in order, with no implic
   ]);
   expect(state.played).toHaveLength(1);
   await fits(page);
+  await checkControls(page, true, true);
   await page.screenshot({ path: info.outputPath("channel-playback.png") });
   // Let the native ended event advance one speaker without a second gesture.
-  await expect(playback(page)).toContainText("Blake", { timeout: 10000 });
+  await expect(playback(page)).toHaveText("Reading · Blake", {
+    timeout: 10000,
+  });
   expect(state.played).toEqual(
     state.settings.map((voice, index) => ({
       channelId: room.channel.id,
@@ -253,55 +411,166 @@ test("@desktop @phone channel voices use actual senders in order, with no implic
     })),
   );
   await stopListening(page).click();
-  await expect(playback(page)).toHaveCount(0);
+  await expect(playback(page)).toBeEmpty();
   await expect.poll(() => state.active).toBeNull();
+
+  // A missing voice must not silence a configured member or borrow their voice.
   state.settings.pop();
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
   await page.reload();
-  await speaker(page).click();
-  await expect(roster.getByRole("button", { name: /Blake/ })).toContainText(
-    "Set up voice",
-  );
-  expect(state.played).toHaveLength(2);
+  await listen(page);
+  expect(state.reservations.at(-1)?.target).toEqual({
+    channelId: room.channel.id,
+    revision: room.channel.revision,
+    voices: [{ agentId: "avery", revision: state.settings[0]!.revision }],
+  });
+  const configured = message("Only I have a voice.", "Avery");
+  room.messages.push(message("Silent post", "Blake"), configured);
+  await expect(playback(page)).toHaveText("Reading · Avery");
+  await fits(page);
+  await checkControls(page, true, true);
+  expect(state.played.map(({ messageId }) => messageId)).toEqual([
+    room.messages[2]!.id,
+    room.messages[3]!.id,
+    configured.id,
+  ]);
+  await stopListening(page).click();
+  expect(channels.state.sends).toBe(1);
   expect(state.external).toEqual([]);
+});
+
+test("@phone a 320px draft, emoji suggestions and the five active actions fit together", async ({
+  page,
+  context,
+}) => {
+  const { state } = await readbackWorkspace(context);
+  state.settings.push(setting("avery", "grok"));
+  state.seconds = 8;
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/team/avery");
+  await expect(speaker(page)).toBeEnabled();
+  await fits(page);
+  await checkControls(page, false);
+  await listen(page);
+  const draft = draftFor(page);
+  await draft.fill("Trail ");
+  state.messages.push(reply("A narrow screen"));
+  await expect(pause(page)).toBeVisible();
+  await draft.pressSequentially(":wav");
+  const menu = page.getByRole("listbox", { name: "Emoji suggestions" });
+  await expect(menu).toBeVisible();
+  await fits(page);
+  await checkControls(page, false, true);
+  const box = await menu.boundingBox();
+  expect(box!.y + box!.height).toBeLessThanOrEqual(
+    (await draft.boundingBox())!.y,
+  );
+  await draft.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await pause(page).click();
+  await expect(button(actions(page), "Resume playback")).toBeVisible();
+  await stopListening(page).click();
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(draft).toHaveValue("Trail :wav");
+  await expect.poll(() => state.active).toBeNull();
+  expect(state.sent).toEqual([]);
+});
+
+test("@desktop @phone voice metadata and speech failures leave the composer usable and never select another connection", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { state } = await readbackWorkspace(context);
+  state.settings.push(setting("avery", "grok"));
+  state.settingsFailed = true;
+  let release!: () => void;
+  state.settingsHold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.goto("/team/avery");
+  const draft = draftFor(page);
+  await draft.fill("Keep writing");
+  await expect(speaker(page)).toBeDisabled();
+  await expect(speaker(page)).toHaveAttribute(
+    "title",
+    "Loading voice settings…",
+  );
+  release();
+  await speaker(page).click();
+  await expect(notice(page)).toContainText("Couldn’t load voice settings");
+  expect(state.reservations).toEqual([]);
+  const dialog = await openVoice(page, isMobile);
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Couldn’t load voice settings",
+  );
+  state.settingsFailed = false;
+  await button(dialog, "Try again").click();
+  await expect(
+    dialog.getByRole("combobox", { name: "Voice", exact: true }),
+  ).toContainText("Harbor");
+  await button(dialog, "Cancel").click();
+  await button(
+    page.getByRole("dialog", { name: "Edit teammate", exact: true }),
+    "Cancel",
+  ).click();
+  if (isMobile) await button(page, "Details").click();
+  state.failure = "READBACK_ACCESS";
+  await listen(page);
+  state.messages.push(reply("Permission required"));
+  await expect(notice(page)).toContainText(
+    "Check your plan or key permissions",
+  );
+  await expect(notice(page)).not.toContainText("HIDDEN UPSTREAM CONTENT");
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(draft).toHaveValue("Keep writing");
+  await expect.poll(() => state.active).toBeNull();
+  expect(state.played).toHaveLength(1);
+  expect(state.catalog).not.toContain("xai");
+  expect(state.sent).toEqual([]);
 });
 
 test("@desktop @phone unsupported plan and disconnect never fall through to the other connection", async ({
   page,
   context,
+  isMobile,
 }) => {
   const { state } = await readbackWorkspace(context);
   state.connections = ["grok"];
   state.failure = "READBACK_ACCESS";
   await page.goto("/team/avery");
-  await speaker(page).click();
-  const dialog = page.getByRole("dialog", { name: "Voice", exact: true });
+  const dialog = await openVoice(page, isMobile);
   await expect(
     dialog.getByRole("combobox", { name: "Grok connection" }),
   ).toContainText("Grok sign-in");
   await dialog.getByRole("combobox", { name: "Voice", exact: true }).click();
   await page.getByRole("option", { name: "Willow" }).click();
-  await button(page, "Preview").click();
+  await button(dialog, "Preview").click();
   await expect(dialog.getByRole("alert")).toContainText("Check your plan");
   await expect(dialog).not.toContainText("HIDDEN UPSTREAM CONTENT");
-  await expect(button(page, "Save voice")).toBeDisabled();
+  await expect(button(dialog, "Save voice")).toBeDisabled();
   expect(state.previews).toEqual([{ provider: "grok", voiceId: "demo_2" }]);
   state.settings.push(setting("avery", "grok"));
   state.connections = ["xai"];
   await page.reload();
   await speaker(page).click();
+  await expect(notice(page)).toContainText("Reconnect it in Model providers");
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  expect(state.reservations).toEqual([]);
+  await openVoice(page, isMobile);
   await expect(
     dialog.getByRole("combobox", { name: "Grok connection" }),
   ).toContainText("Grok sign-in · unavailable");
   expect(state.catalog).not.toContain("xai");
   expect(state.previews).toHaveLength(1);
   expect(state.played).toEqual([]);
-  await button(page, "Remove voice").click();
+  await button(dialog, "Remove voice").click();
   await expect(dialog).toHaveCount(0);
   state.connections = [];
   await page.reload();
-  await speaker(page).click();
+  await openVoice(page, isMobile);
   await expect(dialog).toContainText("Connect Grok or Grok API");
-  await expect(button(page, "Model providers")).toBeVisible();
+  await expect(button(dialog, "Model providers")).toBeVisible();
 });
 
 test("@desktop provider polling cannot choose a second billing path in an open editor", async ({
@@ -312,8 +581,7 @@ test("@desktop provider polling cannot choose a second billing path in an open e
   const { state } = await readbackWorkspace(context);
   state.connections = ["grok"];
   await page.goto("/team/avery");
-  await speaker(page).click();
-  const dialog = page.getByRole("dialog", { name: "Voice", exact: true });
+  const dialog = await openVoice(page, false);
   const connection = dialog.getByRole("combobox", { name: "Grok connection" });
   await expect(connection).toContainText("Grok sign-in");
   state.connections = ["grok", "xai"];
@@ -327,7 +595,7 @@ test("@desktop provider polling cannot choose a second billing path in an open e
   state.connections = ["xai"];
   await page.clock.fastForward(61_000);
   await expect(connection).toContainText("Grok sign-in · unavailable");
-  await expect(button(page, "Save voice")).toBeDisabled();
+  await expect(button(dialog, "Save voice")).toBeDisabled();
   expect(state.catalog).not.toContain("xai");
   expect(state.previews).toEqual([]);
   await connection.click();
@@ -335,7 +603,7 @@ test("@desktop provider polling cannot choose a second billing path in an open e
   await expect(
     dialog.getByRole("combobox", { name: "Voice", exact: true }),
   ).toBeEnabled();
-  await expect(button(page, "Preview")).toBeDisabled();
+  await expect(button(dialog, "Preview")).toBeDisabled();
   expect(state.catalog.at(-1)).toBe("xai");
   expect(state.played).toEqual([]);
   expect(state.settings).toEqual([]);
@@ -352,25 +620,33 @@ test("@desktop mute while generating, a late result and a hidden page cannot res
     release = resolve;
   });
   await page.goto("/team/avery");
-  const old = button(page, "Read this reply aloud with Grok");
-  await old.click();
+  await listen(page);
+  state.messages.push(reply("Cancelled while preparing"));
   await expect.poll(() => state.played.length).toBe(1);
-  await button(page, "Stop playback").click();
+  await expect(playback(page)).toHaveText("Preparing Avery");
+  await expect(pause(page)).toHaveCount(0);
+  await stopListening(page).click();
   release();
   const reads = state.latestReads;
   await expect.poll(() => state.latestReads).toBeGreaterThan(reads);
-  await expect(playback(page)).toHaveCount(0);
-  await old.click();
-  await expect(button(page, "Pause playback")).toBeVisible();
+  await expect(playback(page)).toBeEmpty();
+  await expect.poll(() => state.active).toBeNull();
+  await listen(page);
+  const next = reply("New after restart");
+  state.messages.push(next);
+  await expect(pause(page)).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  await expect(playback(page)).toHaveCount(0);
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(pause(page)).toHaveCount(0);
+  await expect.poll(() => state.active).toBeNull();
   expect(state.played).toHaveLength(2);
+  expect(state.played[1]?.messageId).toBe(next.id);
 });
 
 test("@desktop @phone resume a browser-blocked start without a premature or duplicate speech call", async ({
   context,
   page,
-}, info) => {
+}) => {
   const { state } = await readbackWorkspace(context);
   state.settings.push(setting("avery", "xai"));
   // Simulate only the first denied gesture. Decode and play with the real Web Audio implementation.
@@ -383,15 +659,23 @@ test("@desktop @phone resume a browser-blocked start without a premature or dupl
     };
   });
   await page.goto("/team/avery");
-  await button(page, "Read this reply aloud with Grok").click();
-  await expect(button(page, "Tap to resume")).toBeVisible();
+  await speaker(page).click();
+  const resume = button(actions(page), "Tap to resume");
+  await expect(resume).toBeVisible();
+  await expect(stopListening(page)).toHaveAttribute("aria-pressed", "true");
+  const pending = reply("Waiting for permission");
+  state.messages.push(pending);
+  await expect(
+    page
+      .getByRole("article", { name: "Avery said", exact: true })
+      .filter({ hasText: pending.text }),
+  ).toBeVisible();
   expect(state.played).toEqual([]);
   await fits(page);
-  await page.screenshot({ path: info.outputPath("resume-gesture.png") });
-  await button(page, "Tap to resume").click();
-  await expect(button(page, "Pause playback")).toBeVisible();
-  expect(state.played).toHaveLength(1);
-  await button(page, "Stop playback").click();
+  await resume.click();
+  await expect(pause(page)).toBeVisible();
+  expect(state.played.map(({ messageId }) => messageId)).toEqual([pending.id]);
+  await stopListening(page).click();
 });
 
 test("@desktop another window holding the origin lock blocks playback before synthesis", async ({
@@ -413,14 +697,16 @@ test("@desktop another window holding the origin lock blocks playback before syn
   );
   const other = await context.newPage();
   await other.goto("/team/avery");
-  await button(other, "Read this reply aloud with Grok").click();
-  await expect(playback(other)).toContainText("other tab");
+  await speaker(other).click();
+  await expect(notice(other)).toContainText("other tab");
   expect(state.played).toEqual([]);
+  expect(state.reservations).toEqual([]);
   await page.close();
-  await button(other, "Read this reply aloud with Grok").click();
-  await expect(button(other, "Pause playback")).toBeVisible();
+  await listen(other);
+  state.messages.push(reply("Lock released"));
+  await expect(pause(other)).toBeVisible();
   expect(state.played).toHaveLength(1);
-  await button(other, "Stop playback").click();
+  await stopListening(other).click();
 });
 
 test("@desktop in-app navigation and logout discard pending work and local listening", async ({
@@ -437,19 +723,25 @@ test("@desktop in-app navigation and logout discard pending work and local liste
   state.hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await button(page, "Read this reply aloud with Grok").click();
+  await listen(page);
+  state.messages.push(reply("Leaving the page"));
   await expect.poll(() => state.played.length).toBe(1);
   await page
     .getByRole("navigation", { name: "Workspace", exact: true })
     .getByRole("link", { name: "Your team" })
     .click();
   await expect(page).toHaveURL(/\/team$/);
+  await expect(
+    page.getByRole("heading", { name: "Your team", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".chat-composer")).toHaveCount(0);
+  await expect.poll(() => state.active).toBeNull();
   release();
   await page.goBack();
   await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
-  await expect(playback(page)).toHaveCount(0);
-  await speaker(page).click();
-  await expect(playback(page)).toContainText("Reading new replies with Grok");
+  await expect(playback(page)).toBeEmpty();
+  await expect.poll(() => state.active).toBeNull();
+  await listen(page);
   await page
     .locator(".desktop-workspace-actions")
     .getByRole("button", { name: "Sign out" })
@@ -457,7 +749,7 @@ test("@desktop in-app navigation and logout discard pending work and local liste
   await expect(
     page.getByRole("heading", { name: "Welcome back." }),
   ).toBeVisible();
-  expect(state.active).toBeNull();
+  await expect.poll(() => state.active).toBeNull();
   expect(state.revoked).toEqual(state.reservations.map(({ id }) => id));
   await expect(playback(page)).toHaveCount(0);
   expect(state.played).toHaveLength(1);
@@ -467,7 +759,7 @@ test("@desktop in-app navigation and logout discard pending work and local liste
 test("@desktop @phone show expressive replies as ordinary Markdown across history, reload and channel posts", async ({
   page,
   context,
-}, info) => {
+}) => {
   const { state, channels } = await readbackWorkspace(context);
   const user = "I wrote [pause] <soft>these words</soft>.";
   const prose =
@@ -517,9 +809,8 @@ test("@desktop @phone show expressive replies as ordinary Markdown across histor
     );
     await expect(literals).not.toContainText("[chuckle]");
     await expect(literals).not.toContainText("<slow>");
-    await expect(
-      literals.getByRole("button", { name: "Read this reply aloud with Grok" }),
-    ).toHaveAttribute("aria-pressed", "false");
+    await expect(teammate.locator(".chat-message-meta button")).toHaveCount(0);
+    await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
   }
   await checkMessages();
   await button(page, "Load earlier messages").click();
@@ -529,7 +820,6 @@ test("@desktop @phone show expressive replies as ordinary Markdown across histor
   );
   await expect(earlier.locator(".chat-markdown strong")).toHaveText("words");
   await fits(page);
-  await page.screenshot({ path: info.outputPath("cue-markdown.png") });
   await page.reload();
   await checkMessages();
   const room = channels.create("Night walk");
@@ -582,9 +872,7 @@ test("@desktop @phone the first written turn follows activation, mute and a fail
   await expect(draft).toHaveValue("");
   state.activationFailed = true;
   await speaker(page).click();
-  await expect(playback(page).getByRole("status")).toContainText(
-    "Listening stopped",
-  );
+  await expect(notice(page)).toContainText("Listening stopped");
   await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
   await draft.fill("Writing still works");
   await draft.press("Enter");

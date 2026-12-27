@@ -85,6 +85,7 @@ export function AgentEditor({
   });
   // The confirmation uses the saved name and latest message, independent of the profile draft.
   const [focusReset, setFocusReset] = useState(false);
+  const focusVoice = voice === "returned" && !focusReset;
   const resetting = useRef(false);
   const boundary = useMutation({
     mutationFn: async (id: string) => ({
@@ -285,20 +286,22 @@ export function AgentEditor({
             saved={agent?.inference ?? null}
             required={!agent}
             disabled={save.isPending}
+            initiallyOpen={focusVoice}
             onChange={setInference}
             onValidityChange={setValidInference}
-          />
-          {agent && (
-            <VoiceRow
-              agentId={agent.id}
-              onOpen={() => {
-                setFocusReset(false);
-                setVoice("open");
-              }}
-              focus={voice === "returned" && !focusReset}
-              disabled={save.isPending || checking}
-            />
-          )}
+          >
+            {agent && (
+              <VoiceRow
+                agentId={agent.id}
+                onOpen={() => {
+                  setFocusReset(false);
+                  setVoice("open");
+                }}
+                focus={focusVoice}
+                disabled={save.isPending || checking}
+              />
+            )}
+          </InferenceFields>
           {save.isError && (
             <p className="form-error" role="alert">
               {save.error.message}

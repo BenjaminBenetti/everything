@@ -11,7 +11,6 @@ import { ConversationTeammateCard } from "./conversation-teammate-card.js";
 import { TeammatePresence } from "./teammate-presence.js";
 import { ConversationWorkspacesCard } from "./conversation-workspaces-card.js";
 import { JobsCard } from "../../job/component/jobs-card.js";
-import { ReadbackToggle } from "../../readback/component/chat-readback.js";
 
 /**
  * Keep details beside desktop messages and behind an info button on smaller screens. Every visible
@@ -60,7 +59,6 @@ export function ConversationDetails({
             </span>
           )}
         </div>
-        <ReadbackToggle />
         <IconButton
           label="Details"
           className="chat-details-toggle"

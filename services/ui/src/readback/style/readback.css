@@ -1,82 +1,46 @@
 /* ===========================================
-   Chat and reply controls
+   Composer playback and temporary guidance
    =========================================== */
-.readback-toggle span {
-  display: none;
-}
-.readback-toggle[aria-pressed="true"],
-.readback-reply[aria-pressed="true"] {
+.readback-toggle[aria-pressed="true"] {
   color: var(--text-accent);
   background: var(--surface-selected);
 }
-.chat-teammate-card .readback-toggle {
-  width: 100%;
-  margin-top: 14px;
-  gap: 8px;
-  border: 1px solid var(--border-default);
-  font-size: 12px;
-  font-weight: 550;
-}
-.chat-teammate-card .readback-toggle span {
-  display: inline;
-}
-.chat-teammate-card .readback-toggle svg,
-.readback-bar .icon-button svg {
-  width: 17px;
-  height: 17px;
-}
-.chat-message-meta:has(.readback-reply) {
-  align-items: center;
-  gap: 10px;
-}
-.chat-message-meta .readback-reply {
-  width: 30px;
-  height: 30px;
-  margin-block: -6px;
-}
-.readback-reply svg {
-  width: 15px;
-  height: 15px;
-}
-.readback-bar {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin-bottom: 8px;
-  min-width: 0;
-  padding: 3px 5px 3px 14px;
-  background: var(--surface-subtle);
+.readback-notice {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 1;
+  max-width: min(100%, 360px);
+  padding: 9px 12px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
-  color: var(--text-secondary);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px var(--shadow-color);
   font-size: 12px;
-  line-height: 1.45;
-}
-.readback-bar p {
-  flex: 1;
-  min-width: 0;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+  pointer-events: none;
 }
-.readback-bar .text-link {
-  min-height: 38px;
-  flex-shrink: 0;
+/* The menu occupies the same space. Preview errors belong to the open editor. */
+.chat-emoji-suggestions ~ .chat-composer-actions .readback-notice {
+  @apply sr-only;
 }
-.readback-bar[data-notice="false"] p {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+body:has(.readback-dialog) .readback-notice {
+  display: none;
 }
 
 /* ===========================================
-   Voice setup and channel roster
+   Voice in Model settings
    =========================================== */
-.teammate-inference-summary.readback-row {
+.button.text.readback-row {
   width: 100%;
-  border-top: 1px solid var(--border-default);
-  background: transparent;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
 }
-.readback-member:hover,
-.readback-row:hover {
+.button.text.readback-row:hover {
   color: var(--text-accent);
 }
 .dialog-content.readback-dialog {
@@ -117,8 +81,9 @@
 .readback-help p {
   flex: 1 1 160px;
 }
-.readback-help .text-link {
-  min-height: 36px;
+.readback-help .button.text {
+  padding-inline: 0;
+  font-size: inherit;
 }
 .readback-voice {
   display: grid;
@@ -135,8 +100,7 @@
   font-size: 12px;
   gap: 6px;
 }
-.readback-voice .button svg,
-.readback-member svg {
+.readback-voice .button svg {
   width: 16px;
   height: 16px;
 }
@@ -150,76 +114,34 @@
   margin-right: auto;
   padding-inline: 8px;
 }
-.readback-member {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 8px;
-  min-height: 44px;
-  padding: 0;
-  background: transparent;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.readback-member span {
-  color: var(--text-secondary);
-}
-.readback-member svg {
-  grid-column: 2;
-  grid-row: 1/3;
-}
 
 /* ===========================================
-   Narrow headers and touch targets
+   Compact controls and voice editor
    =========================================== */
-@media (max-width: 1100px) {
-  .chat-teammate-card .readback-toggle {
-    display: none;
-  }
-  .chat-mobile-background {
-    overflow-wrap: anywhere;
-  }
-}
 @media (pointer: coarse), (max-width: 650px) {
-  .chat-message-meta .readback-reply {
-    width: 40px;
-    height: 40px;
-    margin-block: -8px;
-  }
-  .readback-reply svg {
-    width: 17px;
-    height: 17px;
-  }
-  .channel-head {
-    gap: 5px;
-  }
-  .channel-title {
-    gap: 4px;
-  }
   .readback-dialog.dialog-content {
     padding: 18px;
   }
   .readback-dialog .dialog-actions .button {
     padding-inline: 10px;
   }
-  .readback-bar {
-    gap: 0;
-    padding-left: 10px;
+}
+@media (max-width: 430px) {
+  /* Keep the field and all five actions on one line while a reply plays. */
+  .chat-composer,
+  .chat-composer-actions {
+    column-gap: 0;
   }
 }
 @media (max-width: 380px) {
+  .chat-composer-actions .icon-button:not(.voice-button) {
+    width: 40px;
+  }
   .readback-voice {
     grid-template-columns: minmax(0, 1fr);
   }
   .readback-actions .danger-quiet {
     width: 100%;
-  }
-  .channel-title > svg {
-    display: none;
-  }
-  .channel-state {
-    flex-shrink: 1;
-    min-width: 0;
   }
 }
 @media (max-height: 460px) {

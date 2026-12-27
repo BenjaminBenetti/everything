@@ -44,9 +44,16 @@ export function VoiceRow({
 }) {
   const settings = useReadbackSettings();
   const saved = settings.data?.find((item) => item.agentId === agentId);
+  const summary = settings.isPending
+    ? "Loading voice settings…"
+    : settings.isError
+      ? "Couldn’t load settings. Try again"
+      : saved
+        ? saved.voiceName + " · " + readbackConnections[saved.provider]
+        : "Choose a Grok voice";
   return (
-    <button
-      type="button"
+    <Button
+      variant="text"
       className="teammate-inference-summary readback-row"
       onClick={onOpen}
       aria-haspopup="dialog"
@@ -55,18 +62,14 @@ export function VoiceRow({
     >
       <span className="teammate-inference-title">Voice</span>
       <span className="teammate-inference-selection">
-        <span className="teammate-inference-value">
-          {saved
-            ? saved.voiceName + " · " + readbackConnections[saved.provider]
-            : "Choose a Grok voice"}
-        </span>
+        <span className="teammate-inference-value">{summary}</span>
       </span>
       <ChevronRight aria-hidden="true" className="teammate-inference-chevron" />
-    </button>
+    </Button>
   );
 }
 
-/** The same editor is reachable from a teammate profile, direct chat or channel. */
+/** Edit the saved voice separately from the teammate's draft model selection. */
 export function VoiceDialog({ agent, onClose }: VoiceDialogProps) {
   const settings = useReadbackSettings();
   const providers = useProviders();
@@ -306,15 +309,15 @@ function VoiceForm({
                 another connection.
               </p>
             ) : null}
-            <button
-              className="text-link"
+            <Button
+              variant="text"
               onClick={() => {
                 player.stop();
                 setConnecting(true);
               }}
             >
               Model providers
-            </button>
+            </Button>
           </div>
         )}
         {connected &&
