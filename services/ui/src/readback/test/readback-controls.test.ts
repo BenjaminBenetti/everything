@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChatMessage } from "@everything/conversation-contracts";
 import type { ChannelMessage } from "@everything/conversation-contracts/channel";
+import type { ProviderConnection } from "@everything/provider-contracts";
 import { AgentDirectoryProvider } from "../../agent/component/agent-directory-provider.js";
 import { HttpAgentDirectory } from "../../agent/adapter/http-agent-directory.js";
 import { InferenceFields } from "../../agent/component/inference-fields.js";
@@ -25,6 +26,19 @@ import { VoiceProvider } from "../../voice/component/voice-provider.js";
 import { HttpReadbackClient } from "../adapter/http-readback-client.js";
 import { ReadbackProvider } from "../component/readback-provider.js";
 import { VoiceRow } from "../component/voice-dialog.js";
+import { readbackConnectionLabel } from "../model/readback-notice.js";
+
+const plan: ProviderConnection = {
+  provider: "grok",
+  configured: true,
+  verifiedAt: "2026-12-01",
+  status: "verified",
+  baseUrl: null,
+  account: null,
+  model: null,
+  lastCheckedAt: null,
+  message: null,
+};
 
 /** Render the real DM and channel markup with the same providers, without a network or media device. */
 function render(content: ReactNode): string {
@@ -42,17 +56,7 @@ function render(content: ReactNode): string {
       },
     ],
   );
-  cache.setQueryData(
-    ["providers", undefined],
-    [
-      {
-        provider: "grok",
-        configured: true,
-        verifiedAt: "2026-12-01",
-        status: "verified",
-      },
-    ],
-  );
+  cache.setQueryData(["providers", undefined], [plan]);
   cache.setQueryData(["voice", undefined, "capabilities"], { available: true });
   const unused = (): never =>
     assert.fail(
@@ -186,10 +190,40 @@ test("each composer owns one idle toggle and leaves saved posts free of playback
     direct,
     /Attach files.*readback-toggle.*voice-button.*Send message/,
   );
-  assert.match(direct, /Uses Grok sign-in/);
+  assert.match(direct, /Uses Grok plan/);
   assert.match(direct, /data-read-message="a"/);
   assert.match(channel, /Only teammates with a voice/);
   assert.doesNotMatch(channel, /data-read-message|Attach files|voice-button/);
+});
+
+test("Voice confirms only the selected, currently verified connection", () => {
+  const api = { ...plan, provider: "xai" } as const;
+  assert.equal(
+    readbackConnectionLabel("grok", [plan]),
+    "Grok plan · Connected",
+  );
+  assert.equal(
+    readbackConnectionLabel("xai", [plan, api]),
+    "Grok API · xAI key · Connected",
+  );
+  for (const verifiedAt of [null, plan.verifiedAt]) {
+    const pending = { ...plan, status: "unverified", verifiedAt } as const;
+    assert.equal(
+      readbackConnectionLabel("grok", [api, pending]),
+      "Grok plan · Check needed",
+    );
+  }
+  for (const unavailable of [
+    [api],
+    [api, { ...plan, status: "error" }],
+    [api, { ...plan, status: "disconnected" }],
+    [api, { ...plan, verifiedAt: null }],
+  ] as const) {
+    assert.equal(
+      readbackConnectionLabel("grok", unavailable),
+      "Grok plan · unavailable",
+    );
+  }
 });
 
 test("returning from Voice opens the model disclosure with a separate non-submit control", () => {
@@ -214,6 +248,6 @@ test("returning from Voice opens the model disclosure with a separate non-submit
   );
   assert.match(
     html,
-    /<details[^>]*open=""[^>]*>.*<fieldset[^>]*aria-label="Model settings".*<button type="button"[^>]*readback-row[^>]*autofocus=""[^>]*>.*Harbor · Grok sign-in.*<\/fieldset>.*<\/details>/i,
+    /<details[^>]*open=""[^>]*>.*<fieldset[^>]*aria-label="Model settings".*<button type="button"[^>]*readback-row[^>]*autofocus=""[^>]*>.*Harbor · Grok plan.*<\/fieldset>.*<\/details>/i,
   );
 });

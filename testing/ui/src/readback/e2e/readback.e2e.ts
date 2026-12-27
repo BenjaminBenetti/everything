@@ -24,6 +24,18 @@ const draftFor = (page: Page, name = "Avery") =>
 const voiceDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Voice", exact: true });
 
+/** A single selected connection is a readable status, with no disabled picker or chevron. */
+async function expectConnection(dialog: Locator, label: string) {
+  await expect(
+    dialog.getByRole("status").filter({ hasText: label }),
+  ).toHaveText(label);
+  await expect(
+    dialog.getByRole("combobox", { name: "Grok connection" }),
+  ).toHaveCount(0);
+  await expect(dialog).not.toContainText("Grok sign-in");
+  await expect(dialog).not.toContainText("Some Grok plans");
+}
+
 /** Use the same model disclosure for every voice change, including on a phone. */
 async function openModels(page: Page, isMobile: boolean) {
   if (isMobile) await button(page, "Details").click();
@@ -218,7 +230,11 @@ test("@desktop @phone configure Voice inside a Claude teammate's Model settings 
   await expect(connection).toContainText("Choose a connection");
   expect(state.catalog).toEqual([]);
   await connection.click();
-  await page.getByRole("option", { name: "Grok sign-in" }).click();
+  await expect(
+    page.getByRole("option", { name: "Grok API · xAI key", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("option", { name: "Grok plan", exact: true }).click();
+  await expect(connection).toHaveText("Grok plan · Connected");
   const voice = dialog.getByRole("combobox", { name: "Voice", exact: true });
   await voice.click();
   await page.getByRole("option", { name: /Harbor/ }).click();
@@ -242,7 +258,7 @@ test("@desktop @phone configure Voice inside a Claude teammate's Model settings 
   await expect(name).toHaveValue("Unsaved name");
   await expect(model).toContainText("Claude");
   await expect(effort).toContainText("Medium");
-  await expect(row).toContainText("Harbor · Grok sign-in");
+  await expect(row).toContainText("Harbor · Grok plan");
   expect(state.profileWrites).toBe(0);
   expect(state.settings[0]).toMatchObject({
     agentId: "avery",
@@ -530,6 +546,32 @@ test("@desktop @phone voice metadata and speech failures leave the composer usab
   expect(state.sent).toEqual([]);
 });
 
+test("@desktop @phone a saved Grok plan shows its connection and keeps the voice available for Preview", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { state } = await readbackWorkspace(context);
+  state.connections = ["grok"];
+  state.settings.push(setting("avery", "grok"));
+  await page.goto("/team/avery");
+  const { row } = await openModels(page, isMobile);
+  await expect(row).toContainText("Harbor · Grok plan");
+  await row.click();
+  const dialog = voiceDialog(page);
+  await expectConnection(dialog, "Grok plan · Connected");
+  await expect(
+    dialog.getByRole("combobox", { name: "Voice", exact: true }),
+  ).toContainText("Harbor");
+  await expect(button(dialog, "Preview")).toBeEnabled();
+  await expect(button(dialog, "Save voice")).toBeDisabled();
+  await fits(page);
+  // React Strict Mode can replay the dialog mount and repeat the catalog request.
+  expect([...new Set(state.catalog)]).toEqual(["grok"]);
+  expect(state.previews).toEqual([]);
+  expect(state.played).toEqual([]);
+});
+
 test("@desktop @phone unsupported plan and disconnect never fall through to the other connection", async ({
   page,
   context,
@@ -540,9 +582,7 @@ test("@desktop @phone unsupported plan and disconnect never fall through to the 
   state.failure = "READBACK_ACCESS";
   await page.goto("/team/avery");
   const dialog = await openVoice(page, isMobile);
-  await expect(
-    dialog.getByRole("combobox", { name: "Grok connection" }),
-  ).toContainText("Grok sign-in");
+  await expectConnection(dialog, "Grok plan · Connected");
   await dialog.getByRole("combobox", { name: "Voice", exact: true }).click();
   await page.getByRole("option", { name: "Willow" }).click();
   await button(dialog, "Preview").click();
@@ -560,7 +600,8 @@ test("@desktop @phone unsupported plan and disconnect never fall through to the 
   await openVoice(page, isMobile);
   await expect(
     dialog.getByRole("combobox", { name: "Grok connection" }),
-  ).toContainText("Grok sign-in · unavailable");
+  ).toContainText("Grok plan · unavailable");
+  await expect(button(dialog, "Save voice")).toBeDisabled();
   expect(state.catalog).not.toContain("xai");
   expect(state.previews).toHaveLength(1);
   expect(state.played).toEqual([]);
@@ -583,23 +624,33 @@ test("@desktop provider polling cannot choose a second billing path in an open e
   await page.goto("/team/avery");
   const dialog = await openVoice(page, false);
   const connection = dialog.getByRole("combobox", { name: "Grok connection" });
-  await expect(connection).toContainText("Grok sign-in");
+  await expectConnection(dialog, "Grok plan · Connected");
   state.connections = ["grok", "xai"];
   await page.clock.fastForward(61_000);
   await expect(connection).toContainText("Choose a connection");
   await connection.click();
-  await page.getByRole("option", { name: "Grok sign-in" }).click();
+  await page.getByRole("option", { name: "Grok plan", exact: true }).click();
+  await expect(connection).toHaveText("Grok plan · Connected");
   await dialog.getByRole("combobox", { name: "Voice", exact: true }).click();
   await page.getByRole("option", { name: "Willow" }).click();
 
   state.connections = ["xai"];
   await page.clock.fastForward(61_000);
-  await expect(connection).toContainText("Grok sign-in · unavailable");
+  await expect(connection).toContainText("Grok plan · unavailable");
   await expect(button(dialog, "Save voice")).toBeDisabled();
   expect(state.catalog).not.toContain("xai");
   expect(state.previews).toEqual([]);
   await connection.click();
-  await page.getByRole("option", { name: /Grok API/ }).click();
+  await expect(
+    page.getByRole("option", { name: "Grok plan · unavailable" }),
+  ).toBeDisabled();
+  await page
+    .getByRole("option", { name: "Grok API · xAI key", exact: true })
+    .click();
+  await expectConnection(dialog, "Grok API · xAI key · Connected");
+  await expect(dialog).toContainText(
+    "API usage is billed separately from a Grok plan.",
+  );
   await expect(
     dialog.getByRole("combobox", { name: "Voice", exact: true }),
   ).toBeEnabled();
@@ -607,6 +658,30 @@ test("@desktop provider polling cannot choose a second billing path in an open e
   expect(state.catalog.at(-1)).toBe("xai");
   expect(state.played).toEqual([]);
   expect(state.settings).toEqual([]);
+});
+
+test("@desktop a newly connected or last remaining provider still needs an explicit choice", async ({
+  page,
+  context,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-01T12:00:00Z") });
+  const { state } = await readbackWorkspace(context);
+  state.connections = [];
+  await page.goto("/team/avery");
+  const dialog = await openVoice(page, false);
+  await expect(dialog).toContainText("Connect Grok or Grok API");
+  const connection = dialog.getByRole("combobox", { name: "Grok connection" });
+  for (const choices of [["grok"], ["grok", "xai"], ["xai"]] as const) {
+    state.connections = [...choices];
+    await page.clock.fastForward(61_000);
+    await expect(connection).toContainText("Choose a connection");
+    await connection.click();
+    await expect(page.getByRole("option")).toHaveCount(choices.length);
+    await page.keyboard.press("Escape");
+    expect(state.catalog).toEqual([]);
+  }
+  await expect(button(dialog, "Save voice")).toBeDisabled();
+  expect(state.previews).toEqual([]);
 });
 
 test("@desktop mute while generating, a late result and a hidden page cannot restart speech", async ({

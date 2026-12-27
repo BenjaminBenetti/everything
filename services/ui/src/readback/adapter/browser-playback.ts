@@ -2,12 +2,18 @@ import type {
   AudioOutput,
   PlaybackEnvironment,
 } from "../interface/playback.js";
+import { readbackVolume } from "./readback-volume.js";
 
 /** One source at a time under the existing CSP. No media URLs or persistent audio elements. */
 class WebAudioOutput implements AudioOutput {
   private readonly context = new AudioContext();
+  private readonly volume = this.context.createGain();
+  private readonly unsubscribe: () => void;
 
   constructor(interrupted: () => void) {
+    this.volume.gain.value = readbackVolume.snapshot() / 100;
+    this.volume.connect(this.context.destination);
+    this.unsubscribe = readbackVolume.subscribe(() => this.adjustVolume());
     this.context.onstatechange = () => {
       if (!this.running) interrupted();
     };
@@ -15,6 +21,19 @@ class WebAudioOutput implements AudioOutput {
 
   get running(): boolean {
     return this.context.state === "running";
+  }
+
+  /** Smooth live changes, but resume a suspended buffer at the chosen level from its first frame. */
+  private adjustVolume(): void {
+    const { gain } = this.volume;
+    const now = this.context.currentTime;
+    const current = gain.value;
+    const target = readbackVolume.snapshot() / 100;
+    gain.cancelScheduledValues(now);
+    if (this.running) {
+      gain.setValueAtTime(current, now);
+      gain.linearRampToValueAtTime(target, now + 0.015);
+    } else gain.setValueAtTime(target, now);
   }
 
   /** Some mobile browsers leave resume pending until a new gesture. Offer a retry without paying. */
@@ -53,7 +72,7 @@ class WebAudioOutput implements AudioOutput {
     if (document.hidden) throw new Error("The page is hidden");
     const source = this.context.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.context.destination);
+    source.connect(this.volume);
     let finish!: () => void;
     try {
       await new Promise<void>((resolve) => {
@@ -78,6 +97,8 @@ class WebAudioOutput implements AudioOutput {
 
   /** Release decoded buffers and the device on every exit. */
   close(): void {
+    this.unsubscribe();
+    this.volume.disconnect();
     this.context.onstatechange = null;
     void this.context.close().catch(() => {});
   }

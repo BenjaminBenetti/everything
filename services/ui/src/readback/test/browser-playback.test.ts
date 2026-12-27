@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { browserPlayback } from "../adapter/browser-playback.js";
+import { readbackVolume } from "../adapter/readback-volume.js";
 
 test("Web Audio discards a stale decode and releases a suspended buffer even without an ended event", async (context) => {
   const events: string[] = [];
@@ -10,8 +11,12 @@ test("Web Audio discards a stale decode and releases a suspended buffer even wit
     finish = resolve;
   });
   const page = { hidden: false };
+  const volume = { gain: { value: 0 }, connect() {}, disconnect() {} };
   class Device {
     state = "suspended";
+    createGain() {
+      return volume;
+    }
     async resume() {
       this.state = "running";
     }
@@ -27,7 +32,8 @@ test("Web Audio discards a stale decode and releases a suspended buffer even wit
     }
     createBufferSource() {
       return {
-        connect() {
+        connect(destination: unknown) {
+          assert.equal(destination, volume);
           events.push("connected");
         },
         start() {
@@ -56,6 +62,7 @@ test("Web Audio discards a stale decode and releases a suspended buffer even wit
   }
 
   const output = browserPlayback.open(() => {});
+  assert.equal(volume.gain.value, 1);
   assert.ok(await output.resume());
   const bytes = new ArrayBuffer(1);
   const never = () => assert.fail("Stale audio cannot start");
@@ -87,6 +94,83 @@ test("Web Audio discards a stale decode and releases a suspended buffer even wit
     "disconnected",
     "closed",
   ]);
+});
+
+test("the same output ramps live volume, resumes at the paused choice and stops following after close", async (context) => {
+  const changes: unknown[] = [];
+  const destination = {};
+  const gain = {
+    value: 0,
+    cancelScheduledValues(time: number) {
+      changes.push(["cancel", time]);
+    },
+    setValueAtTime(value: number, time: number) {
+      changes.push(["set", value, time]);
+      this.value = value;
+    },
+    linearRampToValueAtTime(value: number, time: number) {
+      changes.push(["ramp", value, time]);
+      this.value = value;
+    },
+  };
+  class Device {
+    state = "running";
+    currentTime = 2;
+    destination = destination;
+    createGain() {
+      return {
+        gain,
+        connect(target: unknown) {
+          assert.equal(target, destination);
+          changes.push("connected");
+        },
+        disconnect() {
+          changes.push("disconnected");
+        },
+      };
+    }
+    async suspend() {
+      this.state = "suspended";
+    }
+    async resume() {
+      this.state = "running";
+    }
+    async close() {}
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: Device,
+  });
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, "AudioContext", previous);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
+    readbackVolume.set(100);
+  });
+
+  readbackVolume.set(75);
+  const output = browserPlayback.open(() => {});
+  assert.equal(gain.value, 0.75);
+  readbackVolume.set(0);
+  await output.pause();
+  readbackVolume.set(38);
+  assert.equal(output.running, false);
+  assert.ok(await output.resume());
+  assert.equal(gain.value, 0.38);
+  output.close();
+  readbackVolume.set(50);
+  assert.deepEqual(changes, [
+    "connected",
+    ["cancel", 2],
+    ["set", 0.75, 2],
+    ["ramp", 0, 2.015],
+    ["cancel", 2],
+    ["set", 0.38, 2],
+    "disconnected",
+  ]);
+  const next = browserPlayback.open(() => {});
+  assert.equal(gain.value, 0.5);
+  next.close();
 });
 
 test("losing a held Web Lock reports cancellation once, while a normal release or hidden tab stays quiet", async (context) => {

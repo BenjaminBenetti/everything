@@ -36,7 +36,7 @@ test("literal stars, products, list markers and Unicode remain readable while in
     "2 * 3 * 4 = 24. 2*3*4, x*y*z. \\*literal\\* `a*b*c` and snake_case.\n\n* 你好 🌏\n* voilà!";
   assert.equal(
     speechText(text, true),
-    "2 * 3 * 4 = 24. 2*3*4, x*y*z. *literal* and snake_case. 你好 🌏 voilà!",
+    "2 * 3 * 4 = 24. 2*3*4, x*y*z. *literal* and snake_case. 你好 voilà!",
   );
   assert.equal(
     speechText("Use * once and leave it open.", true),
@@ -54,6 +54,26 @@ test("literal stars, products, list markers and Unicode remain readable while in
     "See a * label.",
   );
   assert.equal(speechText("Open *a line\nbreak* close", true), "Open close");
+});
+
+test("speech skips whole emoji without joining words or losing Unicode text and operators", () => {
+  const flag = "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+  const icons = "👋🏽👨‍👩‍👧‍👦👩🏿‍⚕️❤️‍🔥♥️🇯🇵🇦#️⃣*️⃣1️⃣2⃣" + flag;
+  const text = "raw #7 * 42 ≠ 0 ↔ 你好，cafe\u0301 क्‍ष";
+  assert.equal(speechText(text + icons + "again🙂!", true), text + " again!");
+  const reply = "[Hello❤️](url) [pause] <soft>世界🌏。</soft> *waves 👋*";
+  assert.equal(speechText(reply, true), "Hello [pause] <soft>世界。</soft>");
+  assert.equal(
+    speechText(reply, false),
+    "Hello [pause] <soft>世界。</soft> waves",
+  );
+  assert.deepEqual(speechParts(icons, false), []);
+  assert.deepEqual(
+    speechParts("[pause] <soft>" + icons + "</soft> *nods*", true),
+    [],
+  );
+  const full = "a".repeat(readbackLimits.partLength);
+  assert.deepEqual(speechParts(full + icons, true), [full]);
 });
 
 test("speak GFM labels without images, code blocks, markup, literal URLs or speech controls", () => {
@@ -94,7 +114,7 @@ test("speak GFM labels without images, code blocks, markup, literal URLs or spee
 });
 
 test("split the entire maximum length without losing words or splitting surrogate pairs", () => {
-  const source = "🌍".repeat(32000);
+  const source = "𐐀".repeat(32000);
   const parts = speechParts(source, true);
   assert.ok(parts.length > 1 && parts.length <= readbackLimits.parts);
   assert.ok(

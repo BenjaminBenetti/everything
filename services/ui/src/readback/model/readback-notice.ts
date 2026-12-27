@@ -1,11 +1,28 @@
 import type { ReadbackProvider } from "@everything/conversation-contracts/readback";
+import type { ProviderConnection } from "@everything/provider-contracts";
+import { isActiveProvider } from "@everything/provider-contracts/inference";
 import { HttpRequestError } from "../../http/model/http-request-error.js";
 
 /** Make the selected billing path clear independently of the chat provider. */
 export const readbackConnections: Record<ReadbackProvider, string> = {
-  grok: "Grok sign-in",
+  grok: "Grok plan",
   xai: "Grok API · xAI key",
 };
+
+/** A previous verification can keep a connection active during a new check. Preview tests speech. */
+export function readbackConnectionLabel(
+  provider: ReadbackProvider,
+  providers: readonly ProviderConnection[],
+): string {
+  const connection = providers.find((item) => item.provider === provider);
+  const status =
+    connection?.configured && connection.status === "unverified"
+      ? "Check needed"
+      : connection?.status === "verified" && isActiveProvider(connection)
+        ? "Connected"
+        : "unavailable";
+  return readbackConnections[provider] + " · " + status;
+}
 
 /** Speech failures never change the teammate's model or cause a connection switch. */
 export function readbackNotice(error: unknown): string {
