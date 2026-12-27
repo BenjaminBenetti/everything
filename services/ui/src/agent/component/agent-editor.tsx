@@ -15,6 +15,10 @@ import { TeammateAvatar } from "./teammate-avatar.js";
 import { randomTeammateAvatarId } from "../model/teammate-avatars.js";
 import { InferenceFields } from "./inference-fields.js";
 import {
+  VoiceDialog,
+  VoiceRow,
+} from "../../readback/component/voice-dialog.js";
+import {
   draftSelection,
   inferenceDraft,
   isChangedDraft,
@@ -40,6 +44,7 @@ export function AgentEditor({
   );
   const [avatarChoice, setAvatarChoice] = useState(avatarId);
   const [choosingAvatar, setChoosingAvatar] = useState(false);
+  const [voice, setVoice] = useState<"open" | "returned">();
   const [inference, setInference] = useState<InferenceDraft>(() =>
     inferenceDraft(agent?.inference),
   );
@@ -132,6 +137,8 @@ export function AgentEditor({
     if (choosingAvatar) setChoosingAvatar(false);
     else onClose();
   }
+  if (agent && voice === "open")
+    return <VoiceDialog agent={agent} onClose={() => setVoice("returned")} />;
   if (agent && boundary.isSuccess) {
     return (
       <ConfirmationDialog
@@ -252,7 +259,7 @@ export function AgentEditor({
           <label className="field">
             Teammate name
             <input
-              autoFocus={!focusReset}
+              autoFocus={!focusReset && !voice}
               required
               maxLength={agentLimits.nameLength}
               placeholder="e.g. Research assistant"
@@ -281,6 +288,17 @@ export function AgentEditor({
             onChange={setInference}
             onValidityChange={setValidInference}
           />
+          {agent && (
+            <VoiceRow
+              agentId={agent.id}
+              onOpen={() => {
+                setFocusReset(false);
+                setVoice("open");
+              }}
+              focus={voice === "returned" && !focusReset}
+              disabled={save.isPending || checking}
+            />
+          )}
           {save.isError && (
             <p className="form-error" role="alert">
               {save.error.message}

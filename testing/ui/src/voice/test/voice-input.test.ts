@@ -137,11 +137,10 @@ test.describe("desktop Space hold", () => {
     await expect(page.locator("#composer-help")).toContainText(
       "Hold Space for 1 second to record",
     );
-    const hint = await page
-      .getByText("Hold Space for 1 second to record")
-      .boundingBox();
-    expect(hint!.width).toBeLessThanOrEqual(1);
-    expect(hint!.height).toBeLessThanOrEqual(1);
+    const hint = page.getByText("Hold Space for 1 second to record");
+    await expect(hint).toHaveCSS("width", "1px");
+    await expect(hint).toHaveCSS("height", "1px");
+    await expect(hint).toHaveCSS("clip-path", "inset(50%)");
     await expect(page.locator("#composer-help")).toContainText(
       "Enter to send · Shift+Enter for a new line",
     );
@@ -427,9 +426,13 @@ test.describe("desktop Space hold", () => {
     });
     for (const leave of [
       async () => {
-        // Field, then the microphone button, then outside the composer (Send is disabled).
+        // With Send disabled, Tab leaves the composer after Attach files and the microphone.
         await composer(page).fill("");
         await composer(page).focus();
+        await page.keyboard.press("Tab");
+        await expect(
+          page.getByRole("button", { name: "Attach files", exact: true }),
+        ).toBeFocused();
         await page.keyboard.press("Tab");
         await expect(micButton(page)).toBeFocused();
         await page.keyboard.press("Tab");
@@ -514,6 +517,8 @@ test.describe("live dictation", () => {
     await micButton(page).hover();
     await page.mouse.down();
     await expect(micButton(page)).toHaveAttribute("data-state", "recording");
+    // Partial transcripts can arrive before the 300 ms minimum press.
+    await page.waitForTimeout(600);
     await expect.poll(() => gateway.frames).toBeGreaterThan(5);
     expect(gateway.starts).toEqual([2]);
     gateway.partial("hello");

@@ -20,6 +20,7 @@ import { IconButton } from "@everything/ui/button";
 import { AvatarButton } from "@everything/ui/avatar";
 import { useAgents } from "../../agent/component/agent-directory-provider.js";
 import { useSession } from "../../session/component/session-provider.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 import { useWorkspaceDialogs } from "./workspace-dialogs.js";
 import { RecentTeammateShortcuts } from "../../agent/component/recent-teammate-shortcuts.js";
 import { TeammateNavigation } from "../../agent/component/teammate-navigation.js";
@@ -47,6 +48,7 @@ const navigation = [
 /** Keep navigation stationary and let phone conversations use their own compact header. */
 export function WorkspaceShell() {
   const { profile, signOut: endSession } = useSession();
+  const { player } = useReadback();
   const agents = useAgents();
   const { open } = useWorkspaceDialogs();
   const updateCounts = useUpdateCount().data;
@@ -78,8 +80,9 @@ export function WorkspaceShell() {
   }, [pathname, label]);
   /** Remove cached private data before returning to the welcome screen. */
   async function signOut(): Promise<void> {
+    player.stop();
     setSigningOut(true);
-    await cache.cancelQueries();
+    await Promise.all([cache.cancelQueries(), player.beforeSend()]);
     cache.clear();
     try {
       await endSession();

@@ -19,6 +19,10 @@
       "types": "./build/attachment/model/attachment.d.ts",
       "default": "./build/attachment/model/attachment.js"
     },
+    "./readback": {
+      "types": "./build/readback/model/readback.d.ts",
+      "default": "./build/readback/model/readback.js"
+    },
     "./voice": {
       "types": "./build/voice/model/voice.d.ts",
       "default": "./build/voice/model/voice.js"

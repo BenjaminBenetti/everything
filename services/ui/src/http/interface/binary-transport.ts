@@ -8,3 +8,12 @@ export interface BinaryTransport {
     signal?: AbortSignal,
   ): Promise<T>;
 }
+
+/** Return a successful same-origin response for bounded, non-JSON consumption. */
+export interface DownloadTransport {
+  download(
+    path: string,
+    options: RequestInit,
+    accept: string,
+  ): Promise<Response>;
+}

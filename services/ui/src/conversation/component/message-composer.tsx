@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -21,6 +22,7 @@ import {
   initialComposerState,
 } from "../../voice/model/composer-state.js";
 import { useVoiceInput } from "../../voice/hook/use-voice-input.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 import {
   VoiceButton,
   VoiceStatus,
@@ -60,6 +62,13 @@ export function MessageComposer({
     initialComposerState,
   );
   const { draft, voice } = composer;
+  const { player } = useReadback();
+  const microphone = voice.phase !== "idle" && voice.phase !== "arming";
+  // Stop playback before the dictation effect can open a microphone. Ordinary Space presses still type.
+  useLayoutEffect(() => {
+    player.microphone(microphone);
+    return () => player.microphone(false);
+  }, [player, microphone]);
   // What the user wrote, without a dictation's provisional words.
   const written = committedDraft(composer);
   const field = useComposerSize(draft);

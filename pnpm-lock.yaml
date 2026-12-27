@@ -405,6 +405,15 @@ importers:
       fastify:
         specifier: 5.12.5
         version: 5.12.5
+      mdast-util-from-markdown:
+        specifier: 2.1.0
+        version: 2.1.0
+      mdast-util-gfm:
+        specifier: 3.1.0
+        version: 3.1.0
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
       openai:
         specifier: 7.19.0
         version: 7.19.0(@aws-sdk/credential-provider-node@3.972.85)(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.4)(undici@8.10.2)(ws@8.22.0)(zod@4.6.7)
@@ -439,6 +448,9 @@ importers:
       '@types/async-lock':
         specifier: 1.4.2
         version: 1.4.2
+      '@types/mdast':
+        specifier: 4.0.4
+        version: 4.0.4
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2

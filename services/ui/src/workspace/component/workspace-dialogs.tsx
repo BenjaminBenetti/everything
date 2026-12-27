@@ -14,6 +14,7 @@ import { NotificationDialog } from "../../notification/component/notification-di
 import { PreferencesDialog } from "../../preferences/component/preferences-dialog.js";
 import { ProviderDialog } from "../../provider/component/provider-dialog.js";
 import { SettingsDialog } from "../../settings/component/settings-dialog.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 
 type WorkspaceDialog =
   | { kind: "editor"; agent?: Agent }
@@ -42,6 +43,7 @@ export function WorkspaceDialogsProvider({
   );
   const [notice, setNotice] = useState("");
   const resetConversation = useConversationResets();
+  const { player } = useReadback();
   useEffect(() => {
     if (!notice) return;
     const timeout = window.setTimeout(() => setNotice(""), 4000);
@@ -49,6 +51,7 @@ export function WorkspaceDialogsProvider({
   }, [notice]);
   /** Capture the actual opener before portaling a modal. */
   function open(next: WorkspaceDialog): void {
+    player.stop();
     document
       .querySelector("[data-dialog-return]")
       ?.removeAttribute("data-dialog-return");

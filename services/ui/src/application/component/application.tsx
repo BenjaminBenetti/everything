@@ -47,6 +47,8 @@ import type { VoiceClient } from "../../voice/interface/voice-client.js";
 import type { MediaEnvironment } from "../../voice/interface/media-environment.js";
 import type { PcmCaptureEnvironment } from "../../voice/interface/pcm-capture.js";
 import { VoiceProvider } from "../../voice/component/voice-provider.js";
+import { ReadbackProvider } from "../../readback/component/readback-provider.js";
+import type { ReadbackClient } from "../../readback/interface/readback-client.js";
 import type { TelemetryClient } from "../../telemetry/interface/telemetry-client.js";
 import { TelemetryClientProvider } from "../../telemetry/component/telemetry-client-provider.js";
 import { TelemetryPage } from "../../telemetry/page/telemetry-page.js";
@@ -69,6 +71,7 @@ export function Application({
   telemetry,
   notifications,
   voice,
+  readback,
   media,
   capture,
   queryClient,
@@ -89,6 +92,7 @@ export function Application({
   telemetry: TelemetryClient;
   notifications: DesktopNotifications;
   voice: VoiceClient;
+  readback: ReadbackClient;
   media: MediaEnvironment;
   capture: PcmCaptureEnvironment;
   queryClient: QueryClient;
@@ -116,6 +120,7 @@ export function Application({
                                 capture={capture}
                               >
                                 <AuthenticatedRoutes
+                                  readback={readback}
                                   notifications={notifications}
                                   channels={channels}
                                 />
@@ -140,9 +145,11 @@ export function Application({
 function AuthenticatedRoutes({
   notifications,
   channels,
+  readback,
 }: {
   notifications: DesktopNotifications;
   channels: ChannelClient;
+  readback: ReadbackClient;
 }) {
   const { profile, loading } = useSession();
   const { search, hash } = useLocation();
@@ -160,40 +167,45 @@ function AuthenticatedRoutes({
       key={profile.subject}
       notifications={notifications}
     >
-      <WorkspaceDialogsProvider>
-        <DeliveryNotifications />
-        <Routes>
-          <Route path="apps/open" element={<ArtifactOpenPage />} />
-          <Route
-            path="artifacts/open"
-            element={
-              <Navigate replace to={{ pathname: "/apps/open", search, hash }} />
-            }
-          />
-          <Route element={<WorkspaceShell />}>
-            <Route index element={<HomePage />} />
-            <Route path="team" element={<TeamPage />} />
-            <Route path="team/:agentId" element={<ConversationPage />} />
+      <ReadbackProvider client={readback}>
+        <WorkspaceDialogsProvider>
+          <DeliveryNotifications />
+          <Routes>
+            <Route path="apps/open" element={<ArtifactOpenPage />} />
             <Route
-              path="channels/:channelId?"
-              element={<ChannelsPage client={channels} />}
-            />
-            <Route path="updates" element={<UpdatesPage />} />
-            <Route path="apps" element={<ArtifactsPage />} />
-            <Route
-              path="artifacts"
+              path="artifacts/open"
               element={
-                <Navigate replace to={{ pathname: "/apps", search, hash }} />
+                <Navigate
+                  replace
+                  to={{ pathname: "/apps/open", search, hash }}
+                />
               }
             />
-            <Route path="keys" element={<KeysPage />} />
-            <Route path="telemetry" element={<TelemetryPage />} />
-            <Route path="workspaces" element={<WorkspacesPage />} />
-            <Route path="login" element={<Navigate replace to="/" />} />
-            <Route path="*" element={<Navigate replace to="/" />} />
-          </Route>
-        </Routes>
-      </WorkspaceDialogsProvider>
+            <Route element={<WorkspaceShell />}>
+              <Route index element={<HomePage />} />
+              <Route path="team" element={<TeamPage />} />
+              <Route path="team/:agentId" element={<ConversationPage />} />
+              <Route
+                path="channels/:channelId?"
+                element={<ChannelsPage client={channels} />}
+              />
+              <Route path="updates" element={<UpdatesPage />} />
+              <Route path="apps" element={<ArtifactsPage />} />
+              <Route
+                path="artifacts"
+                element={
+                  <Navigate replace to={{ pathname: "/apps", search, hash }} />
+                }
+              />
+              <Route path="keys" element={<KeysPage />} />
+              <Route path="telemetry" element={<TelemetryPage />} />
+              <Route path="workspaces" element={<WorkspacesPage />} />
+              <Route path="login" element={<Navigate replace to="/" />} />
+              <Route path="*" element={<Navigate replace to="/" />} />
+            </Route>
+          </Routes>
+        </WorkspaceDialogsProvider>
+      </ReadbackProvider>
     </DesktopNotificationProvider>
   );
 }

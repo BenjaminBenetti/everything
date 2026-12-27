@@ -14,6 +14,12 @@ import type { ChannelClient } from "../interface/channel-client.js";
 import { ChannelComposer } from "./channel-composer.js";
 import { ChannelMembers, memberNames } from "./channel-members.js";
 import { ChannelPosts } from "./channel-posts.js";
+import {
+  ChatReadback,
+  ReadbackBar,
+  ReadbackToggle,
+} from "../../readback/component/chat-readback.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 
 /** Keep a compact activity indicator even when the keyboard covers part of the screen. */
 function statusText({ status }: ChannelActivity): string {
@@ -42,6 +48,7 @@ export function ChannelChat({
   onEdit: (channel: Channel) => void;
 }) {
   const { snapshot, history, older, send, stop } = useChannel(client, id);
+  const { player } = useReadback();
   const [draft, setDraft] = useState({ text: "", recipients: "" });
   const viewport = useRef<HTMLDivElement>(null);
   const missing =
@@ -104,7 +111,7 @@ export function ChannelChat({
               ? "We couldn’t load earlier messages. Try again."
               : "";
 
-  return (
+  const chat = (
     <section className="channel-chat" aria-label={`Channel ${channel.name}`}>
       <header className="channel-head">
         <Link
@@ -128,10 +135,14 @@ export function ChannelChat({
           </div>
           <ChannelMembers ids={channel.memberIds} team={team} />
         </div>
+        <ReadbackToggle />
         <IconButton
           label="Channel settings"
           aria-haspopup="dialog"
-          onClick={() => onEdit(channel)}
+          onClick={() => {
+            player.stop();
+            onEdit(channel);
+          }}
         >
           <Settings2 aria-hidden="true" />
         </IconButton>
@@ -213,6 +224,7 @@ export function ChannelChat({
             Add a teammate in channel settings to send messages.
           </p>
         )}
+        <ReadbackBar />
         <ChannelComposer
           name={channel.name}
           disabled={empty}
@@ -236,5 +248,25 @@ export function ChannelChat({
         />
       </div>
     </section>
+  );
+  return (
+    <ChatReadback
+      scope={{
+        channelId: id,
+        revision: channel.revision,
+        memberIds: channel.memberIds,
+      }}
+      page={
+        snapshot.isSuccess && snapshot.isFetchedAfterMount
+          ? snapshot.data.messages
+          : undefined
+      }
+      refresh={async () => {
+        const result = await snapshot.refetch({ throwOnError: true });
+        return result.isSuccess ? result.data.messages : undefined;
+      }}
+    >
+      {chat}
+    </ChatReadback>
   );
 }

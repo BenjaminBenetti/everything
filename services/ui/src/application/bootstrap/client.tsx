@@ -42,6 +42,8 @@ import { HttpVoiceClient } from "../../voice/adapter/http-voice-client.js";
 import { browserMedia } from "../../voice/adapter/browser-media.js";
 import { browserPcmCapture } from "../../voice/adapter/browser-pcm-capture.js";
 import "../../voice/style/voice.css";
+import { HttpReadbackClient } from "../../readback/adapter/http-readback-client.js";
+import "../../readback/style/readback.css";
 
 initializeTheme();
 const element = document.getElementById("root");
@@ -107,6 +109,7 @@ async function bootstrap(): Promise<void> {
               }
               notifications={new BrowserDesktopNotifications()}
               voice={new HttpVoiceClient(createAuthenticatedTransport())}
+              readback={new HttpReadbackClient(createAuthenticatedTransport())}
               media={browserMedia()}
               capture={browserPcmCapture()}
               queryClient={new QueryClient()}

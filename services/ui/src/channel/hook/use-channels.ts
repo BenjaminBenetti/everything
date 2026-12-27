@@ -6,6 +6,7 @@ import type {
 import { useMessagePages } from "../../conversation/hook/use-message-pages.js";
 import { HttpRequestError } from "../../http/model/http-request-error.js";
 import { useSession } from "../../session/component/session-provider.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 import type { ChannelClient } from "../interface/channel-client.js";
 
 /** An expired or refused browser session must hide previously cached channel content. */
@@ -60,6 +61,7 @@ export function useChannelChanges(client: ChannelClient) {
 
 /** Discard cached transcripts on exit. A new route always starts from its own public history. */
 export function useChannel(client: ChannelClient, id: string) {
+  const { player } = useReadback();
   const { profile } = useSession();
   const snapshot = useQuery({
     queryKey: ["channels", profile?.subject, "messages", id],
@@ -85,8 +87,16 @@ export function useChannel(client: ChannelClient, id: string) {
     void snapshot.refetch();
   }
   const send = useMutation({
-    mutationFn: ({ channel, text }: { channel: Channel; text: string }) =>
-      client.send(channel, text),
+    mutationFn: async ({
+      channel,
+      text,
+    }: {
+      channel: Channel;
+      text: string;
+    }) => {
+      await player.beforeSend();
+      return client.send(channel, text);
+    },
     retry: false,
     onSettled: refresh,
   });

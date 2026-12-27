@@ -17,6 +17,7 @@ import {
   type ConversationSearchInput,
 } from "../schema/conversation-search.js";
 import { ConversationSearchInputError } from "../error/conversation-search-errors.js";
+import { visibleReply } from "../../readback/model/teammate-text.js";
 
 /** Recover saved chat without loading an entire conversation into model context. */
 export class ConversationSearchService implements ConversationSearchReader {
@@ -67,10 +68,11 @@ export class ConversationSearchService implements ConversationSearchReader {
 
 /** Center a bounded excerpt on a literal match and mark omitted text explicitly; attachment paths stay whole. */
 function excerpt(
-  { id, role, text, createdAt, attachments }: ConversationMessage,
+  { id, role, text: source, createdAt, attachments }: ConversationMessage,
   maximum: number,
   query?: string,
 ): ConversationExcerpt {
+  const text = role === "assistant" ? visibleReply(source) : source;
   const match = query ? text.toLowerCase().indexOf(query.toLowerCase()) : 0;
   const start = Math.min(
     Math.max(0, text.length - maximum),

@@ -10,6 +10,10 @@ import { ConversationDetails } from "../component/conversation-details.js";
 import { CompactionIndicator } from "../component/compaction-indicator.js";
 import { useReplyNotifications } from "../../notification/hook/use-reply-notifications.js";
 import { mainTeammateActivity } from "../model/main-activity.js";
+import {
+  ChatReadback,
+  ReadbackBar,
+} from "../../readback/component/chat-readback.js";
 
 /** Resolve the teammate's sole conversation from the directory, including direct links. */
 export function ConversationPage() {
@@ -64,7 +68,7 @@ function TeammateConversation({ agent }: { agent: Agent }) {
     older.error?.message ??
     snapshot.error?.message ??
     runtime?.error;
-  return (
+  const chat = (
     <section className="chat-page" aria-label={`Chat with ${agent.name}`}>
       <ConversationDetails
         agent={agent}
@@ -150,6 +154,7 @@ function TeammateConversation({ agent }: { agent: Agent }) {
             </Button>
           </div>
         )}
+        <ReadbackBar />
         <MessageComposer
           agentId={agent.id}
           name={agent.name}
@@ -159,5 +164,21 @@ function TeammateConversation({ agent }: { agent: Agent }) {
         />
       </div>
     </section>
+  );
+  return (
+    <ChatReadback
+      scope={{ agentId: agent.id }}
+      page={
+        snapshot.isSuccess && snapshot.isFetchedAfterMount
+          ? snapshot.data.page.messages
+          : undefined
+      }
+      refresh={async () => {
+        const result = await snapshot.refetch({ throwOnError: true });
+        return result.isSuccess ? result.data.page.messages : undefined;
+      }}
+    >
+      {chat}
+    </ChatReadback>
   );
 }
