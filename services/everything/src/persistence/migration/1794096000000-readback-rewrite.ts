@@ -16,9 +16,12 @@ export class ReadbackRewrite1794096000000 implements MigrationInterface {
         columnNames: ["owner_id", "id", "revision"],
       }),
     );
+    const tableName = "agent_readback_rewrite";
+    // TypeORM puts the primary key first in the owning one-to-one constraint.
+    const relationColumns = ["id", "owner_id", "revision"];
     await runner.createTable(
       new Table({
-        name: "agent_readback_rewrite",
+        name: tableName,
         columns: [
           {
             name: "id",
@@ -29,6 +32,15 @@ export class ReadbackRewrite1794096000000 implements MigrationInterface {
           { name: "owner_id", type: "text" },
           { name: "revision", type: "uuid" },
           { name: "created_at", type: "timestamptz", default: "now()" },
+        ],
+        uniques: [
+          {
+            name: runner.dataSource.namingStrategy.relationConstraintName(
+              tableName,
+              relationColumns,
+            ),
+            columnNames: relationColumns,
+          },
         ],
         foreignKeys: [
           {
