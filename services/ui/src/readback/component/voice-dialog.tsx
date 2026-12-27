@@ -11,11 +11,13 @@ import type {
   ReadbackSetting,
   ReadbackVoice,
 } from "@everything/conversation-contracts/readback";
+import type { ProviderConnection } from "@everything/provider-contracts";
 import { isActiveProvider } from "@everything/provider-contracts/inference";
 import { ProviderDialog } from "../../provider/component/provider-dialog.js";
 import { useProviders } from "../../provider/component/provider-connections-context.js";
 import { useSession } from "../../session/component/session-provider.js";
 import {
+  readbackConnectionLabel,
   readbackConnections,
   readbackNotice,
 } from "../model/readback-notice.js";
@@ -103,17 +105,12 @@ export function VoiceDialog({ agent, onClose }: VoiceDialogProps) {
   // Keep an existing form mounted through a failed metadata refresh. Reinitializing it could
   // select a different sole connection when the server comes back.
   if (!settings.data || !providers.data) return pending;
-  const available = providers.data
-    .filter(isActiveProvider)
-    .flatMap(({ provider }) =>
-      provider === "grok" || provider === "xai" ? [provider] : [],
-    );
   return (
     <VoiceForm
       agent={agent}
       onClose={onClose}
       saved={settings.data.find((item) => item.agentId === agent.id)}
-      available={available}
+      providers={providers.data}
       pending={pending}
     />
   );
@@ -124,13 +121,18 @@ function VoiceForm({
   agent,
   onClose,
   saved,
-  available,
+  providers,
   pending,
 }: VoiceDialogProps & {
   saved: ReadbackSetting | undefined;
-  available: readonly ReadbackProvider[];
+  providers: readonly ProviderConnection[];
   pending: ReactElement | null;
 }) {
+  const available = providers
+    .filter(isActiveProvider)
+    .flatMap(({ provider }) =>
+      provider === "grok" || provider === "xai" ? [provider] : [],
+    );
   const [initial] = useState(saved);
   const [sole] = useState(available.length === 1 ? available[0] : undefined);
   const [choice, setProvider] = useState(initial?.provider);
@@ -266,33 +268,38 @@ function VoiceForm({
         </p>
         {connections.length > 0 && (
           <div className="field">
-            <label htmlFor={id + "-connection"}>Grok connection</label>
-            <Select
-              id={id + "-connection"}
-              label="Grok connection"
-              value={provider ?? ""}
-              placeholder="Choose a connection"
-              disabled={busy || (connections.length === 1 && !!provider)}
-              options={connections.map((value) => ({
-                value,
-                label:
-                  readbackConnections[value] +
-                  (available.includes(value) ? "" : " · unavailable"),
-                disabled: !available.includes(value),
-              }))}
-              onValueChange={(value) =>
-                choose(
-                  available.find((item) => item === value),
-                  "",
-                )
-              }
-            />
-            {connected && (
-              <small>
-                {provider === "xai"
-                  ? "API usage is billed separately from a Grok plan."
-                  : "Some Grok plans don’t include speech."}
-              </small>
+            {provider && connections.length === 1 ? (
+              <p role="status">
+                {readbackConnectionLabel(provider, providers)}
+              </p>
+            ) : (
+              <>
+                <label htmlFor={id + "-connection"}>Grok connection</label>
+                <Select
+                  id={id + "-connection"}
+                  label="Grok connection"
+                  value={provider ?? ""}
+                  placeholder="Choose a connection"
+                  disabled={busy}
+                  options={connections.map((value) => ({
+                    value,
+                    label:
+                      value === provider
+                        ? readbackConnectionLabel(value, providers)
+                        : readbackConnections[value],
+                    disabled: !available.includes(value),
+                  }))}
+                  onValueChange={(value) =>
+                    choose(
+                      available.find((item) => item === value),
+                      "",
+                    )
+                  }
+                />
+              </>
+            )}
+            {connected && provider === "xai" && (
+              <small>API usage is billed separately from a Grok plan.</small>
             )}
           </div>
         )}

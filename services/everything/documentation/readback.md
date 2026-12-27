@@ -4,15 +4,17 @@
 
 Open **Edit teammate**, expand **Model settings** and select **Voice**. The voice works with any chat provider. A teammate using Claude, for example, can speak with a Grok AI voice. Voice changes save separately from the teammate’s name, avatar, model and instructions. Saving or canceling returns you to **Voice** in the expanded settings with your other edits intact.
 
-1. In **Model providers**, connect **Grok** (sign-in) or **Grok API** (xAI API key). Some plans or keys may lack speech access. If both connections are available, choose one in **Voice**. Everything uses only that choice until you change it.
-2. Pick a voice from that connection’s current list. **Preview** plays a short fixed sample. After a successful preview, select **Save voice**. If the preview expires, play it again. A failed speech request leaves the chat connection and model alone.
-3. **Skip actions** starts on. It skips single-asterisk emphasis such as `*waves*`, including ordinary emphasis such as `*really*` and any speech cues inside it. Turn it off to hear both. Bold text, underscores, list items and visible link labels remain readable. Playback omits inline and fenced code, images, raw URLs and HTML. A reply with only actions to skip, punctuation or speech cues costs nothing to play. Everything skips it without contacting Grok.
+1. In **Model providers**, connect **Grok** with your plan or **Grok API** with an xAI API key. **Voice** shows your selected connection, for example **Grok plan · Connected**. If both are available, choose **Grok plan** or **Grok API · xAI key**. Everything uses only that choice until you change it.
+2. **Connected** confirms that the connection was verified. Pick a voice and select **Preview** to check speech access and hear a short fixed sample. After a successful preview, select **Save voice**. If the preview expires, play it again. A failed speech request leaves the chat connection and model alone.
+3. **Skip actions** starts on. It skips single-asterisk emphasis such as `*waves*`, including ordinary emphasis such as `*really*` and any speech cues inside it. Turn it off to hear both. Bold text, underscores, list items and visible link labels remain readable. Playback omits emoji, inline and fenced code, images, raw URLs and HTML. Emoji stay visible in chat. Everything skips replies with only emoji, actions to skip, punctuation or speech cues without contacting Grok.
 
 **Remove voice** clears this teammate’s selection. Saving a preference, browsing voices and polling for new replies never synthesize speech.
 
 ## Listen in a chat
 
 Select the speaker next to **Attach files** in a direct chat or beside **Send** in a channel to read new replies aloud. Select it again to stop playback, cancel pending audio and turn listening off for this chat. During playback, use **Pause playback** or **Resume playback** beside the speaker to keep your place.
+
+**Volume:** Right-click the speaker, press and hold it on a touch screen, or focus it and press **Shift+F10**. Adjust the slider to change the volume of replies and voice previews in this browser. A setting of 0% silences the sound but leaves listening on, so speech requests can still count toward usage. Tap the speaker once to stop listening.
 
 In a channel, each new post uses the sender’s saved voice and connection. Teammates without a voice stay silent. If no one has a voice, the speaker points you to **Edit teammate → Model settings → Voice**. If a saved connection is unavailable, reconnect it in **Model providers** or explicitly choose and preview a different connection in **Voice**.
 
@@ -37,7 +39,7 @@ Chat history, notifications, Updates and search excerpts hide recognized markers
 
 ## Privacy and usage
 
-**Previews and playback may use plan allowances or incur API charges.** API key billing is separate from a Grok sign-in. Playing a reply sends its speech text to Grok, including when another provider wrote it. A long reply is split into parts of up to 1,500 Unicode characters, including any cues. Styles close and reopen across parts. Each part contains readable content and is requested only when it is time to play it. Stopping cancels pending requests, but a request that reached Grok may already count toward usage. There is no automatic synthesis retry or switch to another connection.
+**Previews and playback may use plan allowances or incur API charges.** API usage is billed separately from a Grok plan. Playing a reply sends its speech text to Grok, including when another provider wrote it. A long reply is split into parts of up to 1,500 Unicode characters, including any cues. Styles close and reopen across parts. Each part contains readable content and is requested only when it is time to play it. Stopping cancels pending requests, but a request that reached Grok may already count toward usage. There is no automatic synthesis retry or switch to another connection.
 
 Everything stores the chosen connection type, voice ID, display name and Skip actions setting per owner and teammate. Messages keep their original Markdown in the existing history. Audio is held in memory for playback and is never saved in Everything. Requests identify the saved reply. The browser never needs a provider key, a remote audio URL or an extra copy of the chat log.
 

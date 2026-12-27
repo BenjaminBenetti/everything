@@ -1,6 +1,12 @@
 /* ===========================================
    Composer playback and temporary guidance
    =========================================== */
+.readback-toggle {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 .readback-toggle[aria-pressed="true"] {
   color: var(--text-accent);
   background: var(--surface-selected);
@@ -28,6 +34,52 @@
 }
 body:has(.readback-dialog) .readback-notice {
   display: none;
+}
+
+/* ===========================================
+   Local output volume
+   =========================================== */
+.readback-volume {
+  position: fixed;
+  inset: auto;
+  z-index: 50;
+  margin: 0;
+  width: min(232px, calc(100vw - 24px));
+  padding: 12px 14px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px var(--shadow-color);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.readback-volume > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.readback-volume small {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.readback-volume span {
+  color: var(--text-accent);
+  font-variant-numeric: tabular-nums;
+}
+.readback-volume input {
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin: 2px 0 0;
+  border-radius: var(--radius-control);
+  accent-color: var(--surface-action);
+  cursor: pointer;
+}
+.input-surface .readback-volume input:focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 1px;
 }
 
 /* ===========================================
@@ -119,6 +171,9 @@ body:has(.readback-dialog) .readback-notice {
    Compact controls and voice editor
    =========================================== */
 @media (pointer: coarse), (max-width: 650px) {
+  .readback-volume input {
+    height: 44px;
+  }
   .readback-dialog.dialog-content {
     padding: 18px;
   }

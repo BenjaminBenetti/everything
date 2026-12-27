@@ -6,7 +6,7 @@ const port = Number(process.env.READBACK_UI_PORT ?? 5211);
 const origin = "http://127.0.0.1:" + port;
 export default defineConfig({
   testDir: fileURLToPath(new URL("../../readback/e2e/", import.meta.url)),
-  testMatch: "readback.e2e.ts",
+  testMatch: ["readback.e2e.ts", "volume.e2e.ts"],
   outputDir:
     process.env.READBACK_UI_OUTPUT ??
     fileURLToPath(

@@ -698,11 +698,13 @@ test("replay after mute uses only the saved literal cues at the mocked Grok boun
   const id = await listening.reserve("owner", { agentId, revision });
   await listening.renew("owner", id);
   const tagged =
-    "Wait… [pause] <whisper>Did you hear that?</whisper> *leans [laugh] in*";
+    "Wait… [pause] <whisper>Did you hear that👂?</whisper> *leans [laugh] in* 🌙";
   published.set(messageId, tagged);
   listening.revoke("owner", id);
   assert.deepEqual(accesses, []);
   for (const text of [
+    "👋🏽❤️🇯🇵",
+    "[pause] <soft>👩‍💻</soft> *waves*",
     "<soft>[pause] *waves*</soft>",
     "[giggle] [sigh]",
     "*[pause] <soft>nods</soft>*",

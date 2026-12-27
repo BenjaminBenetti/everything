@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import { IconButton } from "@everything/ui/button";
 import type { ChatMessage } from "@everything/conversation-contracts";
 import type { ChannelMessage } from "@everything/conversation-contracts/channel";
@@ -15,6 +15,7 @@ import { useAgents } from "../../agent/component/agent-directory-provider.js";
 import { useProviders } from "../../provider/component/provider-connections-context.js";
 import { readbackConnections } from "../model/readback-notice.js";
 import { ReplyTracker, type Reply } from "../model/reply-tracker.js";
+import { ReadbackToggle } from "./readback-toggle.js";
 import {
   usePlayback,
   useReadback,
@@ -236,17 +237,12 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
     else status = "Reading new replies with " + connection;
   }
 
-  const label = listening
-    ? "Stop reading new replies"
-    : "Read new replies aloud with Grok";
   return (
     <>
-      <IconButton
-        ref={speaker}
-        className="readback-toggle"
-        label={label}
-        title={hint || label}
-        aria-description={
+      <ReadbackToggle
+        speaker={speaker}
+        hint={hint}
+        description={
           hint ||
           (direct
             ? "Uses " +
@@ -255,15 +251,9 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
             : "Only teammates with a voice are read aloud. Playback may use your plan or incur API charges.")
         }
         disabled={loading && !listening}
-        aria-pressed={listening}
-        onClick={toggle}
-      >
-        {listening ? (
-          <Volume2 aria-hidden="true" />
-        ) : (
-          <VolumeX aria-hidden="true" />
-        )}
-      </IconButton>
+        listening={listening}
+        onToggle={toggle}
+      />
       {listening && (phase === "playing" || paused || blocked) && (
         <IconButton
           ref={playbackButton}

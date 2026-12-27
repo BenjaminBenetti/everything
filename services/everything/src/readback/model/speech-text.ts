@@ -10,7 +10,10 @@ import { parseMarkdown } from "./teammate-text.js";
 
 /** A spoken Unicode code point or one indivisible, source-verified directive. */
 type Unit = string | SpeechCue;
-const word = /[\p{L}\p{N}\p{Extended_Pictographic}]/u;
+const word = /[\p{L}\p{N}]/u;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const emoji =
+  /\p{Emoji_Presentation}|\p{Extended_Pictographic}[\uFE0F\u200D]|[#*\d]\uFE0F?\u20E3/u;
 
 // ===========================================
 // Markdown extraction
@@ -67,7 +70,12 @@ function extract(markdown: string, skipActions: boolean): Unit[] {
   const units: Unit[] = [];
   let buffer = "";
   const flush = () => {
-    for (const character of plain(buffer)) units.push(character);
+    // Remove whole emoji after recognizing cues. A gap separates words and ordinary text still
+    // counts by code point, including letters joined by a non-emoji zero-width joiner.
+    for (const { segment } of graphemes.segment(plain(buffer))) {
+      if (emoji.test(segment)) units.push(" ");
+      else for (const character of segment) units.push(character);
+    }
     buffer = "";
   };
 
@@ -182,7 +190,7 @@ function audible(units: Unit[]): Unit[] {
       previous &&
       (typeof previous === "string" || previous.kind !== "open") &&
       (typeof unit === "string"
-        ? !/[,.;!?:，。！？]/.test(unit)
+        ? !/[,.;!?:…、，。！？；：\p{Pe}\p{Pf}]/u.test(unit)
         : unit.kind !== "close")
     )
       result.push(" ");

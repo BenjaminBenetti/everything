@@ -29,7 +29,10 @@ test("the verified vocabulary is exact and case sensitive in display and speech"
   for (const name of speechCues.paired) {
     const tagged = "<" + name + ">Words 🌍</" + name + ">";
     assert.equal(visibleReply(tagged), "Words 🌍");
-    assert.equal(speechText(tagged, true), tagged);
+    assert.equal(
+      speechText(tagged, true),
+      "<" + name + ">Words</" + name + ">",
+    );
   }
 });
 
@@ -99,7 +102,7 @@ test("standalone styles do not swallow Markdown, fenced code or following paragr
   assert.doesNotMatch(visible, /whisper|pause/);
   assert.equal(
     speechText(text, true),
-    "<whisper>Olá [pause] friend.</whisper> Next 🌟.",
+    "<whisper>Olá [pause] friend.</whisper> Next.",
   );
 });
 
@@ -186,6 +189,7 @@ test("decoding, dropping nodes and joining labels can never manufacture a provid
   );
   for (const source of [
     "[pa**us**e] [pa*action*use] [pau<!-- -->se]",
+    "[pa🙂use] <whis👋per>words</whisper>",
     "&#x5b;pause&#93; &lbrack;pause&rbrack; \\[pause\\]",
     "&lt;whi**sper**&gt;Hi&lt;/whisper&gt;",
     "&lt;[soft](private)&gt;Hello&lt;/**soft**&gt;",
@@ -208,14 +212,14 @@ test("each long part closes and reopens its own nested styles, counts code point
   const start = "<build-intensity><slow><soft>";
   const end = "</soft></slow></build-intensity>";
   const body =
-    "🌍".repeat(1450) + " [pause] " + "世界".repeat(14500) + " [long-pause]";
+    "𐐀".repeat(1450) + " [pause] " + "世界".repeat(14500) + " [long-pause]";
   const source = start + body + end;
   const parts = speechParts(source, true);
   assert.ok(parts.length > 10 && parts.length <= readbackLimits.parts);
   for (const part of parts) {
     assert.ok(Array.from(part).length <= readbackLimits.partLength);
     assert.ok(part.startsWith(start) && part.endsWith(end));
-    assert.match(part, /🌍|世界|世|界/);
+    assert.match(part, /𐐀|世界|世|界/);
     assert.equal(speechText(part, true), part);
   }
   assert.equal(
