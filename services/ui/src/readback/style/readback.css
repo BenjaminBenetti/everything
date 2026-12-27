@@ -1,0 +1,153 @@
+/* ===========================================
+   Composer playback and temporary guidance
+   =========================================== */
+.readback-toggle[aria-pressed="true"] {
+  color: var(--text-accent);
+  background: var(--surface-selected);
+}
+.readback-notice {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 1;
+  max-width: min(100%, 360px);
+  padding: 9px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px var(--shadow-color);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+/* The menu occupies the same space. Preview errors belong to the open editor. */
+.chat-emoji-suggestions ~ .chat-composer-actions .readback-notice {
+  @apply sr-only;
+}
+body:has(.readback-dialog) .readback-notice {
+  display: none;
+}
+
+/* ===========================================
+   Voice in Model settings
+   =========================================== */
+.button.text.readback-row {
+  width: 100%;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.button.text.readback-row:hover {
+  color: var(--text-accent);
+}
+.dialog-content.readback-dialog {
+  width: 460px;
+}
+.readback-dialog .dialog-copy {
+  margin-bottom: 16px;
+}
+.readback-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  line-height: 1.6;
+  font-size: 12px;
+}
+.readback-usage {
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.readback-setup .field,
+.readback-setup .form-error {
+  margin: 0;
+}
+.readback-setup .switch {
+  border-top: 1px solid var(--border-default);
+  padding-top: 14px;
+}
+.readback-help {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.readback-help p {
+  flex: 1 1 160px;
+}
+.readback-help .button.text {
+  padding-inline: 0;
+  font-size: inherit;
+}
+.readback-voice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 9px;
+}
+.readback-voice .select-trigger {
+  margin: 0;
+}
+.readback-voice .button {
+  padding-inline: 12px;
+  font-size: 12px;
+  gap: 6px;
+}
+.readback-voice .button svg {
+  width: 16px;
+  height: 16px;
+}
+.readback-dialog .dialog-actions {
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-default);
+}
+.readback-actions .danger-quiet {
+  margin-right: auto;
+  padding-inline: 8px;
+}
+
+/* ===========================================
+   Compact controls and voice editor
+   =========================================== */
+@media (pointer: coarse), (max-width: 650px) {
+  .readback-dialog.dialog-content {
+    padding: 18px;
+  }
+  .readback-dialog .dialog-actions .button {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 430px) {
+  /* Keep the field and all five actions on one line while a reply plays. */
+  .chat-composer,
+  .chat-composer-actions {
+    column-gap: 0;
+  }
+}
+@media (max-width: 380px) {
+  .chat-composer-actions .icon-button:not(.voice-button) {
+    width: 40px;
+  }
+  .readback-voice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .readback-actions .danger-quiet {
+    width: 100%;
+  }
+}
+@media (max-height: 460px) {
+  .dialog-content.readback-dialog {
+    display: block;
+    overflow-y: auto;
+    padding-block: 14px;
+  }
+}

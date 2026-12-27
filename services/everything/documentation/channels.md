@@ -46,11 +46,13 @@ Names are nonblank and at most 80 characters. Members must be distinct, owned te
 
 The directory has no channel count limit. The browser polls the complete directory and idle chat every five seconds and an active chat every second. Other tabs may take a poll to catch up. Directory cost grows with the number of channels and memberships.
 
+[Grok readback](readback.md) plays new channel posts in order using the voice and connection saved for each sender. Only published teammate posts can be read aloud. Teammates without a voice stay silent.
+
 ## Migration, backup and rollback
 
 `Channels1793923200000` runs at normal startup. It adds `channels`, `channel_members` and `channel_messages`. Composite foreign keys enforce owner consistency. A removed membership has no active position and remains available for private session cleanup.
 
-Current captures include all three tables and restore the ordering sequence. The exact preceding v0.25.0 catalog is also accepted, with its original migration list, schema and complete original file set. Replacing data from that catalog clears channel records. Mixed layouts and partial file sets fail validation. Workspace snapshots include the private channel files. Restore the matching database and workspace snapshots together.
+Current captures include all three tables and restore the ordering sequence. The exact v0.29.0 catalog restores channels with no voice settings. The pre-Channels v0.25.0 catalog is also accepted, with its original migration list, schema and complete original file set. Replacing data from that catalog clears channels and voice settings. Mixed layouts and partial file sets fail validation. Workspace snapshots include the private channel files. Restore the matching database and workspace snapshots together.
 
 Take a backup before upgrading. Older binaries cannot restore a new channel catalog. Rolling back the migration drops channel data and leaves private workspace files on disk. Normal channel deletion commits the database change before unlinking session files. A crash or filesystem error during cleanup can leave an unreferenced file. An older backup can still contain deleted history.
 

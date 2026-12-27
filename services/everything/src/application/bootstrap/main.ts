@@ -31,6 +31,10 @@ import { PostgresMessageRepository } from "../../conversation/repository/postgre
 import { ConversationService } from "../../conversation/service/conversation-service.js";
 import { PostgresChannelRepository } from "../../channel/repository/postgres-channel-repository.js";
 import { PostgresChannelMessageRepository } from "../../channel/repository/postgres-channel-message-repository.js";
+import { HttpGrokSpeech } from "../../readback/adapter/http-grok-speech.js";
+import { PostgresReadbackRepository } from "../../readback/repository/postgres-readback-repository.js";
+import { ReadbackService } from "../../readback/service/readback-service.js";
+import { ListeningService } from "../../readback/service/listening-service.js";
 import { ChannelService } from "../../channel/service/channel-service.js";
 import { PiMainThreadReset } from "../../runtime/adapter/pi-main-thread-reset.js";
 import { PostgresAttachmentRepository } from "../../attachment/repository/postgres-attachment-repository.js";
@@ -285,6 +289,9 @@ async function main(): Promise<void> {
   );
   const apiDocumentation = new ApiDocumentationService();
   const messages = new PostgresMessageRepository(database);
+  const voiceSettings = new PostgresReadbackRepository(database);
+  const channelDirectory = new PostgresChannelRepository(database);
+  const listening = new ListeningService(voiceSettings, channelDirectory);
   let subagents!: SubagentService;
   let jobs!: JobService;
   // Completion events use the same owner-scoped wakeup service as the public endpoint, bound once composed.
@@ -322,10 +329,13 @@ async function main(): Promise<void> {
       update: (scope, id, input) => jobs.update(scope, id, input),
       delete: (scope, id) => jobs.delete(scope, id),
     },
+    undefined,
+    listening,
   );
+  const channelMessages = new PostgresChannelMessageRepository(database);
   const channels = new ChannelService(
-    new PostgresChannelRepository(database),
-    new PostgresChannelMessageRepository(database),
+    channelDirectory,
+    channelMessages,
     sessions,
   );
   const conversations = new ConversationService(
@@ -336,6 +346,7 @@ async function main(): Promise<void> {
     monitors,
     new PiMainThreadReset(workspaces, messages),
     channels,
+    listening,
   );
   const attachmentRepository = new PostgresAttachmentRepository(database);
   // Uploads land in the same volume folders the teammate pods mount, at the paths they see.
@@ -390,6 +401,13 @@ async function main(): Promise<void> {
     removal: conversations,
     conversations,
     channels,
+    readback: new ReadbackService(
+      voiceSettings,
+      messages,
+      channelMessages,
+      new HttpGrokSpeech(providers),
+      listening,
+    ),
     modelInfo: new AgentModelInfoService(
       agents,
       models,

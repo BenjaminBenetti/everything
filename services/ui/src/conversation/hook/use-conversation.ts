@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "../../session/component/session-provider.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 import { useConversationClient } from "../component/conversation-provider.js";
 import type { MessageInput } from "../interface/conversation-client.js";
 import { useMessagePages } from "./use-message-pages.js";
@@ -9,6 +10,7 @@ import { useRecordAgentInteraction } from "../../agent/hook/use-recent-agents.js
 /** Coordinate history and progress, keeping the background indicator current through its idle grace period. */
 export function useConversation(agentId: string, targetMessageId?: string) {
   const client = useConversationClient();
+  const { player } = useReadback();
   const { profile } = useSession();
   const queries = useQueryClient();
   useRecordAgentInteraction(agentId);
@@ -40,7 +42,10 @@ export function useConversation(agentId: string, targetMessageId?: string) {
     client.history(agentId, cursor),
   );
   const send = useMutation({
-    mutationFn: (input: MessageInput) => client.send(agentId, input),
+    mutationFn: async (input: MessageInput) => {
+      await player.beforeSend();
+      return client.send(agentId, input);
+    },
     retry: false,
     /** Refresh saved input, progress, and recency after the message has been persisted. */
     onSuccess: () => {

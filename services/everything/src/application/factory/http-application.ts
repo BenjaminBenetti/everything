@@ -36,6 +36,8 @@ import { conversationController } from "../../conversation/controller/conversati
 import { requireMainThreadReset } from "../../conversation/handler/main-thread-reset-access.js";
 import { channelController } from "../../channel/controller/channel-controller.js";
 import type { ChannelOperations } from "../../channel/interface/channel-operations.js";
+import { readbackController } from "../../readback/controller/readback-controller.js";
+import type { ReadbackOperations } from "../../readback/interface/readback-operations.js";
 import { workspaceImageController } from "../../workspace/controller/workspace-image-controller.js";
 import type { WorkspaceImageContent } from "../../workspace/interface/workspace-image-content.js";
 import { attachmentController } from "../../attachment/controller/attachment-controller.js";
@@ -115,6 +117,7 @@ export interface HttpDependencies {
   readonly removal: AgentRemoval;
   readonly conversations: ConversationOperations;
   readonly channels?: ChannelOperations;
+  readonly readback?: ReadbackOperations;
   readonly attachments: AttachmentOperations;
   readonly workspaceImages?: WorkspaceImageContent;
   readonly subagents: SubagentOperations;
@@ -171,11 +174,13 @@ export async function createHttpApplication(
   dependencies.runtimeAdmission?.install(app);
   const channels = dependencies.channels;
   if (channels) dependencies.runtimeAdmission?.onDrain(() => channels.drain());
+  const readback = dependencies.readback;
+  if (readback) dependencies.runtimeAdmission?.onDrain(() => readback.drain());
   await app.register(helmet);
   // Before every route, so refused upgrades are cleaned up whichever hook refuses them.
   await registerVoiceWebSocket(app);
   await app.register(fastifyCookie);
-  // Only routes that opt in are limited: those reachable without authentication.
+  // Public routes opt in by address. Readback also limits work by verified owner.
   await app.register(rateLimit, { global: false });
   app.setErrorHandler(errorHandler);
   await registerRequestTelemetry(app);
@@ -244,15 +249,23 @@ function protectedApi(
       requireMainThreadReset(request, cookie, dependencies.artifacts),
     );
     const channels = dependencies.channels;
-    if (channels)
+    const readback = dependencies.readback;
+    if (channels || readback)
       await scope.register(async (browser) => {
-        // Channel history and inference are available only through a signed-in browser.
+        // Channels and readback are available only through a signed-in browser.
         browser.addHook("onRequest", async (request) => {
           if (request.method === "GET" || request.method === "HEAD")
             cookie.requireSignedInReader(request);
           else cookie.requireSignedInUser(request);
         });
-        await channelController(browser, channels);
+        if (channels) await channelController(browser, channels);
+        if (readback)
+          await browser.register(
+            async (scope) => readbackController(scope, readback),
+            {
+              prefix: "/readback",
+            },
+          );
       });
     await attachmentController(scope, dependencies.attachments);
     if (dependencies.workspaceImages)

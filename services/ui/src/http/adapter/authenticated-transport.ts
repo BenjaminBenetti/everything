@@ -1,4 +1,7 @@
-import type { BinaryTransport } from "../interface/binary-transport.js";
+import type {
+  BinaryTransport,
+  DownloadTransport,
+} from "../interface/binary-transport.js";
 import type { JsonTransport } from "../interface/json-transport.js";
 import { HttpRequestError } from "../model/http-request-error.js";
 
@@ -21,17 +24,18 @@ async function errorCode(response: Response): Promise<string | undefined> {
 /** Apply same-origin cookie authentication and safe error messages at one boundary. */
 export function createAuthenticatedTransport(
   fetcher: typeof fetch = fetch,
-): JsonTransport & BinaryTransport {
-  /** Restrict credentials to the application's API and accept JSON or a successful empty response. */
-  async function send<T>(
+): JsonTransport & BinaryTransport & DownloadTransport {
+  /** Restrict credentials to the application's API and discard upstream error details. */
+  async function send(
     path: string,
     options: RequestInit,
     contentType: string | undefined,
-  ): Promise<T> {
+    accept = "application/json",
+  ): Promise<Response> {
     if (!path.startsWith("/v1/") || path.includes("..") || path.includes("\\"))
       throw new Error("Invalid API path");
     const headers = new Headers(options.headers);
-    headers.set("Accept", "application/json");
+    headers.set("Accept", accept);
     if (contentType) headers.set("Content-Type", contentType);
     const response = await fetcher(path, {
       ...options,
@@ -66,30 +70,48 @@ export function createAuthenticatedTransport(
         code,
       );
     }
+    return response;
+  }
+
+  /** Existing JSON operations also accept a successful empty response. */
+  async function json<T>(response: Response): Promise<T> {
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
 
   return {
     /** Send JSON, or no body. */
-    request<T>(path: string, options: RequestInit = {}): Promise<T> {
-      return send<T>(
+    async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+      return json<T>(
+        await send(
+          path,
+          options,
+          options.body ? "application/json" : undefined,
+        ),
+      );
+    },
+    /** Download without caching, following redirects or bypassing session handling. */
+    download(path, options, accept) {
+      return send(
         path,
         options,
         options.body ? "application/json" : undefined,
+        accept,
       );
     },
     /** Send raw bytes with their own content type. */
-    upload<T>(
+    async upload<T>(
       path: string,
       body: Blob,
       contentType: string,
       signal?: AbortSignal,
     ): Promise<T> {
-      return send<T>(
-        path,
-        { method: "POST", body, ...(signal ? { signal } : {}) },
-        contentType,
+      return json<T>(
+        await send(
+          path,
+          { method: "POST", body, ...(signal ? { signal } : {}) },
+          contentType,
+        ),
       );
     },
   };

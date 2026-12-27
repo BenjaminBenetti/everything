@@ -151,6 +151,17 @@ function TeammateConversation({ agent }: { agent: Agent }) {
           </div>
         )}
         <MessageComposer
+          readback={{
+            scope: { agentId: agent.id },
+            page:
+              snapshot.isSuccess && snapshot.isFetchedAfterMount
+                ? snapshot.data.page.messages
+                : undefined,
+            refresh: async () => {
+              const result = await snapshot.refetch({ throwOnError: true });
+              return result.isSuccess ? result.data.page.messages : undefined;
+            },
+          }}
           agentId={agent.id}
           name={agent.name}
           disabled={!agent.inference || snapshot.isPending || snapshot.isError}

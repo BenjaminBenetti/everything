@@ -3,21 +3,24 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useDesktopNotificationServices } from "../../notification/component/desktop-notification-provider.js";
 import { useSession } from "../../session/component/session-provider.js";
 import { updateQueryRoot } from "../../update/hook/use-updates.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 
 /** Clear cached pages and cancel in-flight reads in every open tab of this signed-in workspace. */
 export function useConversationResets() {
   const cache = useQueryClient();
   const { profile } = useSession();
   const { notifier } = useDesktopNotificationServices();
+  const { player } = useReadback();
   const channel = useRef<BroadcastChannel | null>(null);
   const owner = profile?.subject;
   const refresh = useCallback(
     (agentId: string) => {
+      player.resetConversation(agentId);
       notifier.resetConversation(agentId);
       void cache.resetQueries({ queryKey: ["conversation", owner, agentId] });
       void cache.resetQueries({ queryKey: [...updateQueryRoot, owner] });
     },
-    [cache, notifier, owner],
+    [cache, notifier, owner, player],
   );
 
   useEffect(() => {

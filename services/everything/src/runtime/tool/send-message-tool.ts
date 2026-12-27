@@ -3,6 +3,8 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { messageTextMaxLength } from "../../conversation/model/message.js";
 import type { MessageDelivery } from "../interface/agent-session.js";
 import { sendMessageToolName } from "../model/message-delivery.js";
+import { EmptyMessageError } from "../../conversation/error/conversation-errors.js";
+import { visibleReply } from "../../readback/model/teammate-text.js";
 export { sendMessageToolName } from "../model/message-delivery.js";
 
 /** Bind delivery to exactly one destination selected by the runtime. */
@@ -37,6 +39,8 @@ export function sendMessageTool(
     /** Commit the user reply or queue the private reply before confirming delivery to Pi. */
     async execute(_id, parameters, signal) {
       signal?.throwIfAborted();
+      if (destination !== "parent" && !visibleReply(parameters.text).trim())
+        throw new EmptyMessageError();
       await deliver(parameters.text);
       return {
         content: [{ type: "text", text: "Message delivered." }],

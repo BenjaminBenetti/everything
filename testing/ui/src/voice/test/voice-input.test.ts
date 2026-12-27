@@ -19,6 +19,22 @@ const composer = (page: Page): Locator =>
 /** The hold-to-record button. */
 const micButton = (page: Page): Locator => page.locator(".voice-button");
 
+/** Follow the real tab order from the text field to the readback toggle. */
+async function tabToSpeaker(page: Page): Promise<void> {
+  await composer(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: "Attach files", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.locator(".chat-composer-actions").getByRole("button", {
+      name: "Read new replies aloud with Grok",
+      exact: true,
+    }),
+  ).toBeFocused();
+}
+
 /** The dictation status line. */
 const status = (page: Page): Locator => page.locator("#voice-status");
 
@@ -137,11 +153,10 @@ test.describe("desktop Space hold", () => {
     await expect(page.locator("#composer-help")).toContainText(
       "Hold Space for 1 second to record",
     );
-    const hint = await page
-      .getByText("Hold Space for 1 second to record")
-      .boundingBox();
-    expect(hint!.width).toBeLessThanOrEqual(1);
-    expect(hint!.height).toBeLessThanOrEqual(1);
+    const hint = page.getByText("Hold Space for 1 second to record");
+    await expect(hint).toHaveCSS("width", "1px");
+    await expect(hint).toHaveCSS("height", "1px");
+    await expect(hint).toHaveCSS("clip-path", "inset(50%)");
     await expect(page.locator("#composer-help")).toContainText(
       "Enter to send · Shift+Enter for a new line",
     );
@@ -427,9 +442,13 @@ test.describe("desktop Space hold", () => {
     });
     for (const leave of [
       async () => {
-        // Field, then the microphone button, then outside the composer (Send is disabled).
+        // A pending transcription survives tabbing through the attachment and speaker buttons.
         await composer(page).fill("");
-        await composer(page).focus();
+        await tabToSpeaker(page);
+        await expect(micButton(page)).toHaveAttribute(
+          "data-state",
+          "transcribing",
+        );
         await page.keyboard.press("Tab");
         await expect(micButton(page)).toBeFocused();
         await page.keyboard.press("Tab");
@@ -461,6 +480,28 @@ test.describe("desktop Space hold", () => {
     expect(aborted).toHaveLength(2);
     const fake = await microphone(page);
     expect(fake.tracksStopped).toBe(fake.tracksStarted);
+  });
+
+  test("the speaker and keyboard dictation preserve a draft without submitting it", async ({
+    page,
+    browserName,
+  }) => {
+    const server = await open(page, browserName);
+    await draft(page, "Note:", 5);
+    await tabToSpeaker(page);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".readback-notice")).toContainText(
+      "Edit teammate → Model settings → Voice",
+    );
+    await page.keyboard.press("Tab");
+    await expect(micButton(page)).toBeFocused();
+    await page.keyboard.down("Space");
+    await expect(status(page)).toContainText("Release to add your words");
+    await page.waitForTimeout(600);
+    await page.keyboard.up("Space");
+    await expect(composer(page)).toHaveValue("Note: there");
+    expect(server.uploads).toHaveLength(1);
+    expect(server.sends).toEqual([]);
   });
 
   test("holding the microphone button with a mouse also records", async ({
@@ -514,6 +555,8 @@ test.describe("live dictation", () => {
     await micButton(page).hover();
     await page.mouse.down();
     await expect(micButton(page)).toHaveAttribute("data-state", "recording");
+    // Partial transcripts can arrive before the 300 ms minimum press.
+    await page.waitForTimeout(600);
     await expect.poll(() => gateway.frames).toBeGreaterThan(5);
     expect(gateway.starts).toEqual([2]);
     gateway.partial("hello");
@@ -601,9 +644,11 @@ test.describe("phone microphone button", () => {
     browserName,
   }, info) => {
     await open(page, browserName);
+    await expect(micButton(page)).toHaveCSS("width", "44px");
+    await expect(micButton(page)).toHaveCSS("height", "44px");
     const button = await micButton(page).boundingBox();
-    expect(button?.width).toBe(44);
-    expect(button?.height).toBe(44);
+    expect(button?.width).toBeCloseTo(44, 3);
+    expect(button?.height).toBeCloseTo(44, 3);
     const viewport = page.viewportSize()!;
     expect(button!.x + button!.width).toBeLessThanOrEqual(viewport.width);
     const send = await page

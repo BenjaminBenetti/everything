@@ -1,7 +1,7 @@
 import type { Nodes } from "mdast";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { messageTextMaxLength } from "@everything/conversation-contracts";
+import { hasSpeechCue } from "@everything/conversation-contracts/readback";
+import { teammateMarkdown } from "../../readback/model/teammate-markdown.js";
 
 /** Longest notification body, which fits two or three lines in desktop notification centers. */
 export const notificationPreviewMaxLength = 140;
@@ -69,10 +69,11 @@ function clamp(text: string): string {
  * removed, whitespace collapses, and the result is clamped. Returns "" when nothing readable remains.
  */
 export function notificationPreview(text: string): string {
-  const tree = fromMarkdown(text.slice(0, parsedTextMaxLength), {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
-  });
+  const start = text.slice(0, parsedTextMaxLength);
+  // A style opened in the preview can close beyond the normal preview window.
+  const tree = teammateMarkdown(
+    hasSpeechCue(start) ? text.slice(0, 2 * messageTextMaxLength) : start,
+  );
   return clamp(
     displayedText(tree)
       .replace(unsafeCharacters, " ")

@@ -49,6 +49,7 @@ function dependencies(
     profiles: unusedOperations(),
     removal: unusedOperations(),
     conversations: unusedOperations(),
+    readback: unusedOperations(),
     attachments: unusedOperations(),
     subagents: unusedOperations(),
     updates: unusedOperations(),
@@ -89,6 +90,9 @@ test("the production API reflects valid complete schemas, protects the document,
   assert.ok(Object.keys(definition.paths).length > 20);
   for (const path of Object.keys(definition.paths))
     assert.ok(path.startsWith("/v1/"), path);
+  assert.ok(
+    !Object.keys(definition.paths).some((path) => path.includes("/readback/")),
+  );
   assert.ok(
     !Object.keys(definition.paths).some((path) =>
       /session|callback|health|internal/.test(path),

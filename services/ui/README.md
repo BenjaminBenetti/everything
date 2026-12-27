@@ -46,6 +46,8 @@ ChatGPT uses the new open-source dynamic-registration flow and public Responses 
 
 Grok signs in with a SuperGrok or X Premium plan through xAI's device flow: Sign in with Grok shows a short code and an Approve on x.ai link, and the page asks the server at xAI's interval until the code is approved, declined, or expires. The code can also be entered on another device. The code shown stays in this tab's session storage so closing and reopening the dialog picks the sign-in back up; the device code and every token stay on the server. Cancel stops asking, and Sign in again replaces a saved sign-in only once the new code is approved.
 
+[Grok readback](../everything/documentation/readback.md) works independently of chat models and dictation. Set a voice in **Edit teammate → Model settings → Voice**. Use the speaker in the direct chat or channel composer to start or stop reading new replies. A pause or resume button appears beside it during playback. Previews and playback can use your plan or incur API charges.
+
 ## Boundaries
 
 Product copy uses “teammate” throughout, with plain, friendly wording and explicit actions. The `agent` domain names and API identifiers remain technical contracts; user-supplied names and instructions are displayed as written.

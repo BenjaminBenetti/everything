@@ -32,6 +32,8 @@ import { AgentJobs1793664000000 } from "../migration/1793664000000-agent-jobs.js
 import { XaiProvider1793750400000 } from "../migration/1793750400000-xai-provider.js";
 import { GrokProvider1793836800000 } from "../migration/1793836800000-grok-provider.js";
 import { Channels1793923200000 } from "../migration/1793923200000-channels.js";
+import { AgentReadback1794009600000 } from "../migration/1794009600000-agent-readback.js";
+import { ReadbackEntity } from "../../readback/schema/readback-entity.js";
 import {
   ChannelEntity,
   ChannelMemberEntity,
@@ -67,6 +69,7 @@ export function createApplicationDatabase(
       ChannelEntity,
       ChannelMemberEntity,
       ChannelMessageEntity,
+      ReadbackEntity,
       MessageEntity,
       AttachmentEntity,
       AgentJobEntity,
@@ -100,6 +103,7 @@ export function createApplicationDatabase(
       XaiProvider1793750400000,
       GrokProvider1793836800000,
       Channels1793923200000,
+      AgentReadback1794009600000,
     ],
     migrationsTableName: "everything_migrations",
     migrationsTransactionMode: "all",

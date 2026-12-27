@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -11,6 +12,10 @@ import {
 import { ArrowUp, Paperclip } from "lucide-react";
 import { Button, IconButton } from "@everything/ui/button";
 import { InputSurface } from "@everything/ui/input-surface";
+import {
+  ChatReadback,
+  type ChatReadbackProps,
+} from "../../readback/component/chat-readback.js";
 import { messageTextMaxLength } from "@everything/conversation-contracts";
 import { useComposerSize } from "../hook/use-composer-size.js";
 import { useEmojiAutocomplete } from "../hook/use-emoji-autocomplete.js";
@@ -21,6 +26,7 @@ import {
   initialComposerState,
 } from "../../voice/model/composer-state.js";
 import { useVoiceInput } from "../../voice/hook/use-voice-input.js";
+import { useReadback } from "../../readback/component/readback-provider.js";
 import {
   VoiceButton,
   VoiceStatus,
@@ -45,12 +51,14 @@ function carriesFiles(event: DragEvent): boolean {
 export function MessageComposer({
   agentId,
   name,
+  readback,
   disabled,
   sending,
   onSend,
 }: {
   agentId: string;
   name: string;
+  readback: ChatReadbackProps;
   disabled: boolean;
   sending: boolean;
   onSend: (input: MessageInput) => Promise<unknown>;
@@ -60,6 +68,13 @@ export function MessageComposer({
     initialComposerState,
   );
   const { draft, voice } = composer;
+  const { player } = useReadback();
+  const microphone = voice.phase !== "idle" && voice.phase !== "arming";
+  // Stop playback before the dictation effect can open a microphone. Ordinary Space presses still type.
+  useLayoutEffect(() => {
+    player.microphone(microphone);
+    return () => player.microphone(false);
+  }, [player, microphone]);
   // What the user wrote, without a dictation's provisional words.
   const written = committedDraft(composer);
   const field = useComposerSize(draft);
@@ -249,7 +264,6 @@ export function MessageComposer({
             ? "↑↓ to choose · Enter or Tab to insert · Esc to dismiss"
             : "Enter to send · Shift+Enter for a new line"}
           {dictation.holdEnabled && (
-            // The microphone button is the only visible voice control.
             <span className="sr-only">
               {" "}
               · Hold Space for 1 second to record
@@ -277,6 +291,7 @@ export function MessageComposer({
         >
           <Paperclip aria-hidden="true" />
         </IconButton>
+        <ChatReadback {...readback} />
         {dictation.offered && (
           <VoiceButton
             voice={voice}

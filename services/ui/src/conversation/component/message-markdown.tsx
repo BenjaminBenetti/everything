@@ -11,11 +11,18 @@ import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 
+import { remarkSpeechCues } from "../../readback/model/teammate-markdown.js";
 import { remarkImageRows } from "../model/image-rows.js";
 import { workspaceImageReference } from "../model/workspace-image-reference.js";
 import { ImageViewerButton } from "./image-viewer.js";
 
 const plugins = [remarkGfm, remarkBreaks, remarkImageRows];
+const teammatePlugins = [
+  remarkGfm,
+  remarkSpeechCues,
+  remarkBreaks,
+  remarkImageRows,
+];
 
 /** Whether content renders inside a Markdown link, whose click must keep following that link. */
 const InsideLink = createContext(false);
@@ -160,7 +167,7 @@ function MessageMarkdownContent({
   return (
     <div className="chat-markdown">
       <Markdown
-        remarkPlugins={plugins}
+        remarkPlugins={agentId === undefined ? plugins : teammatePlugins}
         remarkRehypeOptions={{ clobberPrefix: `chat-${id}-` }}
         components={components}
       >

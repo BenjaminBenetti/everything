@@ -2,6 +2,7 @@ import type { AgentCatalog } from "../../agent/interface/agent-catalog.js";
 import type { EffectiveModel } from "@everything/provider-contracts/inference";
 import type { AgentRemoval } from "../../agent/interface/agent-removal.js";
 import type { ChannelRetirement } from "../../channel/interface/channel-sessions.js";
+import type { ListeningOperations } from "../../readback/interface/listening.js";
 import type { AgentDefinition } from "../../agent/model/agent.js";
 import type { AgentSessionFactory } from "../../runtime/interface/agent-session.js";
 import {
@@ -64,6 +65,7 @@ export class ConversationService
       MonitorActivity,
     private readonly mainThread?: MainThreadReset,
     private readonly channels?: ChannelRetirement,
+    private readonly listening?: Pick<ListeningOperations, "reset">,
   ) {}
 
   // ===========================================
@@ -182,6 +184,7 @@ export class ConversationService
           throw new ConversationChangedError();
         return this.unloadRuntime(agent.id);
       });
+      this.listening?.reset(ownerId, agent.id);
     });
   }
 

@@ -7,7 +7,7 @@ import { createApplicationDatabase } from "../../persistence/factory/application
 const server = process.env.CHANNELS_TEST_DATABASE_URL;
 export const skipDatabase = !server;
 
-/** Create a migrated disposable database, optionally at the preceding release. */
+/** Create a migrated disposable database, optionally before the channel and voice migrations. */
 export async function channelDatabase(
   context: TestContext,
   role: "source" | "stage" | "release" = "source",
@@ -46,14 +46,18 @@ export async function channelDatabase(
   });
   if (previous) {
     const { migrations } = database.options;
-    const last = Array.isArray(migrations) ? migrations.at(-1) : undefined;
+    const names = Array.isArray(migrations)
+      ? migrations
+          .slice(-2)
+          .map((item) => (typeof item === "function" ? item.name : undefined))
+      : [];
     if (
       !Array.isArray(migrations) ||
-      typeof last !== "function" ||
-      last.name !== "Channels1793923200000"
+      names[0] !== "Channels1793923200000" ||
+      names[1] !== "AgentReadback1794009600000"
     )
       throw new Error("Unexpected migration history");
-    database.setOptions({ migrations: migrations.slice(0, -1) });
+    database.setOptions({ migrations: migrations.slice(0, -2) });
   }
   await database.initialize();
   await database.runMigrations();

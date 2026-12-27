@@ -9,6 +9,8 @@ import { records, writeRecord } from "@everything/persistence/backup-records";
 import { PostgresAgentRepository } from "../../agent/repository/postgres-agent-repository.js";
 import { releaseCatalog } from "../../backup/adapter/release-catalog.js";
 import { PostgresMessageRepository } from "../../conversation/repository/postgres-message-repository.js";
+import { AgentReadback1794009600000 } from "../../persistence/migration/1794009600000-agent-readback.js";
+import { PostgresReadbackRepository } from "../../readback/repository/postgres-readback-repository.js";
 import { PostgresChannelRepository } from "../repository/postgres-channel-repository.js";
 import { PostgresChannelMessageRepository } from "../repository/postgres-channel-message-repository.js";
 import { channelDatabase, skipDatabase } from "./channel-database.js";
@@ -32,12 +34,13 @@ const preceding = {
 };
 
 test(
-  "restore exactly the preceding catalog or all channel tables with their sequence, never a mixed layout",
+  "restore exact pre-channel, channel and readback catalogs with sequences, never a mixed layout",
   { skip: skipDatabase },
   async (context) => {
     const root = await mkdtemp(join(tmpdir(), "channel-catalog-"));
     context.after(() => rm(root, { recursive: true, force: true }));
     const previous = join(root, "previous");
+    const beforeVoice = join(root, "before-voice");
     const current = join(root, "current");
     const mixed = join(root, "mixed");
     const key = randomBytes(32).toString("base64url");
@@ -94,8 +97,41 @@ test(
     const dropped = await channels.create(owner, draft);
     await messages.post({ ...owner, channelId: dropped.id }, "Deleted");
     await channels.delete(owner, dropped.id);
-    const capture = releaseCatalog(source, false, "capture", key, local);
-    await capture.capture(current);
+    // The v0.29.0 archive has every channel table and no voice table.
+    await new PostgresCatalog(source, {
+      ...preceding,
+      tables: [
+        ...preceding.tables.slice(0, -2),
+        { name: "channels" },
+        { name: "channel_members" },
+        { name: "channel_messages", sequence: "sequence" },
+        ...preceding.tables.slice(-2),
+      ],
+    }).capture(beforeVoice);
+    source.migrations.push(new AgentReadback1794009600000());
+    assert.deepEqual(
+      (await source.runMigrations()).map((migration) => migration.name),
+      ["AgentReadback1794009600000"],
+    );
+    const voices = new PostgresReadbackRepository(source);
+    assert.deepEqual(await voices.list(owner), []);
+    const prior = await channelDatabase(context, "stage");
+    await releaseCatalog(prior, false, "stage", key, local).stage(beforeVoice);
+    assert.deepEqual(
+      await new PostgresReadbackRepository(prior).list(owner),
+      [],
+    );
+    assert.deepEqual(
+      await new PostgresChannelMessageRepository(prior).page(scope),
+      await messages.page(scope),
+    );
+    await voices.set(owner, agent.id, null, {
+      provider: "grok",
+      voiceId: "fixture.01",
+      voiceName: "Test",
+      skipActions: false,
+    });
+    await releaseCatalog(source, false, "capture", key, local).capture(current);
     const restored = await channelDatabase(context, "stage");
     const stage = releaseCatalog(restored, false, "stage", key, local);
     await assert.rejects(stage.capture(join(root, "refused")), /isolated/);
@@ -112,6 +148,17 @@ test(
       );
     }
     await assert.rejects(stage.stage(mixed), /Incompatible database catalog/);
+    // Adding a voice file to a genuine v0.29.0 header must not upgrade the archive.
+    await copyFile(
+      join(current, "agent_readback.rows"),
+      join(beforeVoice, "agent_readback.rows"),
+    );
+    await assert.rejects(
+      stage.stage(beforeVoice),
+      /Incompatible database catalog/,
+    );
+    await copyFile(join(current, "catalog"), join(mixed, "catalog"));
+    await assert.rejects(stage.stage(mixed), /Incompatible database catalog/);
     await rename(join(previous, "catalog"), join(root, "metadata"));
     await copyFile(join(current, "catalog"), join(previous, "catalog"));
     await assert.rejects(
@@ -119,6 +166,10 @@ test(
       /Incompatible database catalog/,
     );
     await stage.stage(current);
+    assert.deepEqual(
+      await new PostgresReadbackRepository(restored).list(owner),
+      await voices.list(owner),
+    );
     assert.deepEqual(
       await new PostgresChannelRepository(restored).list(owner),
       [channel],
@@ -133,7 +184,13 @@ test(
       [{ n: "1" }, { n: "2" }, { n: "4" }],
     );
 
-    // Historical migrations and direct chats also survive the explicit destructive down step.
+    // Each explicit down step removes only the features it added.
+    await source.undoLastMigration();
+    assert.deepEqual(
+      await source.query("SELECT to_regclass('agent_readback') AS name"),
+      [{ name: null }],
+    );
+    assert.deepEqual(await channels.list(owner), [channel]);
     await source.undoLastMigration();
     assert.deepEqual(
       await source.query("SELECT to_regclass('channels') AS name"),
@@ -147,7 +204,7 @@ test(
 );
 
 test(
-  "release preview enforces owner keys and both catalog generations replace atomically",
+  "release preview enforces owner keys and earlier catalogs clear new tables atomically",
   { skip: skipDatabase || process.env.CHANNELS_TEST_PREPARED !== "1" },
   async (context) => {
     const root = await mkdtemp(join(tmpdir(), "channel-preview-"));
@@ -179,6 +236,12 @@ test(
     const messages = new PostgresChannelMessageRepository(source);
     await messages.post(scope, "One");
     await messages.deliver({ ...scope, agentId: agent.id }, "Two");
+    await new PostgresReadbackRepository(source).set(owner, agent.id, null, {
+      provider: "xai",
+      voiceId: "fixture.02",
+      voiceName: "Test",
+      skipActions: true,
+    });
     await releaseCatalog(source, false, "capture", key, local).capture(current);
 
     const destination = await channelDatabase(context, "release");
@@ -201,21 +264,24 @@ test(
 
     // The preview must check the same composite owner constraints as the durable tables.
     await cp(current, corrupt, { recursive: true });
-    const output = await open(join(corrupt, "channel_members.rows"), "w");
-    try {
-      for await (const row of records(join(current, "channel_members.rows"))) {
-        await writeRecord(
-          output,
-          JSON.stringify({ ...JSON.parse(row), owner_id: "another-owner" }),
-        );
+    for (const file of ["channel_members.rows", "agent_readback.rows"]) {
+      const output = await open(join(corrupt, file), "w");
+      try {
+        for await (const row of records(join(current, file))) {
+          await writeRecord(
+            output,
+            JSON.stringify({ ...JSON.parse(row), owner_id: "another-owner" }),
+          );
+        }
+      } finally {
+        await output.close();
       }
-    } finally {
-      await output.close();
+      await assert.rejects(preview.stage(corrupt, { validate: true }), {
+        code: "23503",
+      });
+      assert.deepEqual(await catalog.inspect(), original);
+      await copyFile(join(current, file), join(corrupt, file));
     }
-    await assert.rejects(preview.stage(corrupt, { validate: true }), {
-      code: "23503",
-    });
-    assert.deepEqual(await catalog.inspect(), original);
 
     /** Resolve only the vote this test obtained in its fresh database. */
     async function replace(archive: string, commit: boolean) {
@@ -243,8 +309,11 @@ test(
 
     // Restoring an archive from before channels clears all new tables in the same transaction.
     await replace(previous, false);
+    const voices = new PostgresReadbackRepository(destination);
+    assert.equal((await voices.list(owner)).length, 1);
     assert.deepEqual(await channels.list(owner), [channel]);
     await replace(previous, true);
+    assert.deepEqual(await voices.list(owner), []);
     assert.deepEqual(await channels.list(owner), []);
     assert.deepEqual(await history.list(scope), []);
     assert.deepEqual(

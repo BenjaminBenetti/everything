@@ -20,6 +20,8 @@ import type {
   MessageDelivery,
 } from "../interface/agent-session.js";
 import { mainAgentPrompt } from "../prompt/main-agent-prompt.js";
+import { speechCueExtension } from "../prompt/speech-cue-prompt.js";
+import type { ListeningReader } from "../../readback/interface/listening.js";
 import type {
   ChannelSessions,
   ChannelTurn,
@@ -112,6 +114,7 @@ export class PiSessionFactory implements AgentSessionFactory, ChannelSessions {
     private readonly images?: WorkspaceImages,
     private readonly jobs?: JobToolOperations,
     private readonly retry: ModelRetryPolicy = modelRetryPolicy,
+    private readonly listening?: ListeningReader,
   ) {}
 
   // ===========================================
@@ -284,6 +287,15 @@ export class PiSessionFactory implements AgentSessionFactory, ChannelSessions {
               ? undefined
               : { id: sessionManager.getSessionId(), parentId },
           ),
+      // A private fork's send_message goes to its parent, never to a listening owner.
+      this.listening && parentId === undefined
+        ? speechCueExtension(
+            this.listening,
+            agent.ownerId,
+            agent.id,
+            routing.kind === "channel" ? routing.turn.channelId : undefined,
+          )
+        : undefined,
     );
     // Resource loading reloads settings, so enforce harness policy after it has completed. Pi's
     // retry stays off; each prompt allows it for one passing failure at a time (`ModelRequestRetry`).
@@ -392,6 +404,7 @@ export class PiSessionFactory implements AgentSessionFactory, ChannelSessions {
     settingsManager: SettingsManager,
     compactionExtension: ExtensionFactory,
     systemPrompt: string,
+    speechCues?: ExtensionFactory,
   ): Promise<DefaultResourceLoader> {
     const resourceLoader = new DefaultResourceLoader({
       cwd,
@@ -399,6 +412,9 @@ export class PiSessionFactory implements AgentSessionFactory, ChannelSessions {
       settingsManager,
       noExtensions: true,
       extensionFactories: [
+        ...(speechCues
+          ? [{ name: "speech-cues", factory: speechCues, hidden: true }]
+          : []),
         {
           name: "compaction-effort",
           factory: compactionExtension,

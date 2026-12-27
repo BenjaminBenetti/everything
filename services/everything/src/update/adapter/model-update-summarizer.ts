@@ -7,6 +7,7 @@ import {
 } from "../model/update-summary.js";
 import { updateSummaryPrompts } from "../prompt/update-summary-prompt.js";
 import { clampSummary, unwrapQuotes } from "../service/summary-text.js";
+import { visibleReply } from "../../readback/model/teammate-text.js";
 
 /** Make a standalone inference request through the existing owner-scoped provider adapter. */
 export class ModelUpdateSummarizer implements UpdateSummarizer {
@@ -28,6 +29,8 @@ export class ModelUpdateSummarizer implements UpdateSummarizer {
   ): Promise<string> {
     if (!update.inference) throw new Error("No summary model is configured");
     signal.throwIfAborted();
+    const text = visibleReply(update.text);
+    if (!text.trim()) throw new Error("No visible message to summarize");
     // Background summaries don't explicitly request the teammate's Fast mode.
     const { speed: _speed, ...selection } = update.inference;
     const { models, model } = await this.inference.create(
@@ -40,7 +43,11 @@ export class ModelUpdateSummarizer implements UpdateSummarizer {
       {
         systemPrompt: updateSummaryPrompts[update.kind],
         messages: [
-          { role: "user", content: update.text, timestamp: Date.now() },
+          {
+            role: "user",
+            content: text,
+            timestamp: Date.now(),
+          },
         ],
       },
       {
@@ -59,11 +66,13 @@ export class ModelUpdateSummarizer implements UpdateSummarizer {
     )
       throw new Error("Summary generation did not complete");
     const summary = clampSummary(
-      unwrapQuotes(
-        response.content
-          .filter((block) => block.type === "text")
-          .map((block) => block.text)
-          .join("\n"),
+      visibleReply(
+        unwrapQuotes(
+          response.content
+            .filter((block) => block.type === "text")
+            .map((block) => block.text)
+            .join("\n"),
+        ),
       ),
     );
     if (!summary) throw new Error("Summary generation returned no text");

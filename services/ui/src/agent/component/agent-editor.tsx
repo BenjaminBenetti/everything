@@ -15,6 +15,10 @@ import { TeammateAvatar } from "./teammate-avatar.js";
 import { randomTeammateAvatarId } from "../model/teammate-avatars.js";
 import { InferenceFields } from "./inference-fields.js";
 import {
+  VoiceDialog,
+  VoiceRow,
+} from "../../readback/component/voice-dialog.js";
+import {
   draftSelection,
   inferenceDraft,
   isChangedDraft,
@@ -40,6 +44,7 @@ export function AgentEditor({
   );
   const [avatarChoice, setAvatarChoice] = useState(avatarId);
   const [choosingAvatar, setChoosingAvatar] = useState(false);
+  const [voice, setVoice] = useState<"open" | "returned">();
   const [inference, setInference] = useState<InferenceDraft>(() =>
     inferenceDraft(agent?.inference),
   );
@@ -80,6 +85,7 @@ export function AgentEditor({
   });
   // The confirmation uses the saved name and latest message, independent of the profile draft.
   const [focusReset, setFocusReset] = useState(false);
+  const focusVoice = voice === "returned" && !focusReset;
   const resetting = useRef(false);
   const boundary = useMutation({
     mutationFn: async (id: string) => ({
@@ -132,6 +138,8 @@ export function AgentEditor({
     if (choosingAvatar) setChoosingAvatar(false);
     else onClose();
   }
+  if (agent && voice === "open")
+    return <VoiceDialog agent={agent} onClose={() => setVoice("returned")} />;
   if (agent && boundary.isSuccess) {
     return (
       <ConfirmationDialog
@@ -252,7 +260,7 @@ export function AgentEditor({
           <label className="field">
             Teammate name
             <input
-              autoFocus={!focusReset}
+              autoFocus={!focusReset && !voice}
               required
               maxLength={agentLimits.nameLength}
               placeholder="e.g. Research assistant"
@@ -278,9 +286,22 @@ export function AgentEditor({
             saved={agent?.inference ?? null}
             required={!agent}
             disabled={save.isPending}
+            initiallyOpen={focusVoice}
             onChange={setInference}
             onValidityChange={setValidInference}
-          />
+          >
+            {agent && (
+              <VoiceRow
+                agentId={agent.id}
+                onOpen={() => {
+                  setFocusReset(false);
+                  setVoice("open");
+                }}
+                focus={focusVoice}
+                disabled={save.isPending || checking}
+              />
+            )}
+          </InferenceFields>
           {save.isError && (
             <p className="form-error" role="alert">
               {save.error.message}

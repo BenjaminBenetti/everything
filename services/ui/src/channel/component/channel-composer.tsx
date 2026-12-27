@@ -2,6 +2,10 @@ import { useRef, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUp } from "lucide-react";
 import { Button } from "@everything/ui/button";
 import { InputSurface } from "@everything/ui/input-surface";
+import {
+  ChatReadback,
+  type ChatReadbackProps,
+} from "../../readback/component/chat-readback.js";
 import { messageTextMaxLength } from "@everything/conversation-contracts";
 import { useComposerSize } from "../../conversation/hook/use-composer-size.js";
 import { useEmojiAutocomplete } from "../../conversation/hook/use-emoji-autocomplete.js";
@@ -13,6 +17,7 @@ import {
 /** A text-only channel draft. Teammate-specific file uploads and dictation stay in direct chat. */
 export function ChannelComposer({
   name,
+  readback,
   disabled,
   blocked,
   sending,
@@ -21,6 +26,7 @@ export function ChannelComposer({
   onSend,
 }: {
   name: string;
+  readback: ChatReadbackProps;
   disabled: boolean;
   blocked: boolean;
   sending: boolean;
@@ -102,6 +108,7 @@ export function ChannelComposer({
             ? "↑↓ to choose · Enter or Tab to insert · Esc to dismiss"
             : "Enter to send · Shift+Enter for a new line"}
         </p>
+        <ChatReadback {...readback} />
         <Button type="submit" disabled={!ready} aria-label="Send message">
           <ArrowUp aria-hidden="true" />
           <span>{sending ? "Sending…" : "Send"}</span>
