@@ -21,6 +21,7 @@ import type { GrokSpeech } from "../interface/grok-speech.js";
 import type { ListeningOperations } from "../interface/listening.js";
 import type { ReadbackOperations } from "../interface/readback-operations.js";
 import type { ReadbackStore } from "../interface/readback-repository.js";
+import { planActions } from "../model/action-rewrite.js";
 import type { ReadbackAudio } from "../model/readback.js";
 import { prepareSpeech, speechParts } from "../model/speech-text.js";
 import { ReadbackParts } from "./readback-parts.js";
@@ -190,12 +191,13 @@ export class ReadbackService implements ReadbackOperations {
       };
 
       const plan = prepareSpeech(text);
+      let directActions = previous?.directActions ?? false;
       let rewrite = previous?.rewrite;
       const startRewrite =
         !previous && setting.rewriteActions === true && plan.actions.length > 0;
       if (
         (startRewrite && !playback) ||
-        (rewrite && setting.rewriteActions !== true)
+        ((directActions || rewrite) && setting.rewriteActions !== true)
       )
         throw new ReadbackChangedError();
       if (playback) await playback.verify(agentId);
@@ -203,27 +205,33 @@ export class ReadbackService implements ReadbackOperations {
       this.reserve([ownerId, request.messageId.toLowerCase(), request.part]);
       if (startRewrite && playback) {
         playback.claim();
-        rewrite = await this.rewriter.rewrite(
-          ownerId,
-          agentId,
-          plan.actions,
-          lifetime,
-          verify,
-        );
+        const actions = planActions(plan.actions);
+        directActions = actions?.direct.some(Boolean) ?? false;
+        if (actions?.pending.length)
+          rewrite = await this.rewriter.rewrite(
+            ownerId,
+            agentId,
+            actions.pending,
+            lifetime,
+            verify,
+          );
       }
 
       const beforeSpeech = async () => {
         await rewrite?.verify(lifetime);
         await verify();
       };
-      if (startRewrite || rewrite) await beforeSpeech();
+      // An empty result keeps the direct phrases even when no model words were accepted.
+      const results = rewrite?.actions ?? (directActions ? [] : undefined);
+      if (startRewrite || results) await beforeSpeech();
       let parts: string[];
       try {
-        parts = speechParts(plan, rewrite?.actions);
+        parts = speechParts(plan, results);
       } catch (error) {
         // Inserting words can activate a stack of otherwise empty styles too large for one part.
-        if (previous || !rewrite || !(error instanceof ReadbackTextError))
+        if (previous || !results || !(error instanceof ReadbackTextError))
           throw error;
+        directActions = false;
         rewrite = undefined;
         parts = speechParts(plan);
       }
@@ -243,7 +251,7 @@ export class ReadbackService implements ReadbackOperations {
         this.parts.keep(
           ownerId,
           request,
-          { agentId, fingerprint, rewrite },
+          { agentId, fingerprint, directActions, rewrite },
           playback?.signal,
         );
       return { audio, parts: parts.length };

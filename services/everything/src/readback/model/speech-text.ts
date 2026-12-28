@@ -6,7 +6,7 @@ import {
   type SpeechCue,
 } from "@everything/conversation-contracts/readback";
 import { ReadbackTextError } from "../error/readback-errors.js";
-import { validRewrites, type ActionRewrites } from "./action-rewrite.js";
+import { spokenActions, type ActionRewrites } from "./action-rewrite.js";
 import { parseMarkdown } from "./teammate-text.js";
 
 /** A spoken Unicode code point or one indivisible, source-verified directive. */
@@ -280,7 +280,8 @@ export function prepareSpeech(source: string): PreparedSpeech {
 /** Insert validated words at their original gaps. Existing punctuation takes priority. */
 function reading(plan: PreparedSpeech, rewrites?: ActionRewrites): Unit[] {
   const { units, positions } = plan;
-  if (!validRewrites(plan.actions, rewrites)) return audible(units);
+  const phrases = spokenActions(plan.actions, rewrites);
+  if (!phrases) return audible(units);
   // Paired styles wrap words, while inline cues supply their own break.
   const neighbor = (unit: Unit) =>
     typeof unit === "string" ? unit !== " " : unit.kind === "inline";
@@ -289,7 +290,7 @@ function reading(plan: PreparedSpeech, rewrites?: ActionRewrites): Unit[] {
   const result: Unit[] = [];
   let start = 0;
   for (const [index, position] of positions.entries()) {
-    const text = rewrites[index];
+    const text = phrases[index];
     if (!text) continue;
     while (start < position) result.push(units[start++]!);
     const previous = result.at(-2);
@@ -300,7 +301,7 @@ function reading(plan: PreparedSpeech, rewrites?: ActionRewrites): Unit[] {
     )
       result.pop();
     const limit =
-      positions.find((_, i) => i > index && rewrites[i]) ?? units.length;
+      positions.find((_, i) => i > index && phrases[i]) ?? units.length;
     let next = position;
     while (next < limit && !neighbor(units[next]!)) next++;
     const following = units[next];

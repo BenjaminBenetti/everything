@@ -10,6 +10,110 @@ const missing = { code: "READBACK_MISSING" };
 const invalidPart = { code: "READBACK_TEXT" };
 const duplicate = { code: "READBACK_LIMIT" };
 
+test("prepared first-person actions play in place without looking up a model", async (t) => {
+  const f = actionFixture(t);
+  await f.listen();
+  const examples = [
+    ["*I wave* Ready?", "I wave. Ready?"],
+    ["*I nod.*", "I nod."],
+    ["I think *I'm smiling* you know.", "I think — I'm smiling — you know."],
+    ["*I’m ready* *I’ll go!*", "I’m ready. I’ll go!"],
+    [
+      "<soft>*[laugh] 👋 **I** [wave](https://private.test) `CODE` <span hidden>SECRET</span>.*</soft>, [pause] hello.",
+      "<soft>I wave</soft>, [pause] hello.",
+    ],
+  ] as const;
+  for (const [index, [source, spoken]] of examples.entries()) {
+    f.log.text = source;
+    const result = await f.play({ ...f.request, messageId: String(index) });
+    assert.equal(result?.parts, 1);
+    assert.equal(f.spoken.at(-1)?.text, spoken);
+    assert.equal(f.log.text, source);
+  }
+  assert.deepEqual(f.lookups, []);
+  assert.deepEqual(f.model.selections, []);
+  assert.deepEqual(f.model.calls, []);
+});
+
+test("only unresolved actions go to the model and each result keeps its original position", async (t) => {
+  const f = actionFixture(t);
+  f.log.text =
+    "*I wave* *grins* That's *really* nice. *I've finished.* [pause] *nods* *I’d agree.*";
+  f.model.answer.content = [
+    { type: "text", text: '{"actions":["I grin.",null,"I nod."]}' },
+  ];
+  await f.listen();
+  await f.play();
+  assert.equal(f.model.calls.length, 1);
+  assert.deepEqual(
+    JSON.parse(String(f.model.calls[0]![1].messages[0]!.content)),
+    {
+      actions: ["grins", "really", "nods"],
+    },
+  );
+  assert.equal(
+    f.spoken[0]?.text,
+    "I wave. I grin. That's nice. I've finished. [pause] I nod. I’d agree.",
+  );
+});
+
+test("omitted, echoed or unsafe model results leave only first-person actions and dialogue", async (t) => {
+  const f = actionFixture(t);
+  await f.listen();
+  f.log.text = "*grins* *I wave* Ready? *nods*";
+  for (const [index, actions] of [
+    [null, null],
+    ["I grin.", "nods."],
+    ["I grin.", "I nod [laugh]."],
+    ["I grin."],
+  ].entries()) {
+    f.model.answer.content = [
+      { type: "text", text: JSON.stringify({ actions }) },
+    ];
+    await f.play({ ...f.request, messageId: String(index) });
+    assert.equal(f.spoken[index]?.text, "I wave. Ready?");
+  }
+  assert.equal(f.model.calls.length, 4);
+});
+
+test("ambiguous prefixes and unsafe spans cannot be read directly", async (t) => {
+  const f = actionFixture(t);
+  await f.listen();
+  const actions = [
+    "I",
+    "In",
+    "Iris",
+    "Iris waves",
+    "I'm",
+    "I …",
+    "really",
+    "waves",
+    "I wave. Say more.",
+  ];
+  f.log.text = actions.map((item) => "*" + item + "*").join(" ");
+  f.model.answer.content = [{ type: "text", text: "invalid" }];
+  assert.equal(await f.play(), null);
+  assert.equal(f.model.calls.length, 1);
+  assert.deepEqual(
+    JSON.parse(String(f.model.calls[0]![1].messages[0]!.content)),
+    { actions },
+  );
+  assert.deepEqual(f.spoken, []);
+});
+
+test("first-person playback still requires the matching listener and rechecks the published sender", async (t) => {
+  const f = actionFixture(t);
+  f.log.text = "*I nod.*";
+  await assert.rejects(f.play(f.post), changed);
+  await f.listen(f.room);
+  f.log.catalog = async () => {
+    f.log.sender = f.direct;
+  };
+  await assert.rejects(f.play(f.post), missing);
+  assert.deepEqual(f.lookups, []);
+  assert.deepEqual(f.spoken, []);
+});
+
 test("one bounded standalone request receives just the speaker's prepared actions and replaces only their slots", async (t) => {
   const f = actionFixture(t);
   const source =
@@ -126,6 +230,9 @@ test("settings, preview, silent spans, ordinary Markdown and legacy voices never
     "Hi *👋* there",
     "*" + "x".repeat(241) + "* OK",
     "*nods* ".repeat(13) + "OK",
+    "*I " + "x".repeat(239) + "* Long action.",
+    "*I nod* ".repeat(12) + "*waves* Too many.",
+    ("*I " + "x".repeat(210) + "* ").repeat(5) + "Long batch.",
   ].entries()) {
     f.log.text = text;
     const result = await f.play({ ...f.request, messageId: String(index) });
@@ -139,6 +246,9 @@ test("settings, preview, silent spans, ordinary Markdown and legacy voices never
       "Hi there",
       "OK",
       "OK",
+      "Long action.",
+      "Too many.",
+      "Long batch.",
     ],
   );
   await f.service.save(f.ownerId, f.direct, f.dm.revision, {
@@ -150,7 +260,7 @@ test("settings, preview, silent spans, ordinary Markdown and legacy voices never
   assert.notEqual(saved.revision, f.dm.revision);
   const target = { agentId: f.direct, revision: saved.revision };
   await f.listen(target);
-  f.log.text = "*waves* Hello.";
+  f.log.text = "*I nod.* *waves* Hello.";
   await f.play({ ...f.request, revision: saved.revision });
   assert.equal(f.spoken.at(-1)?.text, "Hello.");
   for (const skipActions of [true, false]) {
@@ -163,7 +273,7 @@ test("settings, preview, silent spans, ordinary Markdown and legacy voices never
       (await f.service.settings(f.ownerId))[0]?.rewriteActions,
       false,
     );
-    f.log.text = "*waves*";
+    f.log.text = "*I nod.* *waves*";
     assert.equal(
       await f.play({
         ...f.request,
@@ -224,6 +334,7 @@ test("a successful action-only reply speaks once, and missing, unsupported or fa
   };
   await f.play({ ...f.request, messageId: "unsupported" });
   f.model.select = async () => {};
+  f.log.text = "*I nod.* *waves* Still here.";
   f.model.finish = async () => {
     throw new Error("PRIVATE failure");
   };
@@ -232,7 +343,7 @@ test("a successful action-only reply speaks once, and missing, unsupported or fa
   assert.equal(f.model.calls.length, 2);
   assert.deepEqual(
     f.spoken.map((v) => v.text),
-    ["I wave.", "Still here.", "Still here."],
+    ["I wave.", "Still here.", "I nod. Still here."],
   );
 });
 
@@ -337,7 +448,11 @@ test("only consecutive parts can consume one rewrite or omission, even after the
   const f = actionFixture(t);
   await f.listen();
   f.log.text =
-    "<soft>" + "字".repeat(1050) + "。 " + "言".repeat(700) + " *waves*</soft>";
+    "<soft>" +
+    "字".repeat(1050) +
+    "。 " +
+    "言".repeat(700) +
+    "。 *I nod.* OK *waves*</soft>";
   for (const part of [-1, 1, 2, 1.5, 48, Number.NaN])
     await assert.rejects(f.play({ ...f.request, part }), invalidPart);
   assert.equal(f.model.calls.length, 0);
@@ -350,6 +465,10 @@ test("only consecutive parts can consume one rewrite or omission, even after the
     ];
     const first = await f.play(request);
     assert.equal(first?.parts, 2);
+    assert.equal(
+      f.spoken.at(-1)?.text,
+      "<soft>" + "字".repeat(1050) + "。</soft>",
+    );
     t.mock.timers.tick(3000);
     await assert.rejects(f.play(request), duplicate);
     await assert.rejects(f.play({ ...request, part: 2 }), invalidPart);
@@ -361,7 +480,11 @@ test("only consecutive parts can consume one rewrite or omission, even after the
     assert.equal((await f.play(next))?.parts, 2);
     assert.equal(
       f.spoken.at(-1)?.text,
-      "<soft>" + "言".repeat(700) + (success ? " — I wave." : "") + "</soft>",
+      "<soft>" +
+        "言".repeat(700) +
+        "。 I nod. OK" +
+        (success ? " — I wave." : "") +
+        "</soft>",
     );
     await assert.rejects(f.play(next), invalidPart);
     await assert.rejects(f.play(request), duplicate);
@@ -375,7 +498,10 @@ test("an action that cannot fit its surrounding styles falls back to dialogue fo
   await f.listen();
   const dialogue = "a".repeat(1800);
   f.log.text =
-    "<soft>".repeat(120) + "*waves*" + "</soft>".repeat(120) + dialogue;
+    "<soft>".repeat(120) +
+    "*I nod.* *waves*" +
+    "</soft>".repeat(120) +
+    dialogue;
   assert.equal((await f.play())?.parts, 2);
   f.saved.delete(f.direct);
   assert.equal((await f.play({ ...f.request, part: 1 }))?.parts, 2);
@@ -396,7 +522,7 @@ test("changed text, sender, model, voice, reservation or expiry invalidates the 
   ]) {
     const f = actionFixture(t);
     const id = await f.listen(f.room);
-    f.log.text = "*waves* " + "a".repeat(1800);
+    f.log.text = "*I nod.* *waves* " + "a".repeat(1800);
     assert.equal((await f.play(f.post))?.parts, 2);
     if (reason === "text") f.log.text = "b".repeat(1800);
     if (reason === "sender") f.log.sender = f.direct;
@@ -470,6 +596,7 @@ test("a late model or credential lookup cannot spend after a change, reset, mute
 test("cancellation reaches a running model and a drain waits for non-cancellable work", async (t) => {
   for (const phase of ["lookup", "select", "finish"] as const) {
     const f = actionFixture(t);
+    f.log.text = "*I wave* Hello. *nods*";
     await f.listen();
     const browser = new AbortController();
     const started = barrier();
@@ -501,6 +628,7 @@ test("cancellation reaches a running model and a drain waits for non-cancellable
 test("the deadline covers reading the saved model, resolving it and completing it, without retry", async (t) => {
   for (const phase of ["lookup", "select", "finish"] as const) {
     const f = actionFixture(t, 5);
+    f.log.text = "*I wave* Hello. *nods*";
     await f.listen();
     const slow = async () => {
       await delay(35);
@@ -508,7 +636,7 @@ test("the deadline covers reading the saved model, resolving it and completing i
     if (phase === "lookup") f.log.lookup = slow;
     else f.model[phase] = slow;
     await f.play();
-    assert.equal(f.spoken[0]?.text, "Hello.");
+    assert.equal(f.spoken[0]?.text, "I wave. Hello.");
     await f.service.drain();
     assert.equal(f.model.calls.length, phase === "finish" ? 1 : 0);
     if (phase === "finish")

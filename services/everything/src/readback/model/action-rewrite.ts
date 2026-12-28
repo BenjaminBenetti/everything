@@ -41,18 +41,14 @@ function retainsWording(source: string, text: string): boolean {
   return false;
 }
 
-/** Permit one short utterance, without markup, links, controls, emoji or a second sentence. */
-function utterance(text: unknown, source: string): text is string | null {
-  if (text === null) return true;
+/** Permit one utterance, without markup, links, controls, emoji or a second sentence. */
+function plainUtterance(text: string): boolean {
   return (
-    typeof text === "string" &&
-    text.length <= source.length + 32 &&
     text === text.trim() &&
     /^\p{L}[\p{L}\p{M}\p{N} '\u2019\u200c\u200d,،、，–—-]*[.!?…。！？؟।]?$/u.test(
       text,
     ) &&
-    !/[\u20e3\ufe0f]/u.test(text) &&
-    retainsWording(source, text)
+    !/[\u20e3\ufe0f]/u.test(text)
   );
 }
 
@@ -64,7 +60,14 @@ export function validRewrites(
   return (
     Array.isArray(actions) &&
     actions.length === source.length &&
-    actions.every((item, index) => utterance(item, source[index]!))
+    actions.every(
+      (item, index) =>
+        item === null ||
+        (typeof item === "string" &&
+          item.length <= source[index]!.length + 32 &&
+          plainUtterance(item) &&
+          retainsWording(source[index]!, item)),
+    )
   );
 }
 
@@ -85,4 +88,30 @@ export function decodeRewrites(
     // A parse error can contain a private excerpt.
   }
   return;
+}
+
+/** Bound the whole prepared batch before setting aside clear English first-person phrases. */
+export function planActions(source: readonly string[]) {
+  if (!canRewrite(source)) return;
+  const pending: string[] = [];
+  const direct = source.map((text) => {
+    if (/^I(?:['’](?:m|d|ll|ve))? \p{L}/u.test(text) && plainUtterance(text))
+      return /[\p{L}\p{M}\p{N}]$/u.test(text) ? text + "." : text;
+    pending.push(text);
+    return null;
+  });
+  return { pending, direct };
+}
+
+/** Undefined skips all actions. Otherwise only the unresolved gaps consume model results, including nulls. */
+export function spokenActions(
+  source: readonly string[],
+  rewrites?: ActionRewrites,
+): ActionRewrites | undefined {
+  if (!rewrites) return;
+  const plan = planActions(source);
+  if (!plan) return;
+  if (!validRewrites(plan.pending, rewrites)) return plan.direct;
+  let index = 0;
+  return plan.direct.map((text) => text ?? rewrites[index++] ?? null);
 }
