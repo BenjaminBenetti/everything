@@ -10,9 +10,11 @@ import type {
   ReadbackProvider,
   ReadbackSetting,
   ReadbackVoice,
+  VoiceSelection,
 } from "@everything/conversation-contracts/readback";
 import type { ProviderConnection } from "@everything/provider-contracts";
 import { isActiveProvider } from "@everything/provider-contracts/inference";
+import { HttpRequestError } from "../../http/model/http-request-error.js";
 import { ProviderDialog } from "../../provider/component/provider-dialog.js";
 import { useProviders } from "../../provider/component/provider-connections-context.js";
 import { useSession } from "../../session/component/session-provider.js";
@@ -141,7 +143,7 @@ function VoiceForm({
   const [voiceId, setVoiceId] = useState(initial?.voiceId ?? "");
   const optedIn = initial?.rewriteActions === true;
   const [rewriteActions, setRewriteActions] = useState(optedIn);
-  const [previewed, setPreviewed] = useState(false);
+  const [sample, setSample] = useState<VoiceSelection | null>(null);
   const [connecting, setConnecting] = useState(false);
   const { client, player } = useReadback();
   const playback = usePlayback();
@@ -160,14 +162,23 @@ function VoiceForm({
   });
   const selected = voices.data?.find((item) => item.id === voiceId);
   const previewing = playback.mode === "preview";
-  const same =
-    initial && initial.voiceId === voiceId && initial.provider === provider;
+  const previewed =
+    sample?.provider === provider && sample?.voiceId === voiceId;
+  const sameConnection = !!initial && initial.provider === provider;
+  const same = sameConnection && initial.voiceId === voiceId;
   const changed = initial?.revision !== saved?.revision;
   const save = useMutation({
     networkMode: "always",
     retry: false,
     mutationFn: (voice: ReadbackVoice | null) =>
       client.save(agent.id, initial?.revision ?? null, voice),
+    onError: (error) => {
+      if (
+        error instanceof HttpRequestError &&
+        error.code === "READBACK_PREVIEW_REQUIRED"
+      )
+        setSample(null);
+    },
     onSuccess: async () => {
       await cache.invalidateQueries({
         queryKey: ["readback", profile?.subject, "settings"],
@@ -179,7 +190,7 @@ function VoiceForm({
   useLayoutEffect(() => {
     if (!connected || changed) {
       player.stop();
-      setPreviewed(false);
+      setSample(null);
     }
   }, [player, connected, changed]);
 
@@ -188,7 +199,7 @@ function VoiceForm({
     player.stop();
     setProvider(next);
     setVoiceId(voice);
-    setPreviewed(false);
+    setSample(null);
     save.reset();
   }
 
@@ -199,11 +210,9 @@ function VoiceForm({
     }
     if (!connected || !provider || !selected) return;
     save.reset();
-    setPreviewed(false);
-    player.play({
-      request: { provider, voiceId },
-      onPreview: () => setPreviewed(true),
-    });
+    setSample(null);
+    const request = { provider, voiceId };
+    player.play({ request, onPreview: () => setSample(request) });
   }
 
   /** Dialog changes never submit the surrounding teammate profile. */
@@ -220,7 +229,10 @@ function VoiceForm({
     !changed &&
     (same
       ? rewriteActions !== optedIn
-      : connected && !!selected && !voices.isError && previewed);
+      : connected &&
+        !!selected &&
+        !voices.isError &&
+        (sameConnection || previewed));
   const connections =
     provider && !connected ? [provider, ...available] : available;
   const problem = save.error ? readbackNotice(save.error) : playback.notice;
@@ -390,7 +402,11 @@ function VoiceForm({
                   <small role="status">
                     {previewed
                       ? "Preview ready. Save this voice to use it in chat."
-                      : "Preview a short sample before saving a new voice."}
+                      : sameConnection
+                        ? "Preview is optional on your saved connection."
+                        : initial
+                          ? "Preview this voice before changing connections."
+                          : "Preview this voice before saving it."}
                   </small>
                 )
               )}

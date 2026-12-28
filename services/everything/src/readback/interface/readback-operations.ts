@@ -20,6 +20,7 @@ export interface ReadbackOperations {
     agentId: string,
     revision: string | null,
     voice: ReadbackVoice | null,
+    signal: AbortSignal,
   ): Promise<void>;
   voices(
     ownerId: string,

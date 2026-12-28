@@ -128,7 +128,7 @@ test("@phone a hold fits above the speaker at 320px and the next tap still toggl
   expect(channels.state.sends).toBe(0);
 });
 
-test("@desktop @phone live and paused gain changes keep one reply and reload restores only volume", async ({
+test("@desktop @phone live and paused gain changes keep one reply and reload restores volume and listening without replay", async ({
   page,
   context,
   isMobile,
@@ -191,11 +191,16 @@ test("@desktop @phone live and paused gain changes keep one reply and reload res
 
   await page.reload();
   await expect(button).toBeEnabled();
-  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".readback-status")).toContainText(
+    /Reading new replies|Tap to resume/,
+  );
   await open();
   await expect(slider).toHaveValue("50");
-  expect(await gains()).toEqual([]);
-  expect(state.reservations).toHaveLength(1);
+  expect(await gains()).toEqual([0.5]);
+  expect(state.reservations).toHaveLength(2);
+  expect(state.active).toBe(state.reservations[1]!.id);
+  expect(state.active).not.toBe(active);
   expect(state.played).toHaveLength(1);
   expect(state.external).toEqual([]);
 });

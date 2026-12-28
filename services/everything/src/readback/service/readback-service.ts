@@ -15,6 +15,7 @@ import {
   ReadbackMissingError,
   ReadbackTextError,
   SpeechUnavailableError,
+  VoiceUnavailableError,
 } from "../error/readback-errors.js";
 import type { ActionRewriter } from "../interface/action-rewriter.js";
 import type { GrokSpeech } from "../interface/grok-speech.js";
@@ -22,7 +23,7 @@ import type { ListeningOperations } from "../interface/listening.js";
 import type { ReadbackOperations } from "../interface/readback-operations.js";
 import type { ReadbackStore } from "../interface/readback-repository.js";
 import { planActions } from "../model/action-rewrite.js";
-import type { ReadbackAudio } from "../model/readback.js";
+import type { ReadbackAudio, StoredReadback } from "../model/readback.js";
 import { prepareSpeech, speechParts } from "../model/speech-text.js";
 import { ReadbackParts } from "./readback-parts.js";
 
@@ -77,36 +78,58 @@ export class ReadbackService implements ReadbackOperations {
     );
   }
 
-  /** Only changing the voice or connection requires a new preview. */
+  /** Reject stale edits before listing voices. The store checks the revision again under lock. */
   async save(
     ownerId: string,
     agentId: string,
     revision: string | null,
     voice: ReadbackVoice | null,
+    signal: AbortSignal = new AbortController().signal,
   ): Promise<void> {
     if (voice) {
       const saved = await this.store.getById({ ownerId }, agentId);
-      const preview = this.previews.get(ownerId);
-      const name =
-        saved?.provider === voice.provider && saved.voiceId === voice.voiceId
-          ? saved.voiceName
-          : preview &&
-              preview.expires > Date.now() &&
-              preview.provider === voice.provider &&
-              preview.voiceId === voice.voiceId
-            ? preview.voiceName
-            : undefined;
-      if (!name) throw new PreviewRequiredError();
+      if ((saved?.revision ?? null) !== revision)
+        throw new ReadbackChangedError();
+      const voiceName = await this.voiceName(ownerId, saved, voice, signal);
+      if (signal.aborted) throw new SpeechUnavailableError();
       await this.store.set({ ownerId }, agentId, revision, {
         ...voice,
-        voiceName: name,
+        voiceName,
       });
-    } else await this.store.set({ ownerId }, agentId, revision, null);
+    } else {
+      await this.store.set({ ownerId }, agentId, revision, null);
+      this.previews.delete(ownerId);
+    }
     this.listening.voiceChanged(ownerId, agentId);
     this.parts.changed(ownerId, agentId);
   }
 
-  /** Read only the catalog explicitly chosen in the editor. */
+  /** First use and a change of billing connection require an exact, recent sample. */
+  private async voiceName(
+    ownerId: string,
+    saved: StoredReadback | undefined,
+    voice: VoiceSelection,
+    signal: AbortSignal,
+  ): Promise<string> {
+    if (saved?.provider !== voice.provider) {
+      const preview = this.previews.get(ownerId);
+      if (
+        !preview ||
+        preview.expires <= Date.now() ||
+        preview.provider !== voice.provider ||
+        preview.voiceId !== voice.voiceId
+      )
+        throw new PreviewRequiredError();
+      return preview.voiceName;
+    }
+    if (saved.voiceId === voice.voiceId) return saved.voiceName;
+    const catalog = await this.voices(ownerId, saved.provider, signal);
+    const selected = catalog.find((item) => item.id === voice.voiceId);
+    if (!selected) throw new VoiceUnavailableError();
+    return selected.name;
+  }
+
+  /** Browsing and replacing a voice share the same limit and cancellation path. */
   async voices(
     ownerId: string,
     provider: ReadbackProvider,
