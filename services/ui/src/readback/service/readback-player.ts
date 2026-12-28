@@ -46,6 +46,7 @@ interface Session {
   readonly output: AudioOutput;
   readonly queue: PlaybackItem[];
   active: AbortController | null;
+  confirm: (() => void) | undefined;
 }
 
 /** Own one audio device and a serial, bounded queue. Each new gesture invalidates stale async work. */
@@ -76,16 +77,17 @@ export class ReadbackPlayer {
     };
   };
 
-  /** Unlock on the gesture itself, before the baseline poll or a speech request. */
+  /** Open audio immediately on a gesture. Confirm opt-in once both the lease and audio are ready. */
   listen(
     target: ListeningTarget,
     baseline: (signal: AbortSignal) => Promise<void>,
+    confirm?: () => void,
   ): void {
     this.start(
       "automatic",
       [],
       "agentId" in target ? target.agentId : undefined,
-      { target, baseline },
+      { target, baseline, confirm },
     );
   }
 
@@ -220,6 +222,7 @@ export class ReadbackPlayer {
     listening?: {
       target: ListeningTarget;
       baseline(signal: AbortSignal): Promise<void>;
+      confirm: (() => void) | undefined;
     },
   ): void {
     this.stop();
@@ -249,6 +252,7 @@ export class ReadbackPlayer {
         queue,
         lifetime,
         active: null,
+        confirm: listening?.confirm,
       };
       this.session = session;
       this.update({ mode, phase: "loading", current: queue[0] ?? null });
@@ -295,15 +299,18 @@ export class ReadbackPlayer {
       this.state.phase !== "idle"
     )
       return;
-    if (!session.queue.length) {
-      if (this.state.mode !== "automatic") this.stop();
-      return;
-    }
+    if (!session.queue.length && this.state.mode !== "automatic")
+      return this.stop();
     if (!session.output.running) {
       this.update({ phase: "blocked" });
       return;
     }
-    const item = session.queue.shift()!;
+    // A blocked start reaches here only after a successful Tap to resume.
+    const confirm = session.confirm;
+    session.confirm = undefined;
+    confirm?.();
+    const item = session.queue.shift();
+    if (!item) return;
     const job = new AbortController();
     session.active = job;
     this.update({

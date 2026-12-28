@@ -123,6 +123,7 @@ export async function readbackController(
         request.params.agentId,
         request.body.revision,
         request.body.voice,
+        disconnect(reply),
       );
       return reply.code(204).send();
     },

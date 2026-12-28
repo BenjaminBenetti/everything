@@ -18,7 +18,7 @@ export class ReadbackChangedError extends ApplicationError {
   }
 }
 
-/** Only a recent successful preview can authorize a new voice. */
+/** Only a recent successful preview can authorize a new billing connection. */
 export class PreviewRequiredError extends ApplicationError {
   constructor() {
     super(
@@ -35,7 +35,7 @@ export class VoiceUnavailableError extends ApplicationError {
     super(
       422,
       "READBACK_VOICE_UNAVAILABLE",
-      "Check the voice list and preview an available voice.",
+      "Choose an available voice from the voice list.",
     );
   }
 }

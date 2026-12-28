@@ -125,6 +125,9 @@ export function ReadbackToggle({
     : "Read new replies aloud with Grok";
   const help =
     (level === 0 ? "Sound is muted. " : "") +
+    (hint
+      ? ""
+      : "This browser remembers your choice for this chat. Playback may use your plan or incur API charges. ") +
     "Right-click, long-press or press Shift+F10 to adjust volume.";
   const muted = listening && level === 0;
   return (

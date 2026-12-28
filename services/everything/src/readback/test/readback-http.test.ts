@@ -280,6 +280,7 @@ async function fixture(context: TestContext, rejectSpeech = false) {
   };
   return {
     app,
+    readback,
     listening,
     model: model.state,
     lookups,
@@ -529,6 +530,7 @@ test("a preview is explicit, owner-specific and pinned to one connection, settin
   assert.deepEqual((await app.inject(get)).json(), { settings: [] });
   for (const old of [
     voice,
+    { ...choice, voiceName: "Untrusted" },
     { ...voice, skipActions: true },
     { ...voice, skipActions: false },
     { ...choice, skipActions: false },
@@ -617,9 +619,134 @@ test("a preview is explicit, owner-specific and pinned to one connection, settin
     204,
   );
   assert.deepEqual((await app.inject(get)).json(), { settings: [] });
+  assert.equal(
+    (await app.inject(save)).json().code,
+    "READBACK_PREVIEW_REQUIRED",
+  );
   assert.deepEqual(accesses, ["grok", "grok"]);
   assert.equal(posts.length, 1);
   assert.deepEqual(lookups, []);
+});
+
+test("replace a voice repeatedly from the owner's current catalog without synthesis or model access", async (context) => {
+  const { app, save, settings, accesses, posts, lookups, onList, readback } =
+    await fixture(context);
+  const original = {
+    ...choice,
+    id: agentId,
+    ownerId: "owner",
+    voiceName: "Old name",
+    revision: randomUUID(),
+    createdAt,
+    rewriteActions: true,
+  };
+  settings.set(agentId, original);
+  const change = (voiceId: string) => ({
+    ...save,
+    payload: {
+      revision: settings.get(agentId)!.revision,
+      voice: { ...choice, voiceId, rewriteActions: true },
+    },
+  });
+  const first = change("two");
+  assert.equal(
+    (
+      await app.inject({
+        ...first,
+        headers: { ...headers, cookie: "__Host-everything-session=other" },
+      })
+    ).json().code,
+    "READBACK_CHANGED",
+  );
+  assert.deepEqual(accesses, []);
+  assert.equal(
+    (await app.inject(change("unknown"))).json().code,
+    "READBACK_VOICE_UNAVAILABLE",
+  );
+  assert.equal(settings.get(agentId), original);
+  for (const [voiceId, voiceName] of [
+    ["two", "Two"],
+    [voice.voiceId, "One"],
+  ] as const) {
+    const request = change(voiceId);
+    assert.equal((await app.inject(request)).statusCode, 204);
+    const saved = settings.get(agentId)!;
+    assert.notEqual(saved.revision, request.payload.revision);
+    assert.deepEqual(saved, {
+      ...original,
+      voiceId,
+      voiceName,
+      revision: saved.revision,
+    });
+  }
+  assert.equal((await app.inject(first)).json().code, "READBACK_CHANGED");
+  assert.deepEqual(accesses, ["grok", "grok", "grok"]);
+
+  // Cancellation, catalog failure and a competing edit during discovery all prevent the write.
+  const { revision, voice: next } = change("two").payload;
+  const browser = new AbortController();
+  onList(() => browser.abort());
+  await assert.rejects(
+    readback.save("owner", agentId, revision, next, browser.signal),
+    { code: "READBACK_UNAVAILABLE" },
+  );
+  onList(() => {
+    throw new Error("Catalog offline");
+  });
+  assert.equal(
+    (await app.inject(change("two"))).json().code,
+    "READBACK_UNAVAILABLE",
+  );
+  assert.equal(settings.get(agentId)?.revision, revision);
+  const competing = { ...original, revision: randomUUID() };
+  onList(() => settings.set(agentId, competing));
+  assert.equal(
+    (await app.inject(change("two"))).json().code,
+    "READBACK_CHANGED",
+  );
+  assert.equal(settings.get(agentId), competing);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(lookups, []);
+});
+
+test("switching a saved voice to the separately billed connection requires its exact preview", async (context) => {
+  const { app, save, preview, settings, posts, accesses } =
+    await fixture(context);
+  assert.equal((await app.inject(preview)).statusCode, 200);
+  assert.equal((await app.inject(save)).statusCode, 204);
+  const revision = settings.get(agentId)!.revision;
+  const api = { ...voice, provider: "xai" };
+  const switchTo = (voiceId: string) =>
+    app.inject({
+      ...save,
+      payload: { revision, voice: { ...choice, ...api, voiceId } },
+    });
+  assert.equal(
+    (await switchTo(api.voiceId)).json().code,
+    "READBACK_PREVIEW_REQUIRED",
+  );
+  assert.equal(
+    (await app.inject({ ...preview, payload: api })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await switchTo("two")).json().code,
+    "READBACK_PREVIEW_REQUIRED",
+  );
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  context.mock.timers.tick(10 * 60_000);
+  assert.equal(
+    (await switchTo(api.voiceId)).json().code,
+    "READBACK_PREVIEW_REQUIRED",
+  );
+  assert.equal(
+    (await app.inject({ ...preview, payload: api })).statusCode,
+    200,
+  );
+  assert.equal((await switchTo(api.voiceId)).statusCode, 204);
+  assert.equal(settings.get(agentId)?.provider, "xai");
+  assert.deepEqual(accesses, ["grok", "xai", "xai"]);
+  assert.equal(posts.length, 3);
 });
 
 test("only an active opted-in publication can rewrite, with no generated text or model error in the response", async (context) => {

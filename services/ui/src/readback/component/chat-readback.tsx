@@ -13,6 +13,16 @@ import type { ReadbackSetting } from "@everything/conversation-contracts/readbac
 import { isActiveProvider } from "@everything/provider-contracts/inference";
 import { useAgents } from "../../agent/component/agent-directory-provider.js";
 import { useProviders } from "../../provider/component/provider-connections-context.js";
+import { useSession } from "../../session/component/session-provider.js";
+import {
+  listeningFingerprint,
+  listeningKey,
+  listeningPreferences,
+} from "../adapter/listening-preferences.js";
+import {
+  listeningConfiguration,
+  type ReadbackScope,
+} from "../model/listening-configuration.js";
 import { readbackConnections } from "../model/readback-notice.js";
 import { ReplyTracker, type Reply } from "../model/reply-tracker.js";
 import { ReadbackToggle } from "./readback-toggle.js";
@@ -23,13 +33,19 @@ import {
 } from "./readback-provider.js";
 
 type Page = readonly (ChatMessage | ChannelMessage)[];
-type Scope =
-  | { agentId: string }
-  | { channelId: string; revision: string; memberIds: readonly string[] };
+
+/** A hidden or interrupted visit needs a new gesture or a return to the chat. */
+function canRestore(): boolean {
+  return (
+    !document.hidden &&
+    navigator.onLine &&
+    !document.querySelector('[role="dialog"], [role="alertdialog"]')
+  );
+}
 
 /** Only the latest page and a fresh read can establish a listening baseline. */
 export interface ChatReadbackProps {
-  scope: Scope;
+  scope: ReadbackScope;
   page: Page | undefined;
   refresh: () => Promise<Page | undefined>;
 }
@@ -37,11 +53,15 @@ export interface ChatReadbackProps {
 /** Keep the settings and baseline captured at opt-in independent of the paginated chat log. */
 export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
   const { player } = useReadback();
+  const { profile } = useSession();
+  const key = profile?.subject && listeningKey(profile.subject, scope);
   const playback = usePlayback();
   const settings = useReadbackSettings();
   const providers = useProviders();
-  const active = new Set(
-    providers.data?.filter(isActiveProvider).map((item) => item.provider),
+  const active = new Map(
+    providers.data
+      ?.filter(isActiveProvider)
+      .map((item) => [item.provider, item]),
   );
   const agents = useAgents();
   const direct = "agentId" in scope ? scope.agentId : undefined;
@@ -52,17 +72,19 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
       .map((setting) => [setting.agentId, setting]),
   );
   const team = new Map(agents.data?.map((agent) => [agent.id, agent]));
+  const configuration = listeningConfiguration(scope, voices, active, team);
   const [notice, setNotice] = useState("");
   const [starting, setStarting] = useState(false);
   const speaker = useRef<HTMLButtonElement>(null);
   const { mode, phase, current, queued } = playback;
   const listening = mode === "automatic";
   const tracker = useRef<ReplyTracker | null>(null);
-  const pinned = useRef<Map<string, ReadbackSetting> | null>(null);
-  const roster = members.join(",");
-  const channelRevision = "channelId" in scope ? scope.revision : undefined;
-  const usable = (voice: ReadbackSetting) =>
-    active.has(voice.provider) && !providers.isError && !settings.isError;
+  const pinned = useRef<string | null>(null);
+  const unavailable = Array.from(voices.values()).some(
+    (voice) =>
+      (voice.provider !== "grok" && voice.provider !== "xai") ||
+      !active.has(voice.provider),
+  );
 
   /** Requests contain no text and a channel request has no caller-selected sender. */
   function item({ agentId, messageId }: Reply, setting: ReadbackSetting) {
@@ -93,18 +115,19 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
     return () => window.clearTimeout(timeout);
   }, [playback]);
 
-  // A route or roster change always requires another opt-in.
+  // Leaving discards the listener, cursor and queue. Only the speaker changes the preference.
   useLayoutEffect(
     () => () => {
       pinned.current = null;
       tracker.current = null;
       player.stop();
     },
-    [player, roster, channelRevision],
+    [player, key],
   );
   useLayoutEffect(() => {
     if (!listening) {
       pinned.current = null;
+      tracker.current = null;
       setStarting(false);
     }
   }, [listening]);
@@ -112,26 +135,18 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
   // A refresh can revoke the displayed connection, never replace it for an existing listener.
   useLayoutEffect(() => {
     if (player.snapshot().mode === "preview") return;
-    const selected = pinned.current;
     if (
-      selected &&
-      (members.some((id) => voices.has(id) !== selected.has(id)) ||
-        Array.from(selected).some(
-          ([key, setting]) =>
-            voices.get(key)?.revision !== setting.revision || !usable(setting),
-        ))
+      pinned.current &&
+      (pinned.current !== configuration ||
+        unavailable ||
+        providers.isError ||
+        settings.isError)
     ) {
       player.stop(
         "A voice or connection changed. Check Edit teammate → Model settings → Voice.",
       );
     }
-  }, [
-    player,
-    settings.data,
-    settings.isError,
-    providers.data,
-    providers.isError,
-  ]);
+  }, [player, configuration, unavailable, settings.isError, providers.isError]);
 
   // Only latest-page publications can advance the cursor.
   useLayoutEffect(() => {
@@ -140,22 +155,19 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
       if (player.snapshot().mode !== "preview") player.stop();
       return;
     }
-    const replies = tracker.current?.append(page);
-    if (!replies) {
-      tracker.current = new ReplyTracker(page, direct);
-      if (replies === null && player.snapshot().mode !== "preview")
-        player.stop(
-          page.length && player.snapshot().mode === "automatic"
-            ? "Chat history changed. Check the latest replies before listening again."
-            : "",
-        );
+    if (!tracker.current || player.snapshot().mode !== "automatic") return;
+    const replies = tracker.current.append(page);
+    if (replies === null) {
+      player.stop(
+        page.length
+          ? "Chat history changed. Check the latest replies before listening again."
+          : "",
+      );
       return;
     }
-    const enabled = pinned.current;
-    if (!enabled || starting || player.snapshot().mode !== "automatic") return;
     player.enqueue(
       replies.flatMap((reply) => {
-        const setting = enabled.get(reply.agentId);
+        const setting = voices.get(reply.agentId);
         return setting ? [item(reply, setting)] : [];
       }),
     );
@@ -175,16 +187,14 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
     if (!members.length) return "Add a teammate in Channel settings first.";
     if (!voices.size)
       return "Choose a voice in Edit teammate → Model settings → Voice.";
-    if (Array.from(voices.values()).some((setting) => !usable(setting)))
+    if (unavailable)
       return "A saved Grok connection is unavailable. Reconnect it in Model providers.";
     return "";
   }
   const hint = guidance();
 
-  /** A fresh read after the gesture excludes already-saved replies missing from a stale poll. */
-  function toggle(): void {
-    if (listening) return player.stop();
-    if (hint) return player.stop(hint);
+  /** Both entry paths need a new baseline. Only a successful manual start can create an opt-in. */
+  function listen(remember: boolean): void {
     const target =
       "channelId" in scope
         ? {
@@ -199,22 +209,102 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
             agentId: scope.agentId,
             revision: voices.get(scope.agentId)!.revision,
           };
-    pinned.current = voices;
+    pinned.current = configuration;
+    tracker.current = null;
     setStarting(true);
-    player.listen(target, async (signal) => {
-      const latest = await refresh().catch(() => undefined);
-      if (signal.aborted || pinned.current !== voices) return;
-      if (!latest) {
-        player.stop("Couldn’t refresh the chat. Try again.");
-        return;
-      }
-      tracker.current = new ReplyTracker(latest, direct);
-      setStarting(false);
-    });
+    let fingerprint: string | null = null;
+    player.listen(
+      target,
+      async (signal) => {
+        const [latest, token] = await Promise.all([
+          refresh().catch(() => undefined),
+          remember && key ? listeningFingerprint(key, configuration) : null,
+        ]);
+        if (signal.aborted || pinned.current !== configuration) return;
+        if (!latest) {
+          player.stop("Couldn’t refresh the chat. Try again.");
+          return;
+        }
+        fingerprint = token;
+        tracker.current = new ReplyTracker(latest, direct);
+        setStarting(false);
+      },
+      () => {
+        if (key && fingerprint) listeningPreferences.write(key, fingerprint);
+      },
+    );
     if (player.snapshot().mode !== "automatic") {
       pinned.current = null;
       setStarting(false);
     }
+  }
+
+  // A stop or another gesture changes the snapshot, even if the player is already idle again.
+  const restore = useRef<{ idle: typeof playback; saved: string } | null>(null);
+  useLayoutEffect(() => {
+    if (!key || !canRestore()) return;
+    const saved = listeningPreferences.read(key);
+    const idle = player.snapshot();
+    if (!saved || idle.mode) return;
+    restore.current = { idle, saved };
+    // A quick return may reuse the directory's cached provider list.
+    if (providers.data && !providers.isFetchedAfterMount)
+      void providers.refetch({ cancelRefetch: false });
+    return () => {
+      restore.current = null;
+    };
+  }, [player, key]);
+
+  // Consume the one opportunity for this visit. Polls and failed starts cannot re-arm it.
+  const ready =
+    !loading &&
+    settings.isFetchedAfterMount &&
+    providers.isFetchedAfterMount &&
+    !settings.isFetching &&
+    !providers.isFetching &&
+    !agents.isPending;
+  const checkModel = Array.from(voices.values()).some(
+    (voice) => voice.rewriteActions,
+  );
+  const modelChecked = !checkModel || agents.isFetchedAfterMount;
+  const modelError = checkModel && agents.isError;
+  useLayoutEffect(() => {
+    if (!restore.current || !ready) return;
+    const { idle, saved } = restore.current;
+    if (!key || hint || player.snapshot() !== idle || !canRestore()) {
+      restore.current = null;
+      return;
+    }
+    // A rewrite could use a newly selected model even when the voice revision is unchanged.
+    if (!modelChecked) {
+      void agents.refetch({ cancelRefetch: false });
+      return;
+    }
+    restore.current = null;
+    if (modelError) return;
+    let cancelled = false;
+    void listeningFingerprint(key, configuration).then((fingerprint) => {
+      if (
+        !cancelled &&
+        fingerprint === saved &&
+        player.snapshot() === idle &&
+        canRestore() &&
+        listeningPreferences.read(key) === saved
+      )
+        listen(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, key, hint, configuration, modelChecked, modelError]);
+
+  function toggle(): void {
+    if (listening) {
+      if (key) listeningPreferences.write(key, null);
+      return player.stop();
+    }
+    if (hint) return player.stop(hint);
+    listen(true);
   }
 
   // Announce progress without moving the draft or adding a visible player.
@@ -245,10 +335,8 @@ export function ChatReadback({ scope, page, refresh }: ChatReadbackProps) {
         description={
           hint ||
           (direct
-            ? "Uses " +
-              connection +
-              ". Playback may use your plan or incur API charges."
-            : "Only teammates with a voice are read aloud. Playback may use your plan or incur API charges.")
+            ? "Uses " + connection + "."
+            : "Only teammates with a voice are read aloud.")
         }
         disabled={loading && !listening}
         listening={listening}

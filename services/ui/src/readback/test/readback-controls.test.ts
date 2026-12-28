@@ -180,6 +180,7 @@ test("each composer owns one idle toggle and leaves saved posts free of playback
       /type="button" aria-label="Read new replies aloud with Grok"[^>]*aria-pressed="false"/,
     );
     assert.match(actions, /class="sr-only readback-status" role="status"/);
+    assert.match(actions, /remembers your choice for this chat.*API charges/);
     assert.match(actions, /type="submit"[^>]*aria-label="Send message"/);
     assert.doesNotMatch(
       html,

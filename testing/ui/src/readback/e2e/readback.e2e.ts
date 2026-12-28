@@ -83,6 +83,18 @@ async function listen(page: Page) {
   await expect(pause(page)).toHaveCount(0);
 }
 
+/** A reload may require an audio gesture, but must not require a second speaker opt-in. */
+async function restored(page: Page) {
+  await expect(stopListening(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(playback(page)).toContainText(
+    /Reading new replies with Grok|Tap to resume/,
+  );
+  const resume = button(actions(page), "Tap to resume");
+  if (await resume.isVisible()) await resume.click();
+  await expect(playback(page)).toContainText("Reading new replies with Grok");
+  await expect(pause(page)).toHaveCount(0);
+}
+
 /** Check one real action row, including button order, touch targets and the absence of extra surfaces. */
 async function checkControls(page: Page, channel: boolean, playing = false) {
   await expect(page.locator(".readback-toggle")).toHaveCount(1);
@@ -272,9 +284,44 @@ test("@desktop @phone configure Voice inside a Claude teammate's Model settings 
     voiceId: "demo.custom-1",
     rewriteActions: true,
   });
+  // Replace the saved voice twice, retaining both the opt-in and the surrounding draft.
+  for (const [label, voiceId] of [
+    ["Willow", "demo_2"],
+    ["Harbor", "demo.custom-1"],
+  ] as const) {
+    const revision = state.settings[0]!.revision;
+    await row.click();
+    await expect(button(dialog, "Save voice")).toBeDisabled();
+    await voice.click();
+    await page.getByRole("option", { name: new RegExp(label) }).click();
+    await expect(dialog).toContainText("Preview is optional");
+    await expect(button(dialog, "Preview")).toBeEnabled();
+    await expect(button(dialog, "Save voice")).toBeEnabled();
+    await button(dialog, "Save voice").press("Enter");
+    await expect(row).toBeFocused();
+    await expect(row).toContainText(label + " · Grok plan");
+    expect(state.settings[0]).toMatchObject({
+      provider: "grok",
+      voiceId,
+      rewriteActions: true,
+    });
+    expect(state.settings[0]!.revision).not.toBe(revision);
+    expect(state.previews).toHaveLength(1);
+  }
   await row.click();
+  await connection.click();
+  await page
+    .getByRole("option", { name: "Grok API · xAI key", exact: true })
+    .click();
+  await voice.click();
+  await page.getByRole("option", { name: /Harbor/ }).click();
+  await expect(dialog).toContainText(
+    "Preview this voice before changing connections.",
+  );
+  await expect(button(dialog, "Save voice")).toBeDisabled();
   await button(dialog, "Cancel").click();
   await expect(row).toBeFocused();
+  await expect(name).toHaveValue("Unsaved name");
   await expect(effort).toContainText("Medium");
   await button(editor, "Cancel").click();
   if (isMobile) await button(page, "Details").click();
@@ -330,6 +377,9 @@ test("@desktop @phone save only Rewrite actions in first person without a previe
   await expect(save).toBeDisabled();
   await dialog.getByRole("combobox", { name: "Voice", exact: true }).click();
   await page.getByRole("option", { name: /Willow/ }).click();
+  await expect(save).toBeEnabled();
+  await dialog.getByRole("combobox", { name: "Voice", exact: true }).click();
+  await page.getByRole("option", { name: /Harbor/ }).click();
   await expect(save).toBeDisabled();
   await button(dialog, "Cancel").click();
   await row.click();
@@ -345,7 +395,7 @@ test("@desktop @phone save only Rewrite actions in first person without a previe
   expect(state.profileWrites).toBe(0);
 });
 
-test("@desktop @phone listen only after a fresh baseline, pause, resume and stop for dictation, reset and reload", async ({
+test("@desktop @phone listen only after a fresh baseline, pause, resume, stop for dictation and reset, and restore on reload", async ({
   page,
   context,
 }, info) => {
@@ -420,9 +470,9 @@ test("@desktop @phone listen only after a fresh baseline, pause, resume and stop
   await expect(draft).toHaveValue("Which trail?");
   await expect.poll(() => state.active).toBeNull();
   await page.reload();
-  await expect(speaker(page)).toBeEnabled();
+  await restored(page);
+  expect(state.reservations).toHaveLength(2);
   expect(state.played).toHaveLength(2);
-  await listen(page);
   state.messages.length = 0;
   await expect(
     page.getByRole("heading", { name: "Talk with Avery" }),
@@ -434,6 +484,126 @@ test("@desktop @phone listen only after a fresh baseline, pause, resume and stop
     .toEqual(state.reservations.map(({ id }) => id));
   expect(state.played).toHaveLength(2);
   expect(state.external).toEqual([]);
+});
+
+test("@desktop @phone a remembered speaker waits for this teammate's voice and fresh baseline, and off survives reload", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { state } = await readbackWorkspace(context);
+  state.settings.push(setting("avery", "grok"), setting("blake", "xai"));
+  async function switchTo(name: string) {
+    if (isMobile) await page.locator(".chat-mobile-back").click();
+    else
+      await page
+        .getByRole("navigation", { name: "Workspace", exact: true })
+        .getByRole("link", { name: "Your team" })
+        .click();
+    await page
+      .locator(".agent-grid")
+      .getByRole("link", { name: "Chat with " + name })
+      .click();
+    await expect(draftFor(page, name)).toBeVisible();
+  }
+  await page.goto("/team/avery");
+  await listen(page);
+  const id = state.active;
+  await switchTo("Blake");
+  await expect(speaker(page)).toBeEnabled();
+  await expect.poll(() => state.revoked).toEqual([id]);
+  expect(state.active).toBeNull();
+
+  const away = reply("Saved while away");
+  state.messages.push(away);
+  let release!: () => void;
+  state.settingsHold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await switchTo("Avery");
+  await expect(page.getByText(away.text, { exact: true })).toBeVisible();
+  await expect(speaker(page)).toBeDisabled();
+  expect(state.reservations).toHaveLength(1);
+  const reads = state.latestReads;
+  state.messages.push(reply("Saved while waiting for settings"));
+  release();
+  await restored(page);
+  expect(state.latestReads).toBeGreaterThan(reads);
+  expect(state.reservations).toHaveLength(2);
+  expect(state.active).not.toBe(id);
+  expect(state.played).toEqual([]);
+  const next = reply("New after returning");
+  state.messages.push(next);
+  await expect(pause(page)).toBeVisible();
+  expect(state.played.map((item) => item.messageId)).toEqual([next.id]);
+  await stopListening(page).click();
+  await expect.poll(() => state.active).toBeNull();
+  await page.reload();
+  await expect(speaker(page)).toBeEnabled();
+  state.messages.push(reply("Still off"));
+  await expect(page.getByText("Still off", { exact: true })).toBeVisible();
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  expect(state.reservations).toHaveLength(2);
+  expect(state.played).toHaveLength(1);
+  expect(state.previews).toEqual([]);
+});
+
+test("@desktop @phone only the remembered channel restores on return and reload with unchanged members", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { state, channels } = await readbackWorkspace(context);
+  state.settings.push(setting("avery", "grok"), setting("blake", "xai"));
+  const room = channels.create("Trail plans");
+  channels.create("Other plans");
+  async function switchTo(name: string) {
+    if (isMobile)
+      await page.getByRole("link", { name: "Back to channels" }).click();
+    await page
+      .getByRole("navigation", { name: "Your channels" })
+      .getByRole("link", { name: new RegExp(name) })
+      .click();
+    await expect(draftFor(page, name)).toBeVisible();
+  }
+  await page.goto("/channels/" + room.channel.id);
+  await listen(page);
+  await switchTo("Other plans");
+  await expect(speaker(page)).toBeEnabled();
+  await expect.poll(() => state.active).toBeNull();
+  room.messages.push(message("While in another channel", "Blake"));
+  await switchTo("Trail plans");
+  await restored(page);
+  expect(state.reservations).toHaveLength(2);
+  expect(state.played).toEqual([]);
+  await page.goto("/team/avery");
+  await expect(speaker(page)).toBeEnabled();
+  await page.goto("/channels/" + room.channel.id);
+  await restored(page);
+  room.activity.status = "running";
+  await page.reload();
+  await restored(page);
+  expect(state.reservations).toHaveLength(4);
+  const next = message("Just published", "Blake");
+  room.messages.push(next);
+  await expect(pause(page)).toBeVisible();
+  expect(state.played).toEqual([
+    {
+      channelId: room.channel.id,
+      revision: state.settings[1]!.revision,
+      messageId: next.id,
+      part: 0,
+    },
+  ]);
+  room.channel.memberIds = ["avery"];
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => state.active).toBeNull();
+  await page.reload();
+  await expect(speaker(page)).toBeEnabled();
+  room.messages.push(message("New roster", "Avery"));
+  await expect(page.getByText("New roster", { exact: true })).toBeVisible();
+  expect(state.reservations).toHaveLength(4);
+  expect(state.played).toHaveLength(1);
 });
 
 test("@desktop @phone channel voices use actual senders in order, with no implicit voice for others", async ({
@@ -798,20 +968,26 @@ test("@desktop @phone resume a browser-blocked start without a premature or dupl
   await page.goto("/team/avery");
   await speaker(page).click();
   const resume = button(actions(page), "Tap to resume");
-  await expect(resume).toBeVisible();
-  await expect(stopListening(page)).toHaveAttribute("aria-pressed", "true");
-  const pending = reply("Waiting for permission");
-  state.messages.push(pending);
-  await expect(
-    page
-      .getByRole("article", { name: "Avery said", exact: true })
-      .filter({ hasText: pending.text }),
-  ).toBeVisible();
-  expect(state.played).toEqual([]);
-  await fits(page);
-  await resume.click();
-  await expect(pause(page)).toBeVisible();
-  expect(state.played.map(({ messageId }) => messageId)).toEqual([pending.id]);
+  const played: string[] = [];
+  for (const text of ["Waiting for permission", "Waiting again after reload"]) {
+    if (played.length) await page.reload();
+    await expect(resume).toBeVisible();
+    await expect(stopListening(page)).toHaveAttribute("aria-pressed", "true");
+    const pending = reply(text);
+    state.messages.push(pending);
+    await expect(
+      page
+        .getByRole("article", { name: "Avery said", exact: true })
+        .filter({ hasText: pending.text }),
+    ).toBeVisible();
+    expect(state.played.map(({ messageId }) => messageId)).toEqual(played);
+    await fits(page);
+    await resume.click();
+    await expect(pause(page)).toBeVisible();
+    played.push(pending.id);
+    expect(state.played.map(({ messageId }) => messageId)).toEqual(played);
+  }
+  expect(state.reservations).toHaveLength(2);
   await stopListening(page).click();
 });
 
@@ -838,7 +1014,20 @@ test("@desktop another window holding the origin lock blocks playback before syn
   await expect(notice(other)).toContainText("other tab");
   expect(state.played).toEqual([]);
   expect(state.reservations).toEqual([]);
+  const keys = await other.evaluate(() => Object.keys(localStorage));
+  expect(keys).not.toContainEqual(
+    expect.stringMatching(/^everything-readback-listening:/),
+  );
   await page.close();
+  // Chromium can finish releasing the closed tab's lock after close() returns.
+  await other.bringToFront();
+  await other.waitForFunction(async () => {
+    const { held } = await navigator.locks.query();
+    return (
+      document.visibilityState === "visible" &&
+      held?.every(({ name }) => name !== "everything-readback")
+    );
+  });
   await listen(other);
   state.messages.push(reply("Lock released"));
   await expect(pause(other)).toBeVisible();
@@ -846,7 +1035,7 @@ test("@desktop another window holding the origin lock blocks playback before syn
   await stopListening(other).click();
 });
 
-test("@desktop in-app navigation and logout discard pending work and local listening", async ({
+test("@desktop navigation discards pending work, return starts fresh and logout revokes the new listener", async ({
   page,
   context,
 }) => {
@@ -874,11 +1063,12 @@ test("@desktop in-app navigation and logout discard pending work and local liste
   await expect(page.locator(".chat-composer")).toHaveCount(0);
   await expect.poll(() => state.active).toBeNull();
   release();
+  state.messages.push(reply("Published before returning"));
   await page.goBack();
-  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
-  await expect(playback(page)).toBeEmpty();
-  await expect.poll(() => state.active).toBeNull();
-  await listen(page);
+  await restored(page);
+  expect(state.reservations).toHaveLength(2);
+  expect(state.active).toBe(state.reservations[1]!.id);
+  expect(state.played).toHaveLength(1);
   await page
     .locator(".desktop-workspace-actions")
     .getByRole("button", { name: "Sign out" })
@@ -889,6 +1079,20 @@ test("@desktop in-app navigation and logout discard pending work and local liste
   await expect.poll(() => state.active).toBeNull();
   expect(state.revoked).toEqual(state.reservations.map(({ id }) => id));
   await expect(playback(page)).toHaveCount(0);
+  // The same route and voice revision belong to a different signed-in account now.
+  await context.route("**/v1/session", (route) =>
+    route.fulfill({
+      json: { profile: { subject: "second-owner", displayName: "Demo owner" } },
+    }),
+  );
+  await page.goto("/team/avery");
+  await expect(speaker(page)).toBeEnabled();
+  state.messages.push(reply("Another account"));
+  await expect(
+    page.getByText("Another account", { exact: true }),
+  ).toBeVisible();
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  expect(state.reservations).toHaveLength(2);
   expect(state.played).toHaveLength(1);
   expect(state.external).toEqual([]);
 });
@@ -1016,6 +1220,13 @@ test("@desktop @phone the first written turn follows activation, mute and a fail
   await expect
     .poll(() => state.sent.at(-1))
     .toEqual({ text: "Writing still works", listening: null });
+  state.activationFailed = false;
+  await page.reload();
+  await expect(speaker(page)).toBeEnabled();
+  const reads = state.latestReads;
+  await expect.poll(() => state.latestReads).toBeGreaterThan(reads);
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+  expect(state.reservations).toHaveLength(2);
   expect(state.played).toEqual([]);
   expect(state.previews).toEqual([]);
   expect(state.external).toEqual([]);

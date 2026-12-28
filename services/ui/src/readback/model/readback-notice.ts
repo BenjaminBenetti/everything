@@ -35,7 +35,7 @@ export function readbackNotice(error: unknown): string {
       case "READBACK_CONNECTION":
         return "Check your selected Grok connection in Model providers.";
       case "READBACK_VOICE_UNAVAILABLE":
-        return "This voice is unavailable. Choose another voice and preview it.";
+        return "This voice is unavailable. Choose another voice.";
       case "READBACK_CHANGED":
         return "Voice settings changed. Check them before listening again.";
       case "READBACK_PREVIEW_REQUIRED":

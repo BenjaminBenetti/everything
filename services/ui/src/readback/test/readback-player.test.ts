@@ -224,17 +224,20 @@ test("cancel suppressed late requests, a replaced preview and microphone activit
 test("a blocked gesture, second tab and bounded backlog never pay for inaccessible audio", async () => {
   const { player, make, block, calls, devices } = fixture();
   block();
-  player.listen(channel, fresh);
+  let confirmed = 0;
+  player.listen(channel, fresh, () => confirmed++);
   player.enqueue([item("A")]);
   const other = make();
   other.play(item("B"));
   await settle();
   assert.equal(player.snapshot().phase, "blocked");
+  assert.equal(confirmed, 0);
   assert.match(other.snapshot().notice, /tab/);
   assert.deepEqual(calls, []);
   devices[0]!.allow = true;
   player.resume();
   await settle();
+  assert.equal(confirmed, 1);
   assert.deepEqual(calls, ["A-0-voice-A"]);
   player.enqueue(Array.from({ length: 21 }, (_, i) => item(String(i))));
   assert.match(player.snapshot().notice, /Too many/);
@@ -320,7 +323,12 @@ test("only automatic listening after the baseline and Web Lock activates cues, e
   const baseline = new Promise<void>((resolve) => {
     release = resolve;
   });
-  player.listen(channel, () => baseline);
+  let confirmed = 0;
+  player.listen(
+    channel,
+    () => baseline,
+    () => confirmed++,
+  );
   player.enqueue([item("first")]);
   const other = make();
   other.listen(channel, fresh);
@@ -330,12 +338,14 @@ test("only automatic listening after the baseline and Web Lock activates cues, e
   assert.deepEqual(order, []);
   assert.match(other.snapshot().notice, /tab/);
   assert.deepEqual(reserved, []);
+  assert.equal(confirmed, 0);
   assert.equal(calls.length, 2);
   release();
   await send;
   await settle();
   assert.deepEqual(reserved, [channel]);
   assert.deepEqual(renewed, ["reservation-1"]);
+  assert.equal(confirmed, 1);
   assert.deepEqual(order, ["sent"]);
   assert.equal(calls.length, 3);
   player.pause();
@@ -343,6 +353,7 @@ test("only automatic listening after the baseline and Web Lock activates cues, e
   await settle();
   assert.equal(player.snapshot().phase, "paused");
   assert.deepEqual(renewed, ["reservation-1", "reservation-1"]);
+  assert.equal(confirmed, 1);
   loseLock();
   assert.ok(devices[2]!.closed);
   assert.equal(player.snapshot().mode, null);
@@ -361,7 +372,10 @@ test("a cancelled activation cannot renew, replace or revoke a new chat's listen
   });
   const reserve = client.reserve;
   client.reserve = async () => pending;
-  player.listen(channel, fresh);
+  let confirmed = false;
+  player.listen(channel, fresh, () => {
+    confirmed = true;
+  });
   await settle();
   player.stop();
   client.reserve = reserve;
@@ -370,6 +384,7 @@ test("a cancelled activation cannot renew, replace or revoke a new chat's listen
   release("late");
   await settle();
   assert.deepEqual(revoked, ["late"]);
+  assert.equal(confirmed, false);
   assert.deepEqual(renewed, ["reservation-1"]);
   assert.equal(player.snapshot().mode, "automatic");
   player.resetConversation("a");
@@ -431,11 +446,15 @@ test("a failed or stalled lease reports the interruption and releases written se
   assert.equal(player.snapshot().mode, null);
   assert.match(player.snapshot().notice, /Listening stopped/);
   assert.doesNotMatch(player.snapshot().notice, /PRIVATE/);
-  player.listen(channel, fresh);
+  let confirmed = false;
+  player.listen(channel, fresh, () => {
+    confirmed = true;
+  });
   player.enqueue([item("silent")]);
   await player.beforeSend();
   assert.equal(player.snapshot().mode, null);
   assert.deepEqual(revoked, ["reservation-1", "reservation-2"]);
+  assert.equal(confirmed, false);
   assert.deepEqual(calls, []);
 });
 
