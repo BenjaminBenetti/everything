@@ -13,6 +13,7 @@ import type { RewrittenActions } from "../interface/action-rewriter.js";
 interface Decision {
   readonly agentId: string;
   readonly fingerprint: string;
+  readonly directActions: boolean;
   readonly rewrite: RewrittenActions | undefined;
 }
 
