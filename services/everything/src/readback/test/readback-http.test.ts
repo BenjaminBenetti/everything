@@ -95,7 +95,10 @@ async function fixture(context: TestContext, rejectSpeech = false) {
       }
       posts.push(JSON.parse(String(init?.body)));
       if (rejectSpeech)
-        return new Response("PRIVATE_UPSTREAM_MARKER", { status: 503 });
+        return new Response("PRIVATE_UPSTREAM_MARKER", {
+          status: 503,
+          headers: { "retry-after": "60" },
+        });
       if (slow) {
         init?.signal?.addEventListener("abort", cancelled.resolve, {
           once: true,
