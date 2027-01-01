@@ -62,7 +62,7 @@ export class SpeechAccessError extends ApplicationError {
   }
 }
 
-/** Never retry a speech request automatically after a usage or admission limit. */
+/** Local admission limits and unresolved provider rate limits share the same notice. */
 export class ReadbackLimitError extends ApplicationError {
   constructor() {
     super(

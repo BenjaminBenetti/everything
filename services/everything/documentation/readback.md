@@ -48,7 +48,9 @@ Chat history, notifications, Updates and search excerpts hide recognized markers
 
 ## Privacy and usage
 
-**Previews and playback may use plan allowances or incur API charges.** API usage is billed separately from a Grok plan. Playing a reply sends its speech text to Grok, including when another provider wrote it. A long reply is split into parts of up to 1,500 Unicode characters, including any cues. Styles close and reopen across parts. Each part contains readable content and is requested only when it is time to play it. Stopping cancels pending requests, but a request that reached Grok may already count toward usage. There is no automatic synthesis retry or switch to another connection.
+**Previews and playback may use plan allowances or incur API charges.** API usage is billed separately from a Grok plan. Playing a reply sends its speech text to Grok, including when another provider wrote it. A long reply is split into parts of up to 1,500 Unicode characters, including any cues. Styles close and reopen across parts. Each part contains readable content and is requested only when it is time to play it.
+
+If Grok has a temporary problem, Everything automatically tries again **1 second after the first failure** and **3 seconds after the second failure**. Each preview or reply part gets up to three attempts in total, including the first. Retries use the same voice, text and connection. **Each speech request that reaches Grok may count separately toward your plan allowance or API charges**, even if you never hear the audio. Stopping cancels pending requests and retries.
 
 **Rewriting may count separately toward model usage or API charges.** If all actions can be read directly, playback skips the model lookup and request. Otherwise, Everything sends the filtered words of the remaining actions to the speaker’s saved model in one request, even for a multipart reply. The request excludes dialogue, history, profile instructions and attachments. The model choice is independent of the Grok speech connection. Saving, previewing, polling and replies without eligible actions never request a rewrite.
 
@@ -85,7 +87,11 @@ For a first selection or a billing change, the owner’s latest successful previ
 
 One activation can admit up to 1,024 distinct replies for rewriting, each at most once. A batch can contain up to 12 actions of 240 UTF-16 code units each and 1,024 total, including actions read directly. The request uses minimal reasoning, omits the saved speed override and caps output at the lower of 768 tokens and the model’s limit.
 
-Both `grok` and `xai` use the existing owner connection and trusted `https://api.x.ai/v1` address with redirects refused. The server uses `GET /tts/voices` to validate the selected voice, then `POST /tts` with text, `language` set to `auto` and `voice_id`. It uses the default MP3 response. Speech has a 45-second provider deadline, one concurrent synthesis per owner, a short duplicate guard and a limit of 30 requests per minute per owner on each limited route. Audio is bounded by bytes and duration. Errors expose only safe categories.
+Both `grok` and `xai` use the existing owner connection and trusted `https://api.x.ai/v1` address with redirects refused. The server uses `GET /tts/voices` to validate the selected voice, then `POST /tts` with text, `language` set to `auto` and `voice_id`. It uses the default MP3 response.
+
+Voice lookup and synthesis share the three attempts and **one 45-second deadline** covering credential access, requests, waits and response reads. Once the voice is validated, the server reuses it and rechecks the reply before each synthesis request. Retrying speech never repeats an action rewrite. Listing voices on its own uses the same retry policy. If Grok’s `Retry-After` asks for a longer wait than the next scheduled delay, the server stops and returns the current error. Invalid voices, access or billing refusals and local limits stop immediately.
+
+Speech allows one concurrent synthesis per owner, with a short duplicate guard and a limit of 30 requests per minute per owner on each limited route. Audio is bounded by bytes and duration. Errors expose only safe categories.
 
 ## Upgrade and recovery
 
